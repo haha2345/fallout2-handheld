@@ -9,7 +9,7 @@
 #endif
 
 #ifndef FALLOUT_APP_VERSION
-#define FALLOUT_APP_VERSION "1.3.0"
+#define FALLOUT_APP_VERSION "1.0.0"
 #endif
 
 namespace fallout {

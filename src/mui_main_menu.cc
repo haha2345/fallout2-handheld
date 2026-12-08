@@ -7,6 +7,7 @@
 #include <string>
 
 #include "app_update.h"
+#include "app_version.h"
 #include "art.h"
 #include "fps_limiter.h"
 #include "game.h"
@@ -246,10 +247,14 @@ namespace {
             muiDrawIcon(link.icon, rect.centerX(), rect.centerY(), size * 0.5f, theme.accent);
             x += size + gap;
         }
-        // Whose pages they are: the port's author, not Fallout's.
+        // Whose pages they are: the port's author and version, not Fallout's.
         float right = safe.right() - margin;
-        MuiRect caption = { right - size * 2.0f - gap - ui.dp(130.0f), safe.y + margin + size + ui.dp(4.0f), size * 2.0f + gap + ui.dp(130.0f), ui.dp(16.0f) };
+        float captionW = size * 2.0f + gap + ui.dp(150.0f);
+        MuiRect caption = { right - captionW, safe.y + margin + size + ui.dp(4.0f), captionW, ui.dp(15.0f) };
         muiDrawTextAligned(muiDecodeGameText(muiText(463, "Fallout 2 Handheld (haha2345)")), caption, ui.dp(11.0f), theme.textDim, MuiAlign::End, MuiAlign::Center);
+        std::string verLine = std::string("v") + appVersion() + " (" + appBuild() + ")";
+        MuiRect verRect = { right - captionW, caption.bottom() + ui.dp(1.0f), captionW, ui.dp(14.0f) };
+        muiDrawTextAligned(muiDecodeUtf8(verLine.c_str()), verRect, ui.dp(10.5f), theme.accent.withAlpha(210), MuiAlign::End, MuiAlign::Center);
     }
 
     // The game played, at the bottom right (the port's pages are at the top

@@ -20,28 +20,49 @@ final class UpdateRelease {
     static final long MAX_APK_SIZE = 128 * 1024 * 1024L;
     static final int MAX_METADATA_SIZE = 1024 * 1024;
     static final int MAX_NOTES_LENGTH = 32768;
-    private static final Pattern TAG = Pattern.compile(
+    static final long HANDHELD_VERSION_BASE = 10_000_000L;
+    private static final Pattern HANDHELD_TAG = Pattern.compile(
+        "v([0-9]+)\\.([0-9]+)\\.([0-9]+)(?:-handheld\\.[0-9]+)?");
+    private static final Pattern LEGACY_MOBILE_TAG = Pattern.compile(
         "v([0-9]+)\\.([0-9]+)\\.([0-9]+)-mobile\\.([0-9]+)(?:-chs\\.[0-9]+)?");
 
     private UpdateRelease() {
     }
 
-    // The same formula as app/build.gradle. Unknown or overflowing tags
-    // aren't an update, rather than an error shown to the player.
+    // The same formula as app/build.gradle. Supports both handheld semantic
+    // tags (v1.0.0 -> 10,100,000) and legacy mobile tags (v1.3.0-mobile.13 ->
+    // 1,030,013). Unknown or overflowing tags aren't an update.
     static long versionCode(String tag) {
         if (tag == null || tag.length() > 64) return -1;
-        Matcher match = TAG.matcher(tag);
-        if (!match.matches()) {
+        Matcher legacy = LEGACY_MOBILE_TAG.matcher(tag);
+        if (legacy.matches()) {
+            try {
+                long major = Long.parseLong(legacy.group(1));
+                long minor = Long.parseLong(legacy.group(2));
+                long patch = Long.parseLong(legacy.group(3));
+                long mobile = Long.parseLong(legacy.group(4));
+                long code = Math.addExact(Math.multiplyExact(major, 1000000), Math.multiplyExact(minor, 10000));
+                code = Math.addExact(code, Math.multiplyExact(patch, 100));
+                code = Math.addExact(code, mobile);
+                return code > 0 && code <= Integer.MAX_VALUE ? code : -1;
+            } catch (NumberFormatException | ArithmeticException e) {
+                return -1;
+            }
+        }
+        Matcher handheld = HANDHELD_TAG.matcher(tag);
+        if (!handheld.matches()) {
             return -1;
         }
         try {
-            long major = Long.parseLong(match.group(1));
-            long minor = Long.parseLong(match.group(2));
-            long patch = Long.parseLong(match.group(3));
-            long mobile = Long.parseLong(match.group(4));
-            long code = Math.addExact(Math.multiplyExact(major, 1000000), Math.multiplyExact(minor, 10000));
-            code = Math.addExact(code, Math.multiplyExact(patch, 100));
-            code = Math.addExact(code, mobile);
+            long major = Long.parseLong(handheld.group(1));
+            long minor = Long.parseLong(handheld.group(2));
+            long patch = Long.parseLong(handheld.group(3));
+            if ((major == 0 && minor == 0 && patch == 0) || minor >= 100 || patch >= 1000) {
+                return -1;
+            }
+            long code = Math.addExact(HANDHELD_VERSION_BASE, Math.multiplyExact(major, 100_000L));
+            code = Math.addExact(code, Math.multiplyExact(minor, 1_000L));
+            code = Math.addExact(code, patch);
             return code > 0 && code <= Integer.MAX_VALUE ? code : -1;
         } catch (NumberFormatException | ArithmeticException e) {
             return -1;

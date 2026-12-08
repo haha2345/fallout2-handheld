@@ -521,11 +521,16 @@ endif()
 
 target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_DIAGNOSTICS=$<BOOL:${FALLOUT_DIAGNOSTICS}>)
 
-# The version the app shows (Android: its versionName), CE's otherwise.
+# The version the app shows (Android: its versionName; otherwise VERSION file).
 set(FALLOUT_APP_VERSION "" CACHE STRING "Version shown in the settings' About section")
+set(_FALLOUT_RESOLVED_VERSION "${FALLOUT_APP_VERSION}")
+if(NOT _FALLOUT_RESOLVED_VERSION AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _FALLOUT_VERSION_LINES LIMIT_COUNT 1)
+    string(STRIP "${_FALLOUT_VERSION_LINES}" _FALLOUT_RESOLVED_VERSION)
+endif()
 # The web page gives the engine its version (app_version.h).
-if(FALLOUT_APP_VERSION AND NOT EMSCRIPTEN)
-    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_APP_VERSION="${FALLOUT_APP_VERSION}")
+if(_FALLOUT_RESOLVED_VERSION AND NOT EMSCRIPTEN)
+    target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_APP_VERSION="${_FALLOUT_RESOLVED_VERSION}")
 endif()
 
 if(ANDROID)

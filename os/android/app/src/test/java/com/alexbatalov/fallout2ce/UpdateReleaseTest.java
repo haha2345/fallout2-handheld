@@ -20,14 +20,23 @@ public class UpdateReleaseTest {
         assertEquals(1030013, UpdateRelease.versionCode("v1.3.0-mobile.13-chs.2"));
         assertEquals(1040001, UpdateRelease.versionCode("v1.4.0-mobile.1"));
         assertEquals(1030101, UpdateRelease.versionCode("v1.3.1-mobile.1"));
+        assertEquals(10001000, UpdateRelease.versionCode("v0.1.0"));
+        assertEquals(10100000, UpdateRelease.versionCode("v1.0.0"));
+        assertEquals(10100000, UpdateRelease.versionCode("v1.0.0-handheld.1"));
+        assertEquals(10100001, UpdateRelease.versionCode("v1.0.1"));
+        assertEquals(10101000, UpdateRelease.versionCode("v1.1.0"));
+        assertTrue(UpdateRelease.versionCode("v1.0.0") > UpdateRelease.versionCode("v1.3.0-mobile.13-chs.2"));
         assertTrue(UpdateRelease.versionCode("v1.3.0-mobile.100") > UpdateRelease.versionCode("v1.3.0-mobile.99"));
+        assertTrue(UpdateRelease.tagMatchesVersionName("v1.0.0", "1.0.0"));
+        assertTrue(UpdateRelease.tagMatchesVersionName("v1.0.0-handheld.1", "1.0.0"));
+        assertFalse(UpdateRelease.tagMatchesVersionName("v1.0.1", "1.0.0"));
         assertTrue(UpdateRelease.tagMatchesVersionName("v1.3.0-mobile.12-chs.1", "1.3.0-mobile.12"));
         assertFalse(UpdateRelease.tagMatchesVersionName("v1.3.0-mobile.12-chs.1", "1.3.0-mobile.11"));
     }
 
     @Test
     public void unknownTagsAndOverflowAreNotUpdates() {
-        for (String tag : new String[] { null, "", "1.3.0-mobile.7", "v1.3.0", "v1.3.0-mobile.7-beta", "../v1.3.0-mobile.7", "v-1.3.0-mobile.7", "v999999999999999999999.0.0-mobile.1", "v2147483647.0.0-mobile.1", "v0.0.0-mobile.0" }) {
+        for (String tag : new String[] { null, "", "1.0.0", "1.3.0-mobile.7", "v0.0.0", "v1.0.0-beta", "v1.100.0", "v1.0.1000", "v1.3.0-mobile.7-beta", "../v1.3.0-mobile.7", "v-1.3.0-mobile.7", "v999999999999999999999.0.0-mobile.1", "v2147483647.0.0", "v2147483647.0.0-mobile.1", "v0.0.0-mobile.0" }) {
             assertEquals(String.valueOf(tag), -1, UpdateRelease.versionCode(tag));
         }
     }

@@ -1433,7 +1433,7 @@ namespace {
         float offset = ui.scroll("prefs.about", rect, height);
         muiPushClip(rect);
         float y = rect.y - offset;
-        muiDrawTextAligned(U"F2 Touch", { rect.x + ui.dp(4.0f), y, rect.w, titleHeight }, ui.dp(16.0f), theme.text, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(U"Fallout 2 Handheld", { rect.x + ui.dp(4.0f), y, rect.w, titleHeight }, ui.dp(16.0f), theme.text, MuiAlign::Start, MuiAlign::Center);
         y += titleHeight;
         char version[160];
         snprintf(version, sizeof(version), muiText(kTextAboutVersion, "Version %s, build %s"), appVersion(), appBuild());
@@ -1599,6 +1599,9 @@ namespace {
         float titleH = muiLineHeight(titleSize);
 
         std::vector<std::pair<std::u32string, MuiColor>> lines;
+        std::string handheldVerLine = std::string("Fallout 2 Handheld v") + appVersion() + " (build " + appBuild() + ")";
+        lines.push_back({ muiDecodeUtf8(handheldVerLine.c_str()), kSkinCrtGreenBright });
+        lines.push_back({ U"", kSkinCrtGreen });
         lines.push_back({ U"[ " + muiDecodeGameText(muiText(1453, "CJK Font Diagnostics")) + U" ]", kSkinAmber });
         lines.push_back({ muiDecodeUtf8(chsFontsActive() ? "TrueType CJK Font: ACTIVE" : "TrueType CJK Font: INACTIVE (AAF fallback)"), chsFontsActive() ? kSkinCrtGreenBright : kSkinDangerRed });
         std::string misansStatus = hasMisans ? ("OK (" + std::to_string(misansSize / 1024) + " KB)") : "Not found in VFS";
