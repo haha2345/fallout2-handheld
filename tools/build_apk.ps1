@@ -44,12 +44,55 @@ if (-not $env:ANDROID_HOME) {
 
 if ($ProxyPort -gt 0) {
     $env:GRADLE_OPTS = "-Dhttp.proxyHost=127.0.0.1 -Dhttp.proxyPort=$ProxyPort -Dhttps.proxyHost=127.0.0.1 -Dhttps.proxyPort=$ProxyPort"
+    $env:HTTP_PROXY = "http://127.0.0.1:$ProxyPort"
+    $env:HTTPS_PROXY = "http://127.0.0.1:$ProxyPort"
+} elseif (-not $env:HTTPS_PROXY -and $env:USERPROFILE) {
+    $userGradleProps = Join-Path $env:USERPROFILE ".gradle\gradle.properties"
+    if (Test-Path $userGradleProps) {
+        $propText = Get-Content $userGradleProps -Raw
+        if ($propText -match "(?m)^\s*systemProp\.https\.proxyHost\s*=\s*(\S+)") {
+            $pHost = $Matches[1]
+            if ($propText -match "(?m)^\s*systemProp\.https\.proxyPort\s*=\s*(\d+)") {
+                $pPort = $Matches[1]
+                $env:HTTP_PROXY = "http://${pHost}:${pPort}"
+                $env:HTTPS_PROXY = "http://${pHost}:${pPort}"
+            }
+        }
+    }
 }
 
 $gradleTask = switch ($Variant) {
     "Release" { "assembleRelease" }
     "Phone"   { "assemblePhone" }
     "Debug"   { "assembleDebug" }
+}
+
+# Reuse already-fetched CMake FetchContent repositories from an existing .cxx
+# hash directory when VERSION/arguments change, avoiding redundant 100MB+ clones.
+$depMirrors = @(
+    @{ Dir = "zlib-src";       Url = "https://github.com/madler/zlib" },
+    @{ Dir = "sdl2-src";       Url = "https://github.com/libsdl-org/SDL" },
+    @{ Dir = "xz-src";         Url = "https://github.com/tukaani-project/xz" },
+    @{ Dir = "libarchive-src"; Url = "https://github.com/libarchive/libarchive" }
+)
+$cxxRoot = Join-Path $AndroidDir "app\.cxx"
+$cfgIdx = 0
+if (Test-Path $cxxRoot) {
+    foreach ($m in $depMirrors) {
+        $cached = Get-ChildItem -Path $cxxRoot -Directory -Recurse -Filter $m.Dir -ErrorAction SilentlyContinue |
+            Where-Object { (Test-Path (Join-Path $_.FullName "CMakeLists.txt")) -and (Test-Path (Join-Path $_.FullName ".git\HEAD")) } |
+            Select-Object -First 1
+        if ($cached) {
+            $localUrl = ($cached.FullName -replace '\\', '/')
+            Set-Item -Path "Env:GIT_CONFIG_KEY_$cfgIdx" -Value "url.$localUrl.insteadOf"
+            Set-Item -Path "Env:GIT_CONFIG_VALUE_$cfgIdx" -Value $m.Url
+            $cfgIdx++
+        }
+    }
+    if ($cfgIdx -gt 0) {
+        $env:GIT_CONFIG_COUNT = "$cfgIdx"
+        Write-Host "Using $cfgIdx local CMake FetchContent Git cache(s) under app/.cxx" -ForegroundColor DarkGray
+    }
 }
 
 Write-Host "Building $gradleTask (ABI: $Abi)..." -ForegroundColor Cyan
@@ -76,6 +119,8 @@ if (-not (Test-Path $builtApk)) {
 }
 
 New-Item -ItemType Directory -Force -Path $ReleasesDir | Out-Null
+$VersionFile = Join-Path $RootDir "VERSION"
+$AppVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "1.0.0" }
 $abiSuffix = switch ($Abi) {
     "arm64-v8a"   { "arm64" }
     "armeabi-v7a" { "armv7" }
@@ -84,9 +129,9 @@ $abiSuffix = switch ($Abi) {
     default       { if ($Abi -match ",") { "universal" } else { ($Abi -replace "[^A-Za-z0-9_-]", "_") } }
 }
 $outName = if ($Variant -eq "Release") {
-    "Fallout2-Handheld-HF162D-$abiSuffix.apk"
+    "Fallout2-Handheld-HF162D-v$AppVersion-$abiSuffix.apk"
 } else {
-    "Fallout2-Handheld-HF162D-$($Variant.ToLower())-$abiSuffix.apk"
+    "Fallout2-Handheld-HF162D-$($Variant.ToLower())-v$AppVersion-$abiSuffix.apk"
 }
 $destApk = Join-Path $ReleasesDir $outName
 Copy-Item -Force $builtApk $destApk
@@ -94,5 +139,6 @@ Copy-Item -Force $builtApk $destApk
 $hash = (Get-FileHash -Algorithm SHA256 $destApk).Hash.ToLower()
 Set-Content -Path "$destApk.sha256" -Value "$hash  $outName" -Encoding Ascii
 
+Write-Host "Version:      v$AppVersion" -ForegroundColor Green
 Write-Host "Packaged APK: $destApk" -ForegroundColor Green
 Write-Host "SHA-256:      $hash" -ForegroundColor Green

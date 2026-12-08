@@ -207,12 +207,29 @@ def read_dat2_entries(dat_path: Path) -> List[Tuple[str, int, int, int, bytes]]:
     return entries
 
 
+def read_project_version(root_dir: Path) -> str:
+    ver_file = root_dir / "VERSION"
+    if not ver_file.is_file():
+        raise AssertionError(f"Missing root VERSION file: {ver_file}")
+    ver = ver_file.read_text(encoding="utf-8").strip()
+    if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-handheld\.[0-9]+)?$", ver):
+        raise AssertionError(f"Invalid VERSION format: {ver!r}")
+    engine_ver_file = root_dir / "engine" / "VERSION"
+    if engine_ver_file.is_file():
+        eng_ver = engine_ver_file.read_text(encoding="utf-8").strip()
+        if eng_ver != ver:
+            raise AssertionError(f"VERSION mismatch: root={ver!r} vs engine={eng_ver!r}")
+    return ver
+
+
 def main() -> int:
+    root_dir = Path(__file__).resolve().parents[1]
+    app_version = read_project_version(root_dir)
     parser = argparse.ArgumentParser(description="Verify built ARM64 Release APK & DAT fix pack.")
     parser.add_argument(
         "--apk",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "releases" / "Fallout2-Handheld-HF162D-arm64.apk",
+        default=root_dir / "releases" / f"Fallout2-Handheld-HF162D-v{app_version}-arm64.apk",
     )
     parser.add_argument(
         "--fix-dat",
@@ -252,13 +269,16 @@ def main() -> int:
     with zipfile.ZipFile(args.apk, "r") as zf:
         names = set(zf.namelist())
 
-        # 2. Native ARM64 .so binaries
+        # 2. Native ARM64 .so binaries & embedded app version
         for so_name in ("lib/arm64-v8a/libfallout2-ce.so", "lib/arm64-v8a/libfallout2-import.so"):
             if so_name not in names:
                 raise AssertionError(f"APK missing native library: {so_name}")
             so_bytes = zf.read(so_name)
             verify_elf64_aarch64(so_bytes, so_name)
+            if so_name.endswith("libfallout2-ce.so") and app_version.encode("ascii") not in so_bytes:
+                raise AssertionError(f"{so_name} does not contain embedded FALLOUT_APP_VERSION {app_version!r}")
             print(f"[PASS] ELF64 AArch64 verified: {so_name} ({len(so_bytes):,} bytes)")
+        print(f"[PASS] Project version verified: v{app_version} (VERSION synced & embedded in libfallout2-ce.so)")
 
         # 3. Font assets & zero NotoSans*
         required_cjk_assets = [

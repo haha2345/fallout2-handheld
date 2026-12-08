@@ -1,7 +1,8 @@
-# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版)
+# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版) `v1.0.0`
 
 基于 `fallout2-ce`（Community Edition 移动端分支）重构定制的《辐射 2》Android 掌机版，专为 **5.5 英寸 1080p（16:9 横屏）内置实体手柄安卓掌机**与 Android 平板优化，完整适配 **HF 1.6.2D**（RPU 2.4.34 + 拓展队友 + 语音头像包 + 中文整合）。
 
+- **当前版本**：`v1.0.0`（见 [VERSION](VERSION)）
 - **主仓库**：<https://github.com/haha2345/fallout2-handheld>
 - **引擎子模块**：<https://github.com/haha2345/fallout2-handheld-engine>（分支 `feat/handheld-hf162d`）
 - **问题反馈 / 联系邮箱**：`woden3702@gmail.com`
@@ -73,7 +74,7 @@
 > 本开源仓库**不包含**任何受版权保护的《辐射 2》游戏本体资产（`master.dat`、`critter.dat`、`HF 1.6.2D` 整合包、构建产物 `.apk` 等）。请使用您合法拥有的正版《辐射 2》与相应补丁包。
 
 1. **获取并编译安装包（或安装自行构建的 Release APK）**
-   - 详见下方「从源码构建」生成 `releases/Fallout2-Handheld-HF162D-arm64.apk`。
+   - 详见下方「从源码构建」生成 `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk`。
 2. **导入游戏数据与掌机修复包**
    - 首次启动可通过 App 内置导入界面导入电脑端 **HF 1.6.2D** 游戏文件夹或压缩包（`.zip` / `.7z` / `.rar`）；
    - 将仓库 `releases/` 目录下的修复包与配置覆盖到设备的游戏目录（或直接运行 `tools/deploy_to_handheld.ps1`）：
@@ -111,7 +112,7 @@ python tools\audit_hf162d.py --game-dir "<你的 HF 1.6.2D 游戏目录>" --buil
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
 
-构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
+构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
 
 ```powershell
 python tools\verify_release.py

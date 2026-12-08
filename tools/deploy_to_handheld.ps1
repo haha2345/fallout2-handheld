@@ -16,8 +16,12 @@ $ErrorActionPreference = "Stop"
 
 $RootDir = Split-Path -Parent $PSScriptRoot
 $ReleasesDir = Join-Path $RootDir "releases"
+$VersionFile = Join-Path $RootDir "VERSION"
+$AppVersion = if (Test-Path $VersionFile) { (Get-Content $VersionFile -Raw).Trim() } else { "1.0.0" }
 if (-not $ApkPath) {
-    $ApkPath = Join-Path $ReleasesDir "Fallout2-Handheld-HF162D-arm64.apk"
+    $versionedApk = Join-Path $ReleasesDir "Fallout2-Handheld-HF162D-v$AppVersion-arm64.apk"
+    $legacyApk = Join-Path $ReleasesDir "Fallout2-Handheld-HF162D-arm64.apk"
+    $ApkPath = if (Test-Path $versionedApk) { $versionedApk } else { $legacyApk }
 }
 $FixDatPath = Join-Path $ReleasesDir "zz_hf162d_handheld_fix.dat"
 $ModsOrderPath = Join-Path $ReleasesDir "mods_order_handheld.txt"

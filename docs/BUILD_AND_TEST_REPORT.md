@@ -1,5 +1,7 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.0.0`）
 
+> **当前版本**：`v1.0.0`（`versionName=1.0.0`, `versionCode=10100000`）
+>
 > **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机及 Android 平板  
 > **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）  
 > **当前验证范围**：**本地全量编译、WSL2 ASan/UBSan 集成测试、离线发布验签及 Android 15 真机实测全部完成**
@@ -10,8 +12,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-arm64.apk` | `9,918,489` 字节 (`9.46 MiB`)；APK Signature Scheme v2 正式证书验签通过 |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-arm64.apk.sha256` | `04f643d73ddec8b3111f1b983c3708576932728a4324f9e6d21dcad95dfd2695` |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk` | `9,919,645` 字节 (`9.46 MiB`)；`v1.0.0`（`10100000`），APK Signature Scheme v2 正式证书验签通过 |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk.sha256` | `fb90da781fdd5e903e9ef7aa658c6f52bf963b24d5e84721a92427bb754b2fe8` |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（`ddraw.ini` + 6 个 `mods/*.ini`），无 BOM |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
@@ -66,16 +68,16 @@
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
-- **构建结果**：`BUILD SUCCESSFUL in 2m 2s`（持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
-- **生成 APK**：`releases/Fallout2-Handheld-HF162D-arm64.apk`（`9,918,489` 字节 / `9.46 MiB`）
+- **构建结果**：`BUILD SUCCESSFUL in 2m 58s`（`v1.0.0` / `versionCode=10100000`，持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
+- **生成 APK**：`releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk`（`9,919,645` 字节 / `9.46 MiB`）
 
 ### 3.2 `verify_release.py` 全量离线验收结果
 
 执行命令：`python tools\verify_release.py --sdk-dir "<ANDROID_SDK>"`（退出码 `0`）：
 
 1. `[PASS] APK Signature Verified`：`apksigner verify --verbose --print-certs` 验证 `APK Signature Scheme v2: true`（非 `Android Debug` 临时证书）；
-2. `[PASS] ELF64 AArch64 verified`：
-   - `lib/arm64-v8a/libfallout2-ce.so`（`6,487,504 bytes`，`ELF64 LE EM_AARCH64`）
+2. `[PASS] ELF64 AArch64 & Version verified`：
+   - `lib/arm64-v8a/libfallout2-ce.so`（`6,488,784 bytes`，`ELF64 LE EM_AARCH64`，内嵌 `v1.0.0` 版本号与 `VERSION` 文件同步校验通过）
    - `lib/arm64-v8a/libfallout2-import.so`（`803,920 bytes`，`ELF64 LE EM_AARCH64`）
 3. `[PASS] Bundled CJK fonts verified`：`assets/ce.dat/fonts/cjk/` 完整内置 `MiSans-Medium.ttf`（`29,571` 字形）、`MiSansLatin-Medium.ttf`（`1,336` 字形）、`MiSansLatin-Demibold.ttf`、`MiSans-LICENSE.txt`、`font.ini`，且 **0 个 `NotoSans*` 残留文件**；
 4. `[PASS] ce.msg verified across english/chinese/cht`：144 条掌机 UI 字符串（ID `1300..1491`）在简/繁/英三语全部齐备，在 `MiSans-Medium.ttf` 中 **缺失字形数为 0**；
@@ -116,4 +118,4 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
    Set-Location "<REPO_ROOT>\tools"
    .\deploy_to_handheld.ps1 -Logcat
    ```
-   该脚本自动安装 `Fallout2-Handheld-HF162D-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层。
+   该脚本自动安装 `Fallout2-Handheld-HF162D-v1.0.0-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层。
