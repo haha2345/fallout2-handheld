@@ -41,6 +41,7 @@
 #endif
 
 #include "app_version.h"
+#include "crash_archive_policy.h"
 #include "debug.h"
 #include "dev_autotest.h"
 #include "loadsave.h"
@@ -160,27 +161,32 @@ namespace {
         if (dp == nullptr) {
             return;
         }
-        std::vector<std::string> files;
+        std::vector<CrashArchiveCandidate> candidates;
         struct dirent* entry;
         while ((entry = readdir(dp)) != nullptr) {
             std::string name(entry->d_name);
-            bool isCrash = (name.compare(0, 13, "native_crash_") == 0
-                || name.compare(0, 11, "java_crash_") == 0
-                || name.compare(0, 13, "crash_report_") == 0)
-                && name.size() > 4
-                && name.compare(name.size() - 4, 4, ".log") == 0;
-            if (isCrash) {
-                files.push_back(name);
+            if (name.size() <= 4 || name.compare(name.size() - 4, 4, ".log") != 0) {
+                continue;
             }
+            std::string fullPath = dir + "/" + name;
+            struct stat st {};
+            int64_t mtimeSec = 0;
+            int64_t mtimeNsec = 0;
+            if (stat(fullPath.c_str(), &st) == 0) {
+#ifdef __APPLE__
+                mtimeSec = static_cast<int64_t>(st.st_mtimespec.tv_sec);
+                mtimeNsec = static_cast<int64_t>(st.st_mtimespec.tv_nsec);
+#else
+                mtimeSec = static_cast<int64_t>(st.st_mtim.tv_sec);
+                mtimeNsec = static_cast<int64_t>(st.st_mtim.tv_nsec);
+#endif
+            }
+            candidates.push_back({ std::move(name), mtimeSec, mtimeNsec });
         }
         closedir(dp);
-        if (static_cast<int>(files.size()) <= kMaxCrashArchives) {
-            return;
-        }
-        std::sort(files.begin(), files.end());
-        size_t removeCount = files.size() - static_cast<size_t>(kMaxCrashArchives);
-        for (size_t i = 0; i < removeCount; i++) {
-            remove((dir + "/" + files[i]).c_str());
+
+        for (const std::string& victim : selectCrashArchivesToPrune(candidates, kMaxCrashArchives)) {
+            remove((dir + "/" + victim).c_str());
         }
     }
 #endif
@@ -1999,6 +2005,16 @@ void errorReportStart()
         }
         raise(problem);
     } else if (hasPendingCrash) {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        if (usesLogs()) {
+            std::lock_guard<std::mutex> lock(gLogFileMutex);
+            pruneCrashArchivesInDir(privateLogsDir());
+            std::string pubDir = publicLogsDir();
+            if (!pubDir.empty() && pubDir != privateLogsDir()) {
+                pruneCrashArchivesInDir(pubDir);
+            }
+        }
+#endif
         raise(pendingCrash);
     } else if (readPlatformProblem(&problem) || readPreviousPage(&problem)) {
         raise(problem);

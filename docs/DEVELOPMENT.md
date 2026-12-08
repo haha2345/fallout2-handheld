@@ -23,9 +23,8 @@ c++ -std=c++17 -Wall -Wextra -Werror -Isrc -Ithird_party/stb \
   tests/cjk_font_coverage_test.cc src/cjk_charset.cc \
   -o /tmp/cjk_font_coverage_test
 /tmp/cjk_font_coverage_test \
-  files/ce.dat/fonts/cjk/NotoSansTC.ttf \
+  files/ce.dat/fonts/cjk/MiSans-Medium.ttf \
   files/ce.dat/text/cht/game/ce.msg \
-  files/ce.dat/fonts/cjk/NotoSansSC.ttf \
   files/ce.dat/text/chinese/game/ce.msg
 
 c++ -std=c++17 -Wall -Wextra -Werror -Isrc \

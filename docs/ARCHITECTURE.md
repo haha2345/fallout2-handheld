@@ -63,7 +63,7 @@ fallout2.cfg / TEXT 目录
 - 简体中文通常使用 GBK。
 - 繁体中文通常使用 Big5/CP950。
 - 外部 `font.ini` 可以声明 UTF-8，但配置或字体无效时必须回退到内置
-  `NotoSansSC.ttf` 或 `NotoSansTC.ttf`。
+  `MiSans-Medium.ttf`。
 - 两字节字符不能被按单字节拆行；断行必须保留完整字符。
 
 主要文件：
@@ -98,10 +98,8 @@ GitHub Releases
 ## 平台构建
 
 - `CMakeLists.txt`：桌面、Android native、iOS 和 Web 共用。
-- `os/android/app/build.gradle`：Gradle variant、ABI、签名和 `ce.dat` 资产。
+- `os/android/app/build.gradle`：Gradle variant、ABI、签名和 `ce.dat` 资产（本地可通过主仓库 `tools/build_apk.ps1` 构建）。
 - `os/web/build.py`：Emscripten 4.0.4、WASM32/Asyncify 和静态包。
-- `.github/workflows/ci-build.yml`：多平台持续构建。
-- `.github/workflows/android-release.yml`：arm64 APK 的正式发布。
 
 ## 非目标
 

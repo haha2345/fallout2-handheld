@@ -469,6 +469,8 @@ set(FALLOUT_PLATFORM_SOURCES
     "src/touch.h"
     "src/action_log.cc"
     "src/action_log.h"
+    "src/crash_archive_policy.cc"
+    "src/crash_archive_policy.h"
     "src/error_report.cc"
     "src/error_report.h"
     "src/app_version.cc"
@@ -971,6 +973,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     ce_add_test(autosave_ring_test "src/autosave_ring_policy.cc")
     ce_add_test(gamepad_math_test "src/gamepad_math.cc")
     ce_add_test(combat_tactics_logic_test "src/combat_tactics_logic.cc")
+    ce_add_test(crash_archive_policy_test "src/crash_archive_policy.cc")
     ce_add_test(exploration_ux_policy_test "src/exploration_ux_policy.cc")
     ce_add_test(sfall_global_vars_test "src/sfall_global_vars.cc")
     target_compile_options(sfall_global_vars_test PRIVATE -fsanitize=alignment -fno-sanitize-recover=alignment)
@@ -987,6 +990,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             autosave_ring_test
             gamepad_math_test
             combat_tactics_logic_test
+            crash_archive_policy_test
             exploration_ux_policy_test
             sfall_global_vars_test
     )

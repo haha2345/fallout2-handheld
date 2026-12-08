@@ -57,7 +57,7 @@ device-only symptom is fixed.
 - `os/web/`: browser build, launcher, storage, save transfer and web tests.
 - `os/ios/`, `os/macos/`, `os/windows/`: platform metadata and packaging.
 - `tests/`: focused C++ tests and JVM-compatible test mains.
-- `.github/workflows/`: CI, Android release, web and platform builds.
+- `.github/`: PR template and optional GitHub Actions workflows when configured.
 - `docs/`: architecture, development, release, diagnosis and feature notes.
 - `extras/chs/`: optional external Chinese font configuration.
 - `.android-signing/`: ignored local signing material. Never commit it.
