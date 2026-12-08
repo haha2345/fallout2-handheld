@@ -662,28 +662,30 @@ def scan_folder_files(base_dir: Path) -> Dict[str, Path]:
     return out
 
 
-def build_vfs_layers() -> Tuple[List[VfsLayer], List[VfsLayer], Dict[str, object]]:
-    layers: List[VfsLayer] = []
-
-    def pick_file(rel: str) -> Path:
+def resolve_source_file(rel: str) -> Path:
+    if HF162D_DIR != HF162A_DIR:
         p_d = HF162D_DIR / rel
         if p_d.exists():
             return p_d
-        return HF162A_DIR / rel
+    return HF162A_DIR / rel
+
+
+def build_vfs_layers() -> Tuple[List[VfsLayer], List[VfsLayer], Dict[str, object]]:
+    layers: List[VfsLayer] = []
+    split_dirs = HF162D_DIR != HF162A_DIR
 
     for base_dat in ["master.dat", "critter.dat", "sfall.dat"]:
-        p = pick_file(base_dat)
+        p = resolve_source_file(base_dat)
         if p.exists():
-            layers.append(VfsLayer(base_dat + (" [HF162D]" if p.parent == HF162D_DIR else ""), "dat", p, dat=DatArchive(p)))
+            tag = " [HF162D]" if (split_dirs and p.parent == HF162D_DIR) else ""
+            layers.append(VfsLayer(base_dat + tag, "dat", p, dat=DatArchive(p)))
 
     active_mod_names: List[str] = list(HANDHELD_ACTIVE_MODS)
     disabled_mod_names: List[str] = list(HANDHELD_DISABLED_MODS)
 
     def make_mod_layer(mod_name: str) -> Optional[VfsLayer]:
-        p_d = HF162D_DIR / "mods" / mod_name
-        p_a = HF162A_DIR / "mods" / mod_name
-        p = p_d if p_d.exists() else p_a
-        tag = " [HF162D]" if p == p_d else ""
+        p = resolve_source_file(f"mods/{mod_name}")
+        tag = " [HF162D]" if (split_dirs and p == HF162D_DIR / "mods" / mod_name) else ""
         if not p.exists():
             return None
         if p.is_dir():
@@ -702,8 +704,9 @@ def build_vfs_layers() -> Tuple[List[VfsLayer], List[VfsLayer], Dict[str, object
             disabled_layers.append(lyr)
 
     loose_map = scan_folder_files(HF162A_DIR / "data")
-    loose_d = scan_folder_files(HF162D_DIR / "data")
-    loose_map.update(loose_d)
+    if split_dirs:
+        loose_d = scan_folder_files(HF162D_DIR / "data")
+        loose_map.update(loose_d)
     layers.append(VfsLayer("data/ (loose + HF162D)", "dir", HF162A_DIR / "data", folder_files=loose_map))
 
     meta = {"active_mods": active_mod_names, "disabled_mods": disabled_mod_names}
@@ -1356,7 +1359,7 @@ def run_audit() -> dict:
                 critter_art_prefixes.add(fn[:-2])
                 critter_art_prefixes.add(fn[:-1])
 
-    npcarmor_path = HF162A_DIR / "mods" / "npcarmor.ini"
+    npcarmor_path = resolve_source_file("mods/npcarmor.ini")
     npcarmor_checks = []
     if npcarmor_path.exists():
         sec = None
@@ -1449,7 +1452,8 @@ def run_audit() -> dict:
 
     # AUD-07: All .ini / .cfg files
     ini_files: List[Tuple[str, Path]] = []
-    for base_root, tag in [(HF162A_DIR, "HF162A"), (HF162D_DIR, "HF162D")]:
+    ini_roots = [(HF162A_DIR, "HF162D")] if HF162D_DIR == HF162A_DIR else [(HF162A_DIR, "HF162A"), (HF162D_DIR, "HF162D")]
+    for base_root, tag in ini_roots:
         for sub in ["", "mods", "mods/sfall", "translations"]:
             d = base_root / sub if sub else base_root
             if d.exists():
@@ -1522,7 +1526,7 @@ def run_audit() -> dict:
                 "max_map_id": max(map_ids) if map_ids else -1,
             })
 
-    elev_path = HF162A_DIR / "mods" / "elevators.ini"
+    elev_path = resolve_source_file("mods/elevators.ini")
     elev_issues = []
     win_max_map_id = maps_txt_audit[-1]["max_map_id"] if maps_txt_audit else 999
     if elev_path.exists():
@@ -1708,7 +1712,12 @@ def build_fix_dat_and_mods_order() -> dict:
         for k in lyr.list_keys():
             vfs_winners[k] = (idx, lyr)
 
-    rpu_chs_lyr = lyr_by_name["rpu_chinese_simplified.dat [HF162D]"]
+    rpu_chs_lyr = lyr_by_name.get("rpu_chinese_simplified.dat [HF162D]") or lyr_by_name.get("rpu_chinese_simplified.dat")
+    if rpu_chs_lyr is None:
+        raise FileNotFoundError(
+            f"rpu_chinese_simplified.dat not found under {HF162A_DIR / 'mods'}. "
+            "Pass --game-dir \"<path to HF 1.6.2D game folder>\"."
+        )
     dat_payloads: Dict[str, bytes] = {}
     fix_log: List[dict] = []
 
@@ -1777,7 +1786,7 @@ def build_fix_dat_and_mods_order() -> dict:
                 })
 
     # 2. Fix mods/npcarmor.ini (replace missing HFCABL 16777372 with hfcmbtb 16777376)
-    npcarmor_p = HF162A_DIR / "mods" / "npcarmor.ini"
+    npcarmor_p = resolve_source_file("mods/npcarmor.ini")
     if npcarmor_p.exists():
         txt = npcarmor_p.read_text(encoding="gb18030", errors="replace")
         new_txt = txt.replace("CombatMk3=16777372", "CombatMk3=16777376 ; [HF162D-Fix] HFCABL missing, fallback to hfcmbtb")
@@ -1785,7 +1794,7 @@ def build_fix_dat_and_mods_order() -> dict:
         fix_log.append({"file": "mods\\npcarmor.ini", "actions_sample": ["Replaced missing HFCABL FID 16777372 -> 16777376 (hfcmbtb) on [7],[8],[9],[10],[14]"]})
 
     # 3. Fix mods/sfall-mods.ini (fix malformed section headers + UTF-8 -> GBK + Key=0 to avoid conflict with fo2tweaks highlighting)
-    sfall_mods_p = HF162A_DIR / "mods" / "sfall-mods.ini"
+    sfall_mods_p = resolve_source_file("mods/sfall-mods.ini")
     if sfall_mods_p.exists():
         _, txt, _ = detect_encoding_and_decode(sfall_mods_p.read_bytes())
         txt = txt.replace("[Highlighting]  [高亮显示]", "[Highlighting] ; [高亮显示]")
@@ -1795,7 +1804,7 @@ def build_fix_dat_and_mods_order() -> dict:
         fix_log.append({"file": "mods\\sfall-mods.ini", "actions_sample": ["Fixed section headers with ';'", "Converted UTF-8 -> GBK", "Set Highlighting Key=0"]})
 
     # 4. Fix mods/fo2tweaks.ini (disable CE-incompatible improved_grenades=0, convert UTF-8 -> GBK)
-    fo2tw_p = HF162A_DIR / "mods" / "fo2tweaks.ini"
+    fo2tw_p = resolve_source_file("mods/fo2tweaks.ini")
     if fo2tw_p.exists():
         _, txt, _ = detect_encoding_and_decode(fo2tw_p.read_bytes())
         txt = re.sub(r"^improved_grenades=1\b", "improved_grenades=0 ; [HF162D-Fix] Disabled HOOK_TARGETOBJECT/HOOK_ONEXPLOSION unsupported in CE", txt, flags=re.MULTILINE)
@@ -1804,10 +1813,10 @@ def build_fix_dat_and_mods_order() -> dict:
 
     # 5. Convert UTF-8 INI files (ddraw.ini, rpu.ini, upu.ini, party_orders.ini) to clean GBK without BOM
     for rel, src in [
-        ("ddraw.ini", HF162D_DIR / "ddraw.ini"),
-        ("mods\\rpu.ini", HF162A_DIR / "mods" / "rpu.ini"),
-        ("mods\\upu.ini", HF162A_DIR / "mods" / "upu.ini"),
-        ("mods\\party_orders.ini", HF162A_DIR / "mods" / "party_orders.ini"),
+        ("ddraw.ini", resolve_source_file("ddraw.ini")),
+        ("mods\\rpu.ini", resolve_source_file("mods/rpu.ini")),
+        ("mods\\upu.ini", resolve_source_file("mods/upu.ini")),
+        ("mods\\party_orders.ini", resolve_source_file("mods/party_orders.ini")),
     ]:
         if src.exists():
             _, txt, _ = detect_encoding_and_decode(src.read_bytes())
@@ -1924,32 +1933,65 @@ def build_fix_dat_and_mods_order() -> dict:
 
 
 def main():
+    global HF162A_DIR, HF162D_DIR
     ap = argparse.ArgumentParser(description="HF162D Multi-Mod Audit & DAT2 Builder")
+    ap.add_argument(
+        "--game-dir",
+        type=Path,
+        default=None,
+        help="Path to merged HF 1.6.2D game directory (or base HF 1.6.2A directory when --patch-dir is also given)",
+    )
+    ap.add_argument(
+        "--patch-dir",
+        type=Path,
+        default=None,
+        help="Optional path to separate HF 1.6.2D patch folder ('HF') overlaying --game-dir",
+    )
     ap.add_argument("--out", default=str(AUDIT_WORK / "audit_results.json"), help="Output JSON report path")
-    ap.add_argument("--build-fix", action="store_true", help="Build zz_hf162d_handheld_fix.dat and mods_order_handheld.txt")
+    ap.add_argument("--build-fix", action="store_true", help="Run audit and build zz_hf162d_handheld_fix.dat")
+    ap.add_argument(
+        "--build-fix-only",
+        action="store_true",
+        help="Directly build releases/zz_hf162d_handheld_fix.dat, mods_order_handheld.txt, and handheld_overlay/ without running full audit JSON",
+    )
     args = ap.parse_args()
 
-    rep = run_audit()
-    out_path = Path(args.out)
-    out_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"Audit complete -> {out_path}")
-    print(f"AUD-01: {rep['AUD-01']['total_winning_int']} .int scripts, {rep['AUD-01']['non_identical_overrides']} non-identical overrides")
-    print(f"AUD-02: {rep['AUD-02']['winning_gvar_count']} GVARs, {len(rep['AUD-02']['oob_gvar_refs'])} OOB GVAR refs, {len(rep['AUD-02']['mvar_count_changes_across_mods'])} MVAR count changes")
-    print(
-        f"AUD-03: {rep['AUD-03']['total_winning_msg']} .msg files, enc={rep['AUD-03']['encoding_summary']}, "
-        f"{rep['AUD-03']['files_with_issues_count']} files with issues, "
-        f"{rep['AUD-03']['script_missing_chs_only_refs_count']} chs-only missing refs (pre-fix), "
-        f"{rep['AUD-03']['script_missing_msg_refs_count']} missing-in-both script msg refs"
-    )
-    print(f"AUD-04: {rep['AUD-04']['audio_refs_checked']} audio refs, {rep['AUD-04']['missing_audio_count']} missing, {rep['AUD-04']['case_mismatch_count']} case diffs")
-    print(f"AUD-05: {len(rep['AUD-05']['npc_entries'])} NPC armor profiles checked")
-    print(f"AUD-06: {len(rep['AUD-06']['unique_sfall_opcodes'])} sfall opcodes, {len(rep['AUD-06']['unique_sfall_funcs'])} sfall_funcs, {len(rep['AUD-06']['hooks_registered'])} hooks, {len(rep['AUD-06']['p0_compat_risks'])} P0 risks")
-    print(f"AUD-07: {rep['AUD-07']['total_ini_cfg']} ini/cfg files checked")
-    print(f"AUD-08: {len(rep['AUD-08']['maps_txt_layers'])} maps.txt layers, {len(rep['AUD-08']['elevators_ini_issues'])} elevators.ini issues")
+    if args.game_dir is not None:
+        HF162A_DIR = args.game_dir.resolve()
+        HF162D_DIR = args.patch_dir.resolve() if args.patch_dir is not None else HF162A_DIR
+    elif args.patch_dir is not None:
+        HF162D_DIR = args.patch_dir.resolve()
 
-    if args.build_fix:
+    if not HF162A_DIR.is_dir():
+        raise SystemExit(
+            f"[ERROR] Game directory not found: {HF162A_DIR}\n"
+            "Pass --game-dir \"<path to your HF 1.6.2D Fallout 2 folder>\" --build-fix-only"
+        )
+
+    if not args.build_fix_only:
+        rep = run_audit()
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
+        print(f"Audit complete -> {out_path}")
+        print(f"AUD-01: {rep['AUD-01']['total_winning_int']} .int scripts, {rep['AUD-01']['non_identical_overrides']} non-identical overrides")
+        print(f"AUD-02: {rep['AUD-02']['winning_gvar_count']} GVARs, {len(rep['AUD-02']['oob_gvar_refs'])} OOB GVAR refs, {len(rep['AUD-02']['mvar_count_changes_across_mods'])} MVAR count changes")
+        print(
+            f"AUD-03: {rep['AUD-03']['total_winning_msg']} .msg files, enc={rep['AUD-03']['encoding_summary']}, "
+            f"{rep['AUD-03']['files_with_issues_count']} files with issues, "
+            f"{rep['AUD-03']['script_missing_chs_only_refs_count']} chs-only missing refs (pre-fix), "
+            f"{rep['AUD-03']['script_missing_msg_refs_count']} missing-in-both script msg refs"
+        )
+        print(f"AUD-04: {rep['AUD-04']['audio_refs_checked']} audio refs, {rep['AUD-04']['missing_audio_count']} missing, {rep['AUD-04']['case_mismatch_count']} case diffs")
+        print(f"AUD-05: {len(rep['AUD-05']['npc_entries'])} NPC armor profiles checked")
+        print(f"AUD-06: {len(rep['AUD-06']['unique_sfall_opcodes'])} sfall opcodes, {len(rep['AUD-06']['unique_sfall_funcs'])} sfall_funcs, {len(rep['AUD-06']['hooks_registered'])} hooks, {len(rep['AUD-06']['p0_compat_risks'])} P0 risks")
+        print(f"AUD-07: {rep['AUD-07']['total_ini_cfg']} ini/cfg files checked")
+        print(f"AUD-08: {len(rep['AUD-08']['maps_txt_layers'])} maps.txt layers, {len(rep['AUD-08']['elevators_ini_issues'])} elevators.ini issues")
+
+    if args.build_fix or args.build_fix_only:
         build_res = build_fix_dat_and_mods_order()
-        (AUDIT_WORK / "fix_build_result.json").write_text(json.dumps(build_res, indent=2, ensure_ascii=False), encoding="utf-8")
+        if AUDIT_WORK.is_dir():
+            (AUDIT_WORK / "fix_build_result.json").write_text(json.dumps(build_res, indent=2, ensure_ascii=False), encoding="utf-8")
         print(f"Fix DAT built: {build_res['fix_dat_path']} ({build_res['fix_dat_size']} bytes, {build_res['fix_dat_entries']} files)")
         print(f"DAT2 self-test: {build_res['verify_msg']}")
         print(f"mods_order_handheld.txt: {build_res['mods_order_path']}")

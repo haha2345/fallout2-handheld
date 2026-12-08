@@ -76,10 +76,17 @@ if (-not (Test-Path $builtApk)) {
 }
 
 New-Item -ItemType Directory -Force -Path $ReleasesDir | Out-Null
+$abiSuffix = switch ($Abi) {
+    "arm64-v8a"   { "arm64" }
+    "armeabi-v7a" { "armv7" }
+    "x86"         { "x86" }
+    "x86_64"      { "x86_64" }
+    default       { if ($Abi -match ",") { "universal" } else { ($Abi -replace "[^A-Za-z0-9_-]", "_") } }
+}
 $outName = if ($Variant -eq "Release") {
-    "Fallout2-Handheld-HF162D-arm64.apk"
+    "Fallout2-Handheld-HF162D-$abiSuffix.apk"
 } else {
-    "Fallout2-Handheld-HF162D-$($Variant.ToLower())-arm64.apk"
+    "Fallout2-Handheld-HF162D-$($Variant.ToLower())-$abiSuffix.apk"
 }
 $destApk = Join-Path $ReleasesDir $outName
 Copy-Item -Force $builtApk $destApk

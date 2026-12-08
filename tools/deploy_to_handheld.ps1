@@ -8,6 +8,7 @@ param(
     [string]$ModsRemoteDir = "",
     [string]$Serial = "",
     [switch]$SkipApk,
+    [switch]$AllowMissingFixDat,
     [switch]$Logcat
 )
 
@@ -21,6 +22,13 @@ if (-not $ApkPath) {
 $FixDatPath = Join-Path $ReleasesDir "zz_hf162d_handheld_fix.dat"
 $ModsOrderPath = Join-Path $ReleasesDir "mods_order_handheld.txt"
 $OverlayDir = Join-Path $ReleasesDir "handheld_overlay"
+
+if (-not (Test-Path $ModsOrderPath)) {
+    throw "Missing mod load order file: $ModsOrderPath"
+}
+if (-not (Test-Path $FixDatPath) -and -not $AllowMissingFixDat) {
+    throw "Missing HF 1.6.2D fix pack: $FixDatPath. Generate it first via: python tools\audit_hf162d.py --game-dir `"<HF162D_GAME_DIR>`" --build-fix-only (or pass -AllowMissingFixDat to skip)."
+}
 
 $adb = (Get-Command adb -ErrorAction SilentlyContinue).Source
 if (-not $adb -and $env:ANDROID_HOME) {

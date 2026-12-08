@@ -10,8 +10,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-arm64.apk` | `9,911,161` 字节 (`9.45 MiB`)；APK Signature Scheme v2 验签通过 |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-arm64.apk.sha256` | `bc8d6430178516849a2c5d6a3a980cf551bbac94543f917c8bcfe705a92657e8` |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-arm64.apk` | `9,918,489` 字节 (`9.46 MiB`)；APK Signature Scheme v2 正式证书验签通过 |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-arm64.apk.sha256` | `04f643d73ddec8b3111f1b983c3708576932728a4324f9e6d21dcad95dfd2695` |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（`ddraw.ini` + 6 个 `mods/*.ini`），无 BOM |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
@@ -66,27 +66,27 @@
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
-- **构建结果**：`BUILD SUCCESSFUL in 2m 7s`（53 tasks: 29 executed, 24 up-to-date）
-- **生成 APK**：`releases/Fallout2-Handheld-HF162D-arm64.apk`（`9,911,161` 字节 / `9.45 MiB`）
+- **构建结果**：`BUILD SUCCESSFUL in 2m 2s`（持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
+- **生成 APK**：`releases/Fallout2-Handheld-HF162D-arm64.apk`（`9,918,489` 字节 / `9.46 MiB`）
 
 ### 3.2 `verify_release.py` 全量离线验收结果
 
 执行命令：`python tools\verify_release.py --sdk-dir "<ANDROID_SDK>"`（退出码 `0`）：
 
-1. `[PASS] APK Signature Verified`：`apksigner verify --verbose --print-certs` 验证 `APK Signature Scheme v2: true`；
+1. `[PASS] APK Signature Verified`：`apksigner verify --verbose --print-certs` 验证 `APK Signature Scheme v2: true`（非 `Android Debug` 临时证书）；
 2. `[PASS] ELF64 AArch64 verified`：
-   - `lib/arm64-v8a/libfallout2-ce.so`（`6,471,840 bytes`，`ELF64 LE EM_AARCH64`）
+   - `lib/arm64-v8a/libfallout2-ce.so`（`6,487,504 bytes`，`ELF64 LE EM_AARCH64`）
    - `lib/arm64-v8a/libfallout2-import.so`（`803,920 bytes`，`ELF64 LE EM_AARCH64`）
 3. `[PASS] Bundled CJK fonts verified`：`assets/ce.dat/fonts/cjk/` 完整内置 `MiSans-Medium.ttf`（`29,571` 字形）、`MiSansLatin-Medium.ttf`（`1,336` 字形）、`MiSansLatin-Demibold.ttf`、`MiSans-LICENSE.txt`、`font.ini`，且 **0 个 `NotoSans*` 残留文件**；
 4. `[PASS] ce.msg verified across english/chinese/cht`：144 条掌机 UI 字符串（ID `1300..1491`）在简/繁/英三语全部齐备，在 `MiSans-Medium.ttf` 中 **缺失字形数为 0**；
-5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 已无 `signal_close_game`（`0x8127`）指令、所有 `.msg` 在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
+5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 已无 `signal_close_game`（`0x8127`）指令、64 个中文 `.msg`（`text\chs\*`）在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
 6. `[PASS] Physical GBK INI overlay verified`：`releases/handheld_overlay/` 下 7 个 `.ini` 文件均无 UTF-8 BOM 且通过 GBK 严格校验。
 
 ### 3.3 WSL2 Linux `ASan+UBSan`、CJK 与实景集成测试结果
 
 1. **WSL2 5 项独立 CJK/语言测试**：`cjk_charset_test`、`cjk_font_coverage_test`（`MiSans-Medium.ttf`）、`chinese_ui_localization_test`、`cjk_font_pack_test`、`game_language_test` 全部输出 `ok`；
 2. **`tests/script_serialization_test.py`**：`PASS: 2328 save/parse cases` + `PASS: 608 reader cases`；
-3. **WSL2 `out/build/linux-asan`（`-fsanitize=address,undefined -fno-omit-frame-pointer`）单元测试**：完整引擎 `fallout2-ce` 与 `ce_unit_tests` 编译通过，`ctest --output-on-failure` **11/11 全部通过**（`save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`）；
+3. **WSL2 `out/build/linux-asan`（`-fsanitize=address,undefined -fno-omit-frame-pointer`）单元测试**：完整引擎 `fallout2-ce` 与 `ce_unit_tests` 编译通过，`ctest --output-on-failure` **12/12 全部通过**（`save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`crash_archive_policy_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`）；
 4. **WSL2 WSLg `ASan+UBSan` 实景集成测试（`--dev-skip-opening-movies --dev-new-game`，加载 HF 1.6.2D + 28 Mods + `ce.dat` + `handheld_overlay`，`ASAN_OPTIONS=detect_leaks=0 LIBGL_ALWAYS_SOFTWARE=1`）**：
    - `firstmap`（exit 0）：验证世界加载、`MiSans-Medium.ttf` 启用、触控与缩放正常（`zoom 1.850`, `227` 非循环调色板色表就绪）；
    - `handheld_combat`（exit 0）：验证敌我开战、`combatTacticsPreviewApproach` 只读无副作用（`previewed=1, moveTile=18091, totalAp=7, medCost=4`）、`EndTurnConfirmState` 状态机及真实触发 `combatTacticsAttack`；

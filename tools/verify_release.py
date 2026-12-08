@@ -225,6 +225,11 @@ def main() -> int:
         default=Path(__file__).resolve().parents[1] / "releases" / "mods_order_handheld.txt",
     )
     parser.add_argument("--sdk-dir", type=Path, default=None)
+    parser.add_argument(
+        "--allow-debug-cert",
+        action="store_true",
+        help="Allow CN=Android Debug signer certificate (for local debug/phone builds only)",
+    )
     args = parser.parse_args()
 
     if not args.apk.is_file():
@@ -233,6 +238,12 @@ def main() -> int:
 
     # 1. APK signature
     sig_out = check_apk_signature(args.apk, args.sdk_dir)
+    if not args.allow_debug_cert and "CN=Android Debug" in sig_out:
+        raise AssertionError(
+            "Release APK is signed with a temporary 'CN=Android Debug' certificate. "
+            "Configure a persistent release keystore in engine/.android-signing/release-keystore.properties "
+            "(or pass --allow-debug-cert for local debug builds)."
+        )
     sig_lines = [ln for ln in sig_out.splitlines() if "Verifies" in ln or "Verified using" in ln or "Signer #1 certificate" in ln]
     print("[PASS] APK Signature Verified:")
     for ln in sig_lines[:6]:
@@ -325,13 +336,18 @@ def main() -> int:
         raise AssertionError("scripts\\glochkzf.int still contains signal_close_game opcode 0x8127")
 
     dat_missing_glyphs: List[Tuple[str, str]] = []
+    checked_dat_msgs = 0
     for name, _f, _u, _p, payload in dat_entries:
-        if name.lower().endswith(".msg") and "\\chinese\\" in name.lower():
+        nl = name.lower()
+        if nl.endswith(".msg") and ("\\chs\\" in nl or "\\chinese\\" in nl):
+            checked_dat_msgs += 1
             txt = payload.decode("gb18030", errors="strict")
             for ch in txt:
                 cp = ord(ch)
                 if cp >= 0x20 and cp not in supported_cps:
                     dat_missing_glyphs.append((name, ch))
+    if checked_dat_msgs == 0:
+        raise AssertionError("Fix DAT contained 0 Chinese (.msg under text\\chs\\ or text\\chinese\\) files to verify")
     if dat_missing_glyphs:
         raise AssertionError(f"Missing MiSans glyphs in fix DAT .msg: {dat_missing_glyphs[:10]}")
 
@@ -381,7 +397,7 @@ def main() -> int:
 
     print(
         f"[PASS] DAT fix pack verified: {len(dat_entries)} sorted entries, zlib OK, "
-        f"glochkzf.int safe, 0 missing MiSans glyphs, mods_order valid (incl. P0 mods)"
+        f"glochkzf.int safe, {checked_dat_msgs} CHS .msg verified (0 missing MiSans glyphs), mods_order valid (incl. P0 mods)"
     )
     print(f"[PASS] Physical GBK INI overlay verified: {len(expected_inis)} files in {overlay_dir}")
     print(f"[PASS] Release APK size: {args.apk.stat().st_size:,} bytes ({args.apk.stat().st_size / (1024 * 1024):.2f} MiB)")

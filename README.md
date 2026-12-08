@@ -77,10 +77,11 @@
 2. **导入游戏数据与掌机修复包**
    - 首次启动可通过 App 内置导入界面导入电脑端 **HF 1.6.2D** 游戏文件夹或压缩包（`.zip` / `.7z` / `.rar`）；
    - 将仓库 `releases/` 目录下的修复包与配置覆盖到设备的游戏目录（或直接运行 `tools/deploy_to_handheld.ps1`）：
-     - `releases/zz_hf162d_handheld_fix.dat` → 游戏根目录
+     - `releases/zz_hf162d_handheld_fix.dat` → 游戏目录 `mods/zz_hf162d_handheld_fix.dat`
      - `releases/mods_order_handheld.txt` → 游戏目录 `mods/mods_order.txt`
      - `releases/handheld_overlay/` → 覆盖 `ddraw.ini` 与 `mods/*.ini`
      - 清理原整合包遗留散文件 `data/text/CHS/{dialog/VCCasidy.msg, dialog/ectrappr.msg, game/map.msg, game/scrname.msg}`，避免高优先级散文件覆盖修复 `.dat`。
+   - 注：由于开源仓库不托管受版权保护的游戏/Mod 脚本与文本资产，克隆源码后若本地尚无 `releases/zz_hf162d_handheld_fix.dat`，可指向你合法拥有的 **HF 1.6.2D** 游戏目录一键生成（详见下方「从源码构建」第 2 步）。
 
 ---
 
@@ -93,9 +94,18 @@ git clone --recursive https://github.com/haha2345/fallout2-handheld.git
 cd fallout2-handheld
 ```
 
-### 2. 构建 Android ARM64 Release APK
+### 2. 生成 HF 1.6.2D 掌机兼容修复包（`zz_hf162d_handheld_fix.dat`）
+
+指向本地已解压合并的 **HF 1.6.2D** 游戏根目录（含 `master.dat` 与 `mods/`），生成 `releases/zz_hf162d_handheld_fix.dat`、`releases/mods_order_handheld.txt` 与 `releases/handheld_overlay/`：
+
+```powershell
+python tools\audit_hf162d.py --game-dir "<你的 HF 1.6.2D 游戏目录>" --build-fix-only
+```
+
+### 3. 构建 Android ARM64 Release APK
 
 前置依赖：JDK 17、Android SDK、NDK `27.3.13750724`、CMake `3.22.1`、Python 3。
+正式发布建议先在 `engine/.android-signing/`（已被 Git 忽略）下放置持久化 `release.keystore` 与 `release-keystore.properties`（需离线备份，保证后续覆盖升级与应用内更新签名一致）。
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
@@ -107,7 +117,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
 python tools\verify_release.py
 ```
 
-### 3. 运行 Linux ASan/UBSan 与单元测试（WSL2 / Linux）
+### 4. 运行 Linux ASan/UBSan 与单元测试（WSL2 / Linux）
 
 ```bash
 cd engine
@@ -119,7 +129,7 @@ ctest --test-dir out/build/linux-asan --output-on-failure
 python3 tests/script_serialization_test.py
 ```
 
-### 4. 更多文档与验证报告
+### 5. 更多文档与验证报告
 
 - [构建、测试与真机验证报告](docs/BUILD_AND_TEST_REPORT.md)
 - [HF 1.6.2D 多 Mod 审计与脚本逆向报告](docs/MOD_AUDIT_REPORT.md)
