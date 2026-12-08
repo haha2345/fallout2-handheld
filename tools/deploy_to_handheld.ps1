@@ -1,0 +1,130 @@
+<#
+.SYNOPSIS
+One-click ADB installer and hot-patch deployer for Android handheld devices.
+#>
+param(
+    [string]$PackageId = "io.github.imbaner.fallout2ce",
+    [string]$ApkPath = "",
+    [string]$ModsRemoteDir = "",
+    [string]$Serial = "",
+    [switch]$SkipApk,
+    [switch]$Logcat
+)
+
+$ErrorActionPreference = "Stop"
+
+$RootDir = Split-Path -Parent $PSScriptRoot
+$ReleasesDir = Join-Path $RootDir "releases"
+if (-not $ApkPath) {
+    $ApkPath = Join-Path $ReleasesDir "Fallout2-Handheld-HF162D-arm64.apk"
+}
+$FixDatPath = Join-Path $ReleasesDir "zz_hf162d_handheld_fix.dat"
+$ModsOrderPath = Join-Path $ReleasesDir "mods_order_handheld.txt"
+$OverlayDir = Join-Path $ReleasesDir "handheld_overlay"
+
+$adb = (Get-Command adb -ErrorAction SilentlyContinue).Source
+if (-not $adb -and $env:ANDROID_HOME) {
+    $candidate = Join-Path $env:ANDROID_HOME "platform-tools\adb.exe"
+    if (Test-Path $candidate) { $adb = $candidate }
+}
+if (-not $adb -and $env:LOCALAPPDATA) {
+    $candidate = Join-Path $env:LOCALAPPDATA "Android\Sdk\platform-tools\adb.exe"
+    if (Test-Path $candidate) { $adb = $candidate }
+}
+if (-not $adb -and (Test-Path "D:\Android\Sdk\platform-tools\adb.exe")) {
+    $adb = "D:\Android\Sdk\platform-tools\adb.exe"
+}
+if (-not $adb -and (Test-Path "D:\Applications\MuMuPlayer\nx_main\adb.exe")) {
+    $adb = "D:\Applications\MuMuPlayer\nx_main\adb.exe"
+}
+if (-not $adb) {
+    throw "adb.exe not found in PATH, ANDROID_HOME, LOCALAPPDATA\Android\Sdk, or MuMuPlayer."
+}
+
+$adbArgs = if ($Serial) { @("-s", $Serial) } else { @() }
+
+$devices = & $adb devices | Select-String -Pattern "\tdevice$"
+if ($Serial) {
+    $matched = $devices | Where-Object { $_.Line -match "^$([regex]::Escape($Serial))\tdevice$" }
+    if (-not $matched) {
+        throw "Android device '$Serial' is not connected/authorized over ADB."
+    }
+} elseif (-not $devices) {
+    throw "No authorized Android handheld connected over ADB. Enable USB debugging and authorize this PC."
+}
+
+if (-not $SkipApk) {
+    if (-not (Test-Path $ApkPath)) {
+        throw "APK not found: $ApkPath"
+    }
+    Write-Host "Installing $ApkPath..." -ForegroundColor Cyan
+    & $adb @adbArgs install -r $ApkPath
+    if ($LASTEXITCODE -ne 0) {
+        throw "adb install failed ($LASTEXITCODE)"
+    }
+}
+
+if (-not $ModsRemoteDir) {
+    $game1Dir = "/sdcard/Android/data/$PackageId/files/games/1"
+    $hasGame1 = (& $adb @adbArgs shell "[ -d '$game1Dir' ] && echo 1 || echo 0" 2>$null) -join ""
+    if ($hasGame1.Trim() -eq "1") {
+        $ModsRemoteDir = "$game1Dir/mods"
+    } else {
+        Write-Host "Note: $game1Dir does not exist yet. On Android 11+ (Scoped Storage/FUSE), launch the app once before deploying files via ADB so the app owns games/1." -ForegroundColor Yellow
+        $ModsRemoteDir = "/sdcard/Android/data/$PackageId/files/mods"
+    }
+}
+
+$pushedRemoteFiles = New-Object System.Collections.Generic.List[string]
+
+Write-Host "Pushing HF 1.6.2D fix pack and load order to $ModsRemoteDir..." -ForegroundColor Cyan
+& $adb @adbArgs shell "mkdir -p '$ModsRemoteDir'" | Out-Null
+if (Test-Path $FixDatPath) {
+    $remoteFixDat = "$ModsRemoteDir/zz_hf162d_handheld_fix.dat"
+    & $adb @adbArgs push $FixDatPath $remoteFixDat
+    if ($LASTEXITCODE -ne 0) { throw "Failed to push zz_hf162d_handheld_fix.dat" }
+    $pushedRemoteFiles.Add($remoteFixDat)
+}
+if (Test-Path $ModsOrderPath) {
+    $remoteModsOrder = "$ModsRemoteDir/mods_order.txt"
+    & $adb @adbArgs push $ModsOrderPath $remoteModsOrder
+    if ($LASTEXITCODE -ne 0) { throw "Failed to push mods_order.txt" }
+    $pushedRemoteFiles.Add($remoteModsOrder)
+}
+
+$GameRemoteDir = $ModsRemoteDir -replace '/mods$',''
+if (Test-Path $OverlayDir) {
+    Write-Host "Pushing physical GBK .ini overlay to $GameRemoteDir..." -ForegroundColor Cyan
+    $ddrawIni = Join-Path $OverlayDir "ddraw.ini"
+    if (Test-Path $ddrawIni) {
+        $remoteDdraw = "$GameRemoteDir/ddraw.ini"
+        & $adb @adbArgs push $ddrawIni $remoteDdraw
+        if ($LASTEXITCODE -ne 0) { throw "Failed to push ddraw.ini" }
+        $pushedRemoteFiles.Add($remoteDdraw)
+    }
+    $modsOverlayDir = Join-Path $OverlayDir "mods"
+    if (Test-Path $modsOverlayDir) {
+        Get-ChildItem $modsOverlayDir -File -Filter "*.ini" | ForEach-Object {
+            $remoteIni = "$ModsRemoteDir/$($_.Name)"
+            & $adb @adbArgs push $_.FullName $remoteIni
+            if ($LASTEXITCODE -ne 0) { throw "Failed to push $($_.Name)" }
+            $pushedRemoteFiles.Add($remoteIni)
+        }
+    }
+}
+
+if ($pushedRemoteFiles.Count -gt 0) {
+    $chmodTargets = ($pushedRemoteFiles | ForEach-Object { "'$_'" }) -join " "
+    & $adb @adbArgs shell "chmod a+rw $chmodTargets 2>/dev/null || true" | Out-Null
+}
+
+Write-Host "Cleaning stale loose .msg shadows under $GameRemoteDir/data/text..." -ForegroundColor Cyan
+$staleCleanup = "rm -f '$GameRemoteDir/data/text/CHS/dialog/VCCasidy.msg' '$GameRemoteDir/data/text/CHS/dialog/vccasidy.msg' '$GameRemoteDir/data/text/chs/dialog/VCCasidy.msg' '$GameRemoteDir/data/text/chs/dialog/vccasidy.msg' '$GameRemoteDir/data/text/CHS/dialog/ectrappr.msg' '$GameRemoteDir/data/text/chs/dialog/ectrappr.msg' '$GameRemoteDir/data/text/CHS/game/map.msg' '$GameRemoteDir/data/text/chs/game/map.msg' '$GameRemoteDir/data/text/CHS/game/scrname.msg' '$GameRemoteDir/data/text/chs/game/scrname.msg'"
+& $adb @adbArgs shell $staleCleanup | Out-Null
+
+Write-Host "Deployment complete." -ForegroundColor Green
+
+if ($Logcat) {
+    Write-Host "Streaming Fallout2-CE / CJK / Gamepad logs (Ctrl+C to stop)..." -ForegroundColor Yellow
+    & $adb @adbArgs logcat -s "SDL:V" "SDL/APP:V" "fallout2:V" "fallout2-ce:V" "*:E"
+}

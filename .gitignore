@@ -1,0 +1,9 @@
+audit_work/
+releases/*.apk
+releases/*.apk.sha256
+releases/*.dat
+releases/*.7z
+game_packages/
+__pycache__/
+*.pyc
+.DS_Store

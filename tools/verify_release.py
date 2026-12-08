@@ -1,0 +1,392 @@
+#!/usr/bin/env python3
+"""Offline release verifier for Fallout 2 HF 1.6.2D Android Handheld Port.
+
+Verifies without a physical Android device:
+  1. APK v1/v2/v3 signature via Android SDK apksigner.
+  2. ARM64 ELF64 native shared libraries (libfallout2-ce.so, libfallout2-import.so).
+  3. Bundled MiSans assets inside assets/ce.dat/fonts/cjk/ and absence of NotoSans*.
+  4. All ce.msg localization IDs (1300..1491) across english/chinese/cht and 100%
+     glyph coverage in MiSans-Medium.ttf via pure-Python TrueType cmap parsing.
+  5. Integrity of zz_hf162d_handheld_fix.dat (db.cc case-insensitive ASCII sort,
+     zlib decompression, zero signal_close_game opcode in glochkzf.int,
+     mods_order_handheld.txt load ordering including P0 mods, and physical GBK
+     .ini overlay in releases/handheld_overlay/).
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import os
+import re
+import struct
+import subprocess
+import sys
+import zipfile
+import zlib
+from pathlib import Path
+from typing import Dict, Iterable, List, Set, Tuple
+
+
+MSG_LINE_RE = re.compile(r"\{(\d+)\}\{([^}]*)\}\{(.*?)\}", re.DOTALL)
+
+
+def parse_ttf_cmap(font_bytes: bytes) -> Set[int]:
+    """Extracts all supported Unicode codepoints from a TTF/OTF font binary."""
+    sfnt_version, num_tables = struct.unpack_from(">IH", font_bytes, 0)
+    if sfnt_version not in (0x00010000, 0x4F54544F):  # TrueType or OTTO
+        raise ValueError(f"Unsupported font sfnt header: 0x{sfnt_version:08x}")
+
+    cmap_offset = None
+    for i in range(num_tables):
+        off = 12 + i * 16
+        tag, _chk, tbl_off, _tbl_len = struct.unpack_from(">4sIII", font_bytes, off)
+        if tag == b"cmap":
+            cmap_offset = tbl_off
+            break
+    if cmap_offset is None:
+        raise ValueError("Font missing 'cmap' table")
+
+    _version, num_subtables = struct.unpack_from(">HH", font_bytes, cmap_offset)
+    codepoints: Set[int] = set()
+
+    for i in range(num_subtables):
+        platform_id, encoding_id, rel_off = struct.unpack_from(
+            ">HHI", font_bytes, cmap_offset + 4 + i * 8
+        )
+        # Prefer Unicode BMP/Full (0,*) or Windows Unicode BMP/UCS-4 (3,1)/(3,10)
+        if not ((platform_id == 0) or (platform_id == 3 and encoding_id in (1, 10))):
+            continue
+
+        sub_off = cmap_offset + rel_off
+        fmt = struct.unpack_from(">H", font_bytes, sub_off)[0]
+
+        if fmt == 4:
+            seg_count_x2 = struct.unpack_from(">H", font_bytes, sub_off + 6)[0]
+            seg_count = seg_count_x2 // 2
+            end_codes_off = sub_off + 14
+            start_codes_off = end_codes_off + seg_count_x2 + 2
+            id_delta_off = start_codes_off + seg_count_x2
+            id_range_off = id_delta_off + seg_count_x2
+
+            for s in range(seg_count):
+                end_c = struct.unpack_from(">H", font_bytes, end_codes_off + s * 2)[0]
+                start_c = struct.unpack_from(">H", font_bytes, start_codes_off + s * 2)[0]
+                delta = struct.unpack_from(">h", font_bytes, id_delta_off + s * 2)[0]
+                range_val = struct.unpack_from(">H", font_bytes, id_range_off + s * 2)[0]
+                if start_c == 0xFFFF and end_c == 0xFFFF:
+                    continue
+                for cp in range(start_c, end_c + 1):
+                    if range_val == 0:
+                        glyph_id = (cp + delta) & 0xFFFF
+                    else:
+                        idx_off = id_range_off + s * 2 + range_val + 2 * (cp - start_c)
+                        glyph_val = struct.unpack_from(">H", font_bytes, idx_off)[0]
+                        glyph_id = (glyph_val + delta) & 0xFFFF if glyph_val != 0 else 0
+                    if glyph_id != 0:
+                        codepoints.add(cp)
+
+        elif fmt == 12:
+            num_groups = struct.unpack_from(">I", font_bytes, sub_off + 12)[0]
+            groups_off = sub_off + 16
+            for g in range(num_groups):
+                start_c, end_c, start_gid = struct.unpack_from(
+                    ">III", font_bytes, groups_off + g * 12
+                )
+                for cp in range(start_c, end_c + 1):
+                    if (start_gid + (cp - start_c)) != 0:
+                        codepoints.add(cp)
+
+    return codepoints
+
+
+def parse_msg_entries(raw_bytes: bytes, encoding: str) -> Dict[int, str]:
+    """Parses Fallout 2 .msg text bytes using exact runtime encoding."""
+    text = raw_bytes.decode(encoding, errors="strict")
+    entries: Dict[int, str] = {}
+    for m in MSG_LINE_RE.finditer(text):
+        entries[int(m.group(1))] = m.group(3)
+    return entries
+
+
+def check_apk_signature(apk_path: Path, sdk_dir: Path | None) -> str:
+    """Runs apksigner verify --verbose against the release APK."""
+    candidates: List[str] = []
+    if sdk_dir is not None and (sdk_dir / "build-tools").is_dir():
+        candidates.extend(
+            sorted(glob.glob(str(sdk_dir / "build-tools" / "*" / "apksigner*")), reverse=True)
+        )
+    env_sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    if env_sdk:
+        candidates.extend(
+            sorted(glob.glob(os.path.join(env_sdk, "build-tools", "*", "apksigner*")), reverse=True)
+        )
+
+    apksigner = None
+    for c in candidates:
+        if os.path.isfile(c) and (os.name != "nt" or c.lower().endswith(".bat")):
+            apksigner = c
+            break
+    if apksigner is None and candidates:
+        apksigner = candidates[0]
+    if apksigner is None:
+        raise FileNotFoundError("Could not find apksigner under Android SDK build-tools")
+
+    proc = subprocess.run(
+        [apksigner, "verify", "--verbose", "--print-certs", str(apk_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"apksigner failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
+    return proc.stdout.strip()
+
+
+def verify_elf64_aarch64(elf_bytes: bytes, label: str) -> None:
+    """Confirms an ELF binary is little-endian 64-bit AArch64 (EM_AARCH64 = 183)."""
+    if len(elf_bytes) < 64:
+        raise AssertionError(f"{label}: too small ({len(elf_bytes)} bytes)")
+    if elf_bytes[:4] != b"\x7fELF":
+        raise AssertionError(f"{label}: missing ELF magic")
+    ei_class = elf_bytes[4]
+    ei_data = elf_bytes[5]
+    e_machine = struct.unpack_from("<H", elf_bytes, 18)[0]
+    if ei_class != 2 or ei_data != 1 or e_machine != 183:
+        raise AssertionError(
+            f"{label}: expected ELF64 LE AArch64 (class=2,data=1,mach=183), "
+            f"got class={ei_class}, data={ei_data}, mach={e_machine}"
+        )
+
+
+def read_dat2_entries(dat_path: Path) -> List[Tuple[str, int, int, int, bytes]]:
+    """Reads and validates all entries from a Fallout 2 DAT2 archive."""
+    data = dat_path.read_bytes()
+    if len(data) < 12:
+        raise AssertionError(f"{dat_path}: too small")
+    tree_size, file_size = struct.unpack_from("<II", data, len(data) - 8)
+    if file_size != len(data):
+        raise AssertionError(f"{dat_path}: size mismatch header={file_size} actual={len(data)}")
+
+    tree_start = len(data) - 8 - tree_size
+    entry_count = struct.unpack_from("<I", data, tree_start)[0]
+    pos = tree_start + 4
+
+    # Confirm strict db.cc ASCII case-insensitive order (compat_stricmp behavior).
+    prev_key = None
+    entries: List[Tuple[str, int, int, int, bytes]] = []
+    for _ in range(entry_count):
+        name_len = struct.unpack_from("<I", data, pos)[0]
+        pos += 4
+        name = data[pos : pos + name_len].decode("ascii", errors="strict")
+        pos += name_len
+        flags, unpacked_size, packed_size, data_offset = struct.unpack_from("<BIII", data, pos)
+        pos += 13
+
+        lower_key = name.lower()
+        if prev_key is not None and lower_key <= prev_key:
+            raise AssertionError(
+                f"{dat_path}: DAT directory not strictly sorted for db.cc binary search: "
+                f"'{prev_key}' before '{lower_key}'"
+            )
+        prev_key = lower_key
+
+        if flags == 1:
+            payload = zlib.decompress(data[data_offset : data_offset + packed_size])
+        elif flags == 0:
+            payload = data[data_offset : data_offset + unpacked_size]
+        else:
+            raise AssertionError(f"{dat_path}: unknown entry flags {flags} on {name}")
+
+        if len(payload) != unpacked_size:
+            raise AssertionError(
+                f"{dat_path}: unpacked size mismatch for {name}: {len(payload)} != {unpacked_size}"
+            )
+        entries.append((name, flags, unpacked_size, packed_size, payload))
+
+    return entries
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Verify built ARM64 Release APK & DAT fix pack.")
+    parser.add_argument(
+        "--apk",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "releases" / "Fallout2-Handheld-HF162D-arm64.apk",
+    )
+    parser.add_argument(
+        "--fix-dat",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "releases" / "zz_hf162d_handheld_fix.dat",
+    )
+    parser.add_argument(
+        "--mods-order",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "releases" / "mods_order_handheld.txt",
+    )
+    parser.add_argument("--sdk-dir", type=Path, default=None)
+    args = parser.parse_args()
+
+    if not args.apk.is_file():
+        print(f"[FAIL] Missing APK: {args.apk}", file=sys.stderr)
+        return 1
+
+    # 1. APK signature
+    sig_out = check_apk_signature(args.apk, args.sdk_dir)
+    sig_lines = [ln for ln in sig_out.splitlines() if "Verifies" in ln or "Verified using" in ln or "Signer #1 certificate" in ln]
+    print("[PASS] APK Signature Verified:")
+    for ln in sig_lines[:6]:
+        print(f"       {ln.strip()}")
+
+    with zipfile.ZipFile(args.apk, "r") as zf:
+        names = set(zf.namelist())
+
+        # 2. Native ARM64 .so binaries
+        for so_name in ("lib/arm64-v8a/libfallout2-ce.so", "lib/arm64-v8a/libfallout2-import.so"):
+            if so_name not in names:
+                raise AssertionError(f"APK missing native library: {so_name}")
+            so_bytes = zf.read(so_name)
+            verify_elf64_aarch64(so_bytes, so_name)
+            print(f"[PASS] ELF64 AArch64 verified: {so_name} ({len(so_bytes):,} bytes)")
+
+        # 3. Font assets & zero NotoSans*
+        required_cjk_assets = [
+            "assets/ce.dat/fonts/cjk/MiSans-Medium.ttf",
+            "assets/ce.dat/fonts/cjk/MiSansLatin-Medium.ttf",
+            "assets/ce.dat/fonts/cjk/MiSansLatin-Demibold.ttf",
+            "assets/ce.dat/fonts/cjk/MiSans-LICENSE.txt",
+            "assets/ce.dat/fonts/cjk/font.ini",
+        ]
+        for asset in required_cjk_assets:
+            if asset not in names:
+                raise AssertionError(f"APK missing bundled asset: {asset}")
+
+        noto_entries = [n for n in names if "notosans" in n.lower()]
+        if noto_entries:
+            raise AssertionError(f"APK still contains NotoSans assets: {noto_entries}")
+
+        misans_bytes = zf.read("assets/ce.dat/fonts/cjk/MiSans-Medium.ttf")
+        supported_cps = parse_ttf_cmap(misans_bytes)
+        latin_bytes = zf.read("assets/ce.dat/fonts/cjk/MiSansLatin-Medium.ttf")
+        latin_cps = parse_ttf_cmap(latin_bytes)
+        print(
+            f"[PASS] Bundled CJK fonts verified: MiSans-Medium={len(supported_cps)} glyphs, "
+            f"MiSansLatin-Medium={len(latin_cps)} glyphs, 0 NotoSans* files"
+        )
+
+        # 4. ce.msg encoding, completeness (1300..1491), and 100% glyph coverage
+        lang_encodings = {
+            "english": "cp1252",
+            "chinese": "gb18030",
+            "cht": "cp950",
+        }
+        parsed_msgs: Dict[str, Dict[int, str]] = {}
+        for lang, enc in lang_encodings.items():
+            msg_path = f"assets/ce.dat/text/{lang}/game/ce.msg"
+            if msg_path not in names:
+                raise AssertionError(f"APK missing {msg_path}")
+            parsed_msgs[lang] = parse_msg_entries(zf.read(msg_path), enc)
+
+        eng_handheld_ids = {i for i in parsed_msgs["english"] if 1300 <= i <= 1491}
+        for lang in ("chinese", "cht"):
+            lang_handheld_ids = {i for i in parsed_msgs[lang] if 1300 <= i <= 1491}
+            missing_ids = sorted(eng_handheld_ids - lang_handheld_ids)
+            if missing_ids:
+                raise AssertionError(f"{lang}/game/ce.msg missing handheld IDs: {missing_ids}")
+
+        missing_glyphs: List[Tuple[str, int, str]] = []
+        for lang in ("chinese", "cht"):
+            for msg_id, txt in parsed_msgs[lang].items():
+                for ch in txt:
+                    cp = ord(ch)
+                    if cp < 0x20:
+                        continue
+                    if cp not in supported_cps:
+                        missing_glyphs.append((lang, msg_id, ch))
+
+        if missing_glyphs:
+            raise AssertionError(f"Missing MiSans glyphs in ce.msg: {missing_glyphs[:10]}")
+        print(
+            f"[PASS] ce.msg verified across english/chinese/cht "
+            f"({len(eng_handheld_ids)} handheld IDs in 1300..1491, 0 missing glyphs)"
+        )
+
+    # 5. DAT fix pack & mods_order verification
+    if not args.fix_dat.is_file():
+        raise AssertionError(f"Missing DAT fix pack: {args.fix_dat}")
+    dat_entries = read_dat2_entries(args.fix_dat)
+    entry_map = {name.lower(): payload for name, _f, _u, _p, payload in dat_entries}
+
+    glochkzf = entry_map.get("scripts\\glochkzf.int")
+    if glochkzf is None:
+        raise AssertionError("Fix DAT missing scripts\\glochkzf.int")
+    # Opcode 0x8127 = signal_close_game in sfall bytecode; ensure patched script removed it.
+    if b"\x81\x27" in glochkzf:
+        raise AssertionError("scripts\\glochkzf.int still contains signal_close_game opcode 0x8127")
+
+    dat_missing_glyphs: List[Tuple[str, str]] = []
+    for name, _f, _u, _p, payload in dat_entries:
+        if name.lower().endswith(".msg") and "\\chinese\\" in name.lower():
+            txt = payload.decode("gb18030", errors="strict")
+            for ch in txt:
+                cp = ord(ch)
+                if cp >= 0x20 and cp not in supported_cps:
+                    dat_missing_glyphs.append((name, ch))
+    if dat_missing_glyphs:
+        raise AssertionError(f"Missing MiSans glyphs in fix DAT .msg: {dat_missing_glyphs[:10]}")
+
+    if not args.mods_order.is_file():
+        raise AssertionError(f"Missing mods_order file: {args.mods_order}")
+    order_lines = [
+        ln.strip().lower()
+        for ln in args.mods_order.read_text(encoding="utf-8").splitlines()
+        if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith(";")
+    ]
+    if order_lines.index("talking_heads_audio.dat") >= order_lines.index("talking_heads.dat"):
+        raise AssertionError("mods_order_handheld.txt must load talking_heads.dat AFTER talking_heads_audio.dat")
+    for required_p0 in ("wm_chs_v0.5.dat", "dogmet.dat", "z_up_video.dat", "d_car.dat"):
+        if required_p0 not in order_lines:
+            raise AssertionError(f"mods_order_handheld.txt missing enabled P0 mod: {required_p0}")
+    if order_lines[-1] != "zz_hf162d_handheld_fix.dat":
+        raise AssertionError(f"mods_order_handheld.txt must load zz_hf162d_handheld_fix.dat last, got {order_lines[-1]}")
+
+    # 6. Physical GBK INI overlay verification
+    overlay_dir = args.fix_dat.parent / "handheld_overlay"
+    expected_inis = [
+        "ddraw.ini",
+        "mods/npcarmor.ini",
+        "mods/sfall-mods.ini",
+        "mods/fo2tweaks.ini",
+        "mods/rpu.ini",
+        "mods/upu.ini",
+        "mods/party_orders.ini",
+    ]
+    for rel in expected_inis:
+        p = overlay_dir / rel
+        if not p.is_file():
+            raise AssertionError(f"Missing physical INI overlay file: {p}")
+        raw_ini = p.read_bytes()
+        if raw_ini.startswith(b"\xef\xbb\xbf"):
+            raise AssertionError(f"Overlay INI has UTF-8 BOM: {p}")
+        ini_txt = raw_ini.decode("gbk", errors="strict")
+        if rel == "mods/npcarmor.ini":
+            if "16777372" in ini_txt or "16777376" not in ini_txt:
+                raise AssertionError("Overlay npcarmor.ini missing HFCABL->hfcmbtb fix")
+        elif rel == "mods/fo2tweaks.ini":
+            if "improved_grenades=0" not in ini_txt:
+                raise AssertionError("Overlay fo2tweaks.ini must disable improved_grenades=0")
+        elif rel == "mods/sfall-mods.ini":
+            if "[Highlighting] ;" not in ini_txt or "[CombatControl] ;" not in ini_txt:
+                raise AssertionError("Overlay sfall-mods.ini missing fixed ';' comment headers")
+
+    print(
+        f"[PASS] DAT fix pack verified: {len(dat_entries)} sorted entries, zlib OK, "
+        f"glochkzf.int safe, 0 missing MiSans glyphs, mods_order valid (incl. P0 mods)"
+    )
+    print(f"[PASS] Physical GBK INI overlay verified: {len(expected_inis)} files in {overlay_dir}")
+    print(f"[PASS] Release APK size: {args.apk.stat().st_size:,} bytes ({args.apk.stat().st_size / (1024 * 1024):.2f} MiB)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
