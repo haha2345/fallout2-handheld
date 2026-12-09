@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <utility>
@@ -7013,13 +7014,13 @@ static void barterReturnPlayerTable(Object* playerTable)
     itemMoveAll(playerTable, gDude);
 }
 
-static int barterMoveTopLevelCaps(Object* from, Object* to, int maxAmount, bool playerToTable, bool playerFromTable, Object* playerTable)
+static int64_t barterMoveTopLevelCaps(Object* from, Object* to, int64_t maxAmount, bool playerToTable, bool playerFromTable, Object* playerTable)
 {
     if (from == nullptr || to == nullptr || maxAmount <= 0) {
         return 0;
     }
 
-    int moved = 0;
+    int64_t moved = 0;
     while (moved < maxAmount) {
         Object* capObj = nullptr;
         int capQty = 0;
@@ -7035,7 +7036,7 @@ static int barterMoveTopLevelCaps(Object* from, Object* to, int maxAmount, bool 
             break;
         }
 
-        int take = std::min(maxAmount - moved, capQty);
+        int take = static_cast<int>(std::min<int64_t>(maxAmount - moved, static_cast<int64_t>(capQty)));
         int rc = -1;
         if (playerToTable) {
             rc = barterMovePlayerItemToTable(capObj, take, playerTable);
@@ -7192,22 +7193,22 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
             }
 
             auto [requestValue, offerValue] = barterComputeTablesValue(_inven_dude, barterer);
-            int diff = requestValue - offerValue;
+            int64_t diff = static_cast<int64_t>(requestValue) - static_cast<int64_t>(offerValue);
             if (diff == 0) {
                 break;
             }
 
-            int moved = 0;
+            int64_t moved = 0;
             if (diff > 0) {
-                int ret = barterMoveTopLevelCaps(bartererTable, barterer, diff, false, false, playerTable);
+                int64_t ret = barterMoveTopLevelCaps(bartererTable, barterer, diff, false, false, playerTable);
                 moved += ret;
                 diff -= ret;
                 if (diff > 0) {
                     moved += barterMoveTopLevelCaps(_inven_dude, playerTable, diff, true, false, playerTable);
                 }
             } else {
-                int surplus = -diff;
-                int ret = barterMoveTopLevelCaps(playerTable, _inven_dude, surplus, false, true, playerTable);
+                int64_t surplus = -diff;
+                int64_t ret = barterMoveTopLevelCaps(playerTable, _inven_dude, surplus, false, true, playerTable);
                 moved += ret;
                 surplus -= ret;
                 if (surplus > 0) {

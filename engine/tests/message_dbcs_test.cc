@@ -316,7 +316,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
             std::u32string decoded = fallout::cjkDecodeString(text, fallout::CjkEncoding::Big5);
             assert(decoded.find(U'\uFFFD') == std::u32string::npos);
         }
-        assert(entriesWith0x7D == 32);
+        assert(entriesWith0x7D == 33);
         assert(entriesWith0x7B > 0);
 
         fallout::messageListFree(&list);
@@ -365,7 +365,9 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
         fallout::MessageList list = {};
         assert(fallout::messageListInit(&list));
         assert(fallout::messageListLoadFromFile(&list, stream, enPath.c_str()));
-        assert(list.entries_num == 671);
+        assert(list.entries_num == 673);
+        assert(getMessageText(&list, 1180) == "Yes");
+        assert(getMessageText(&list, 1181) == "No");
         assert(getMessageText(&list, 409) == std::string("Downloading update\x85"));
         fallout::messageListFree(&list);
     }

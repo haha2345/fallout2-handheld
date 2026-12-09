@@ -500,8 +500,8 @@ namespace {
         }
 
         if (std::hypot(mx, my) >= 0.18f) {
-            float sensScale = std::clamp(settings.handheld.right_stick_sensitivity, 50, 200) / 100.0f;
-            float cursorSpeedWorld = (ui.dp(240.0f) * sensScale / std::max(view.zoom, 0.25f)) * dtSec;
+            constexpr float kGamepadCursorSpeedDpPerSec = 240.0f;
+            float cursorSpeedWorld = (ui.dp(kGamepadCursorSpeedDpPerSec) / std::max(view.zoom, 0.25f)) * dtSec;
             gamepadCursorX = std::clamp(gamepadCursorX + mx * cursorSpeedWorld, 0.0f, static_cast<float>(std::max(state.width - 1, 0)));
             gamepadCursorY = std::clamp(gamepadCursorY + my * cursorSpeedWorld, 0.0f, static_cast<float>(std::max(state.height - 1, 0)));
             following = false;

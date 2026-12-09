@@ -429,6 +429,8 @@
 {522}{}{End combat only where it may work; off: both always}
 {523}{}{Open doors on the way}
 {524}{}{Out of combat, as a tap on the door would}
+{1180}{}{Yes}
+{1181}{}{No}
 
 # The message when a party member or another critter cannot pick up an item
 # (the player's message is 905 in proto.msg).
@@ -566,9 +568,9 @@
 {1473}{}{Expanded Companion Recruitment}
 {1474}{}{Ria (NCR): Talk to her without Slaver or Childkiller reputation.\nDr. Jones (Vault 15 / NCR): Rescue him from Vault 15 underground, then talk again twice.\nAngela Bishop (New Reno): Join or defeat Bishop family and pass Charisma/Speech or reputation checks.\nMiria (Modoc): Joins after marriage.\nCassidy (Vault City Courtyard): Recruit inside the Courtyard bar.}
 {1475}{}{Handheld Controls Quick Reference}
-{1476}{}{[Explore] Left Stick: Move (L3 toggle Direct/Cursor); Right Stick: Pan (tap R3 recenter, hold R3 2.5x magnifier); LT/RT: Zoom.\n[Interact] D-Pad L/R: Switch target; A: Act; B: Sneak/Back; Y: Highlight + Nearby; X: Dual Reload / Area Info.\n[Wheels] LB: System Wheel; RB: Tactics Wheel; Start: Menu; Select: Automap.\n[Combat] A: Attack/Move; X: Mode/Reload; Y: Aim; LB/RB: Cycle enemy; Hold LB+RB: End turn; Select: Tactical View.}
+{1476}{}{[Explore] Left Stick: Move (L3 toggle Direct/Cursor); Right Stick: Pan (tap R3 recenter, hold R3 2.5x magnifier); LT/RT: Zoom.\n[Interact] D-Pad L/R: Switch target; A: Act; B: Cancel/Stop/Back; Y: Highlight + Nearby (hold: Search Pulse); X: Action Menu / Quick-Loot / Dual Reload.\n[Wheels] LB: System Wheel; RB: Tactics Wheel; Start: Menu; Select: Area Info.\n[Combat] A: Attack/Move; B: Cancel / Stop Auto-Combat; X: Mode/Reload; Y: Aim; LB/RB: Cycle enemy (hold: Wheels, hold LB+RB: End turn); Select: Tactical View.}
 {1477}{}{Map Pins & Auto-Save Ring}
-{1478}{}{Map Pins (handheld_pins.ini): Place Lock, Stash, or Quest pins on Automap/Worldmap ([Y] at gamepad cursor or Map Pins menu).\nAuto-Save Ring (Slots 996-1000): Safely queues saves at map enter, post-combat, and background without overwriting manual or quick saves.}
+{1478}{}{Map Pins (handheld_pins.ini): Place or remove Lock, Stash, or Quest pins via the Map Pins menu on Automap/Worldmap (on Worldmap, gamepad [Y] also toggles a pin at the cursor).\nAuto-Save Ring (Slots 996-1000): Safely queues saves at map enter, post-combat, and background without overwriting manual or quick saves.}
 {1479}{}{Quick Meds}
 {1480}{}{Area Info}
 {1481}{}{[CORPSE]}
@@ -593,20 +595,20 @@
 {1500}{}{[EMPTY]}
 {1501}{}{[NO LOOT]}
 {1502}{}{Gamepad Keymap}
-{1503}{}{Press a controller button to bind (tap outside to cancel)...}
+{1503}{}{Press a controller button to bind (tap banner or blank area to cancel)...}
 {1504}{}{Rebind}
 {1505}{}{Reset Keymap}
 {1506}{}{Controller Layout & Live Button Test}
 {1507}{}{Action Bindings (Explore / Combat)}
 {1508}{}{Confirm / Primary Interact / Attack}
-{1509}{}{Back / Sneak / Stop Auto-Combat}
-{1510}{}{Reload / Area Info / Fire Mode}
+{1509}{}{Back / Cancel Move / Stop Auto-Combat}
+{1510}{}{Action Menu / Quick Reload / Fire Mode}
 {1511}{}{Highlight / Nearby / Called Shot}
 {1512}{}{System Wheel / Prev Enemy}
 {1513}{}{Tactics Wheel / Next Enemy}
 {1514}{}{L3: Toggle Direct Stick / Hex Cursor}
 {1515}{}{R3: Recenter / Hold 2.5x Magnifier}
-{1516}{}{Area Map / Tactical View}
+{1516}{}{Area Info / Tactical View}
 {1517}{}{Pause / Game Menu}
 {1518}{}{Auto-Combat Style}
 {1519}{}{Balanced}

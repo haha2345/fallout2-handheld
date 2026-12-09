@@ -1042,11 +1042,12 @@ int _is_next_to(Object* obj1, Object* obj2)
             if (messageListGetItem(&gMiscMessageList, &messageListItem)) {
                 displayMonitorAddMessage(messageListItem.text);
             }
-            Object* targetObj = (obj1 == gDude) ? obj2 : obj1;
-            if (isInCombat() && gDude != nullptr && gDude->data.critter.combat.ap + _combat_free_move <= 0) {
-                explorationUxShowWorldFeedback(targetObj, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
-            } else {
-                explorationUxShowWorldFeedback(targetObj, -1, WorldFeedbackKind::Blocked, 1496, "Cannot reach");
+            if (obj1 != nullptr && obj1 == gDude) {
+                if (isInCombat() && gDude->data.critter.combat.ap + _combat_free_move <= 0) {
+                    explorationUxShowWorldFeedback(obj2, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+                } else {
+                    explorationUxShowWorldFeedback(obj2, -1, WorldFeedbackKind::Blocked, 1496, "Cannot reach");
+                }
             }
         }
         return -1;

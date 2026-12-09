@@ -573,7 +573,7 @@ namespace {
         float y = gTooltipAnchor.centerY() < safe.centerY()
             ? gTooltipAnchor.bottom() + gap
             : gTooltipAnchor.y - gap - height;
-        float x = std::clamp(gTooltipAnchor.centerX() - width / 2.0f, safe.x, safe.right() - width);
+        float x = std::clamp(gTooltipAnchor.centerX() - width / 2.0f, safe.x, std::max(safe.x, safe.right() - width));
 
         MuiRect bubble = { x, y, width, height };
         muiFillRoundRect(bubble, ui.dp(6.0f), theme.panel);
@@ -825,7 +825,9 @@ namespace {
         float pad = ui.dp(4.0f);
         float avail = std::max(trough.w - pad * 2.0f, 4.0f);
         float bulbGap = ui.dp(2.0f);
-        float diameter = std::clamp((avail + bulbGap) / bulbCount - bulbGap, ui.dp(4.0f), std::min(trough.h - ui.dp(4.0f), ui.dp(9.0f)));
+        float minDiameter = ui.dp(4.0f);
+        float maxDiameter = std::max(minDiameter, std::min(trough.h - ui.dp(4.0f), ui.dp(9.0f)));
+        float diameter = std::clamp((avail + bulbGap) / bulbCount - bulbGap, minDiameter, maxDiameter);
         if (bulbCount > 1) {
             bulbGap = std::clamp((avail - diameter * bulbCount) / (bulbCount - 1), ui.dp(1.0f), ui.dp(4.0f));
         }
@@ -2217,7 +2219,8 @@ void touchHudOpenSystemRadial(float centerX, float centerY)
         { kRadialSysPipboy, MuiIcon::Pipboy, muiDecodeGameText(text({ 105, "Pip-Boy" })), U"", pipboyOk, false },
         { kRadialSysMap, MuiIcon::Map, muiDecodeGameText(text({ 106, "Map" })), U"", true, false },
         { kRadialSysSkills, MuiIcon::Skills, muiDecodeGameText(text({ 107, "Skills" })), U"", true, targetingSkill() != SKILL_INVALID },
-        { kRadialSysAreaInfo, MuiIcon::Log, muiDecodeGameText(text({ 1328, "Area Info" })), U"", true, gLogOpen },
+        // Area Info state lives in exploration_ux (not the HUD message log drawer gLogOpen).
+        { kRadialSysAreaInfo, MuiIcon::Log, muiDecodeGameText(text({ 1328, "Area Info" })), U"", true, false },
         { kRadialSysMenu, MuiIcon::Menu, muiDecodeGameText(text({ 100, "Menu" })), U"", true, false },
         { kRadialSysControlCenter, MuiIcon::Science, muiDecodeGameText(text({ 1459, "Handheld Control Center" })), U"", true, false },
     };

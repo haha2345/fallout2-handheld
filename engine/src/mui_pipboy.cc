@@ -102,6 +102,27 @@ namespace {
         return number(day, 2) + U"." + number(month, 2) + U"." + number(year);
     }
 
+    std::vector<std::u32string> splitGuideParagraphs(const std::u32string& rawBody, bool unescapeLiteralNewlines)
+    {
+        std::vector<std::u32string> paragraphs;
+        size_t start = 0;
+        while (start <= rawBody.size()) {
+            size_t nlEnd = rawBody.find(U'\n', start);
+            size_t escEnd = unescapeLiteralNewlines ? rawBody.find(U"\\n", start) : std::u32string::npos;
+            size_t end = std::min(nlEnd, escEnd);
+            size_t step = (end == escEnd && escEnd != std::u32string::npos) ? 2 : 1;
+            std::u32string line = end == std::u32string::npos ? rawBody.substr(start) : rawBody.substr(start, end - start);
+            if (!line.empty()) {
+                paragraphs.push_back(std::move(line));
+            }
+            if (end == std::u32string::npos) {
+                break;
+            }
+            start = end + step;
+        }
+        return paragraphs;
+    }
+
     enum class Section {
         Quests,
         Data,
@@ -164,10 +185,22 @@ namespace {
         int guideTopic = 0;
         struct ResolvedGuideTopic {
             std::u32string title;
-            std::u32string rawBody;
+            std::vector<std::u32string> paragraphs;
+        };
+        struct GuideWrapCache {
+            int topic = -1;
+            float width = -1.0f;
+            float titleSize = -1.0f;
+            float bodySize = -1.0f;
+            int font = -1;
+            std::vector<std::u32string> titleLines;
+            std::vector<std::vector<std::u32string>> wrappedParagraphs;
+            float contentHeight = 0.0f;
         };
         std::vector<ResolvedGuideTopic> cachedGuideTopics;
+        std::vector<std::u32string> cachedGuideTitles;
         bool guideTopicsLoaded = false;
+        GuideWrapCache guideWrapCache;
         // Movie playing in the player (-1 none), shown over the whole screen.
         int playingMovie = -1;
         bool fullscreen = false;
@@ -193,6 +226,7 @@ namespace {
         void crtBox(MuiContext& ui, const MuiRect& rect);
         void listRows(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::vector<std::u32string>& names, const std::vector<std::u32string>& details, int* selected);
         void drawEmpty(MuiContext& ui, const MuiRect& rect, const std::u32string& text);
+        void drawWrappedText(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::vector<std::u32string>& titleLines, const std::vector<std::vector<std::u32string>>& wrapped, float height);
         void drawText(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::u32string& title, const std::vector<std::u32string>& paragraphs);
         bool restButton(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::u32string& label, const std::u32string& detail, bool enabled);
         void resetDetail(MuiContext& ui, const std::string& key);
@@ -218,7 +252,9 @@ namespace {
         detailKey.clear();
         mapKey.clear();
         cachedGuideTopics.clear();
+        cachedGuideTitles.clear();
         guideTopicsLoaded = false;
+        guideWrapCache = GuideWrapCache {};
 
         // Opened to rest where it isn't allowed: the game's message.
         if (rest && !pipboyCanRest()) {
@@ -632,34 +668,28 @@ namespace {
         }
     }
 
-    // Title and paragraphs, scrolling.
-    void PipboyScreen::drawText(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::u32string& title, const std::vector<std::u32string>& paragraphs)
+    void PipboyScreen::drawWrappedText(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::vector<std::u32string>& titleLines, const std::vector<std::vector<std::u32string>>& wrapped, float height)
     {
         const MuiTheme& theme = muiTheme();
         crtBox(ui, rect);
 
         MuiRect inner = tall ? rect.inset(ui.dp(20.0f), ui.dp(16.0f)) : rect.inset(ui.dp(12.0f), ui.dp(10.0f));
         float titleSize = ui.dp(tall ? 20.0f : 16.0f);
+        float titleLineHeight = muiLineHeight(titleSize);
         float size = ui.dp(tall ? 16.0f : 14.0f);
         float lineHeight = muiLineHeight(size);
         float paragraphGap = ui.dp(tall ? 10.0f : 8.0f);
         float titleGap = ui.dp(tall ? 10.0f : 8.0f);
-
-        std::vector<std::u32string> titleLines = muiWrapText(title, inner.w, titleSize);
-        std::vector<std::vector<std::u32string>> wrapped;
-        float height = titleLines.size() * muiLineHeight(titleSize) + titleGap;
-        for (const std::u32string& paragraph : paragraphs) {
-            wrapped.push_back(muiWrapText(paragraph, inner.w, size));
-            height += wrapped.back().size() * lineHeight + paragraphGap;
-        }
 
         float offset = ui.scroll(id, inner, height);
 
         muiPushClip(inner);
         float y = inner.y - offset;
         for (const std::u32string& line : titleLines) {
-            muiDrawText(line, inner.x, y, titleSize, theme.accent);
-            y += muiLineHeight(titleSize);
+            if (y + titleLineHeight >= inner.y && y <= inner.bottom()) {
+                muiDrawText(line, inner.x, y, titleSize, theme.accent);
+            }
+            y += titleLineHeight;
         }
         y += titleGap;
 
@@ -673,6 +703,28 @@ namespace {
             y += paragraphGap;
         }
         muiPopClip();
+    }
+
+    // Title and paragraphs, scrolling.
+    void PipboyScreen::drawText(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::u32string& title, const std::vector<std::u32string>& paragraphs)
+    {
+        MuiRect inner = tall ? rect.inset(ui.dp(20.0f), ui.dp(16.0f)) : rect.inset(ui.dp(12.0f), ui.dp(10.0f));
+        float titleSize = ui.dp(tall ? 20.0f : 16.0f);
+        float size = ui.dp(tall ? 16.0f : 14.0f);
+        float lineHeight = muiLineHeight(size);
+        float paragraphGap = ui.dp(tall ? 10.0f : 8.0f);
+        float titleGap = ui.dp(tall ? 10.0f : 8.0f);
+
+        std::vector<std::u32string> titleLines = muiWrapText(title, inner.w, titleSize);
+        std::vector<std::vector<std::u32string>> wrapped;
+        wrapped.reserve(paragraphs.size());
+        float height = titleLines.size() * muiLineHeight(titleSize) + titleGap;
+        for (const std::u32string& paragraph : paragraphs) {
+            wrapped.push_back(muiWrapText(paragraph, inner.w, size));
+            height += wrapped.back().size() * lineHeight + paragraphGap;
+        }
+
+        drawWrappedText(ui, id, rect, titleLines, wrapped, height);
     }
 
     // MARK: Sections
@@ -951,13 +1003,13 @@ namespace {
                 1475,
                 "Handheld Controls Quick Reference",
                 1476,
-                "[Exploration] Left Stick: Move (L3 toggles Smooth Direct / Magnetic Cursor); Right Stick: Pan (tap R3 recenter, hold R3 2.5x magnifier); LT/RT: Zoom.\n\n[Interact] D-Pad Left/Right: Cycle adsorbed target; A: Primary action; B: Sneak/Back; Y: Highlight + Nearby list; X: Post-combat dual reload / Area Info.\n\n[Wheels & Menus] LB: System Wheel; RB: Tactics Wheel; Start: Menu; Select: Automap.\n\n[Combat] A: Confirm attack/move; X: Fire mode / Reload; Y: Called Shot; LB/RB: Cycle enemies; Hold LB+RB: End turn; Select: Tactical View."
+                "[Explore] Left Stick: Move (L3 toggle Direct/Cursor); Right Stick: Pan (tap R3 recenter, hold R3 2.5x magnifier); LT/RT: Zoom.\n\n[Interact] D-Pad L/R: Switch target; A: Act; B: Cancel/Stop/Back; Y: Highlight + Nearby (hold: Search Pulse); X: Action Menu / Quick-Loot / Dual Reload.\n\n[Wheels] LB: System Wheel; RB: Tactics Wheel; Start: Menu; Select: Area Info.\n\n[Combat] A: Attack/Move; B: Cancel / Stop Auto-Combat; X: Mode/Reload; Y: Aim; LB/RB: Cycle enemy (hold: Wheels, hold LB+RB: End turn); Select: Tactical View."
             },
             {
                 1477,
                 "Map Pins & Auto-Save Ring",
                 1478,
-                "Map Pins (handheld_pins.ini): Place Lock, Stash, or Quest pins on Automap or Worldmap (Gamepad [Y] at cursor or touch Map Pins menu). Long-press or press [Y] near a pin to remove it.\n\nAuto-Save Ring (Slots 996-1000): Automatically saves safely at map entry, post-combat, and background transitions without overwriting manual or quick saves."
+                "Map Pins (handheld_pins.ini): Place or remove Lock, Stash, or Quest pins via the Map Pins menu on Automap/Worldmap (on Worldmap, gamepad [Y] also toggles a pin at the cursor).\n\nAuto-Save Ring (Slots 996-1000): Safely queues saves at map enter, post-combat, and background without overwriting manual or quick saves."
             },
             {
                 1569,
@@ -969,11 +1021,16 @@ namespace {
 
         if (!guideTopicsLoaded) {
             guideTopicsLoaded = true;
+            guideWrapCache = GuideWrapCache {};
             cachedGuideTopics.clear();
+            cachedGuideTitles.clear();
             constexpr int kBuiltInCount = static_cast<int>(sizeof(kTopics) / sizeof(kTopics[0]));
             cachedGuideTopics.reserve(kBuiltInCount + 24);
             for (int i = 0; i < kBuiltInCount; i++) {
-                cachedGuideTopics.push_back({ ceText(kTopics[i].titleId, kTopics[i].titleFallback), ceText(kTopics[i].bodyId, kTopics[i].bodyFallback) });
+                cachedGuideTopics.push_back({
+                    ceText(kTopics[i].titleId, kTopics[i].titleFallback),
+                    splitGuideParagraphs(ceText(kTopics[i].bodyId, kTopics[i].bodyFallback), true),
+                });
             }
 
             auto upsertUtf8GuideText = [&](const std::string& utf8Content) {
@@ -982,14 +1039,14 @@ namespace {
                         return;
                     }
                     std::u32string t = muiDecodeUtf8(rawTitle.c_str());
-                    std::u32string b = muiDecodeUtf8(rawBody.c_str());
+                    std::vector<std::u32string> paragraphs = splitGuideParagraphs(muiDecodeUtf8(rawBody.c_str()), false);
                     for (ResolvedGuideTopic& existing : cachedGuideTopics) {
                         if (existing.title == t) {
-                            existing.rawBody = std::move(b);
+                            existing.paragraphs = std::move(paragraphs);
                             return;
                         }
                     }
-                    cachedGuideTopics.push_back({ std::move(t), std::move(b) });
+                    cachedGuideTopics.push_back({ std::move(t), std::move(paragraphs) });
                 };
 
                 std::string curTitle;
@@ -1096,6 +1153,10 @@ namespace {
                     upsertUtf8GuideText(diskBuf);
                 }
             }
+            cachedGuideTitles.reserve(cachedGuideTopics.size());
+            for (const ResolvedGuideTopic& topic : cachedGuideTopics) {
+                cachedGuideTitles.push_back(topic.title);
+            }
         }
 
         const std::vector<ResolvedGuideTopic>& allTopics = cachedGuideTopics;
@@ -1103,34 +1164,48 @@ namespace {
         int topicCount = static_cast<int>(allTopics.size());
         guideTopic = std::clamp(guideTopic, 0, std::max(0, topicCount - 1));
 
-        std::vector<std::u32string> names;
-        names.reserve(topicCount);
-        for (int i = 0; i < topicCount; i++) {
-            names.push_back(allTopics[i].title);
+        listRows(ui, "pipboy.guide", list, cachedGuideTitles, {}, &guideTopic);
+
+        if (allTopics.empty()) {
+            return;
         }
-        listRows(ui, "pipboy.guide", list, names, {}, &guideTopic);
 
         const std::u32string& title = allTopics[guideTopic].title;
-        const std::u32string& rawBody = allTopics[guideTopic].rawBody;
-        std::vector<std::u32string> paragraphs;
-        size_t start = 0;
-        while (start <= rawBody.size()) {
-            size_t nlEnd = rawBody.find(U'\n', start);
-            size_t escEnd = rawBody.find(U"\\n", start);
-            size_t end = std::min(nlEnd, escEnd);
-            size_t step = (end == escEnd && escEnd != std::u32string::npos) ? 2 : 1;
-            std::u32string line = end == std::u32string::npos ? rawBody.substr(start) : rawBody.substr(start, end - start);
-            if (!line.empty()) {
-                paragraphs.push_back(std::move(line));
+        const std::vector<std::u32string>& paragraphs = allTopics[guideTopic].paragraphs;
+
+        MuiRect inner = tall ? detail.inset(ui.dp(20.0f), ui.dp(16.0f)) : detail.inset(ui.dp(12.0f), ui.dp(10.0f));
+        float titleSize = ui.dp(tall ? 20.0f : 16.0f);
+        float bodySize = ui.dp(tall ? 16.0f : 14.0f);
+        float lineHeight = muiLineHeight(bodySize);
+        float paragraphGap = ui.dp(tall ? 10.0f : 8.0f);
+        float titleGap = ui.dp(tall ? 10.0f : 8.0f);
+
+        bool cacheHit = guideWrapCache.topic == guideTopic
+            && std::fabs(guideWrapCache.width - inner.w) < 0.5f
+            && std::fabs(guideWrapCache.titleSize - titleSize) < 0.1f
+            && std::fabs(guideWrapCache.bodySize - bodySize) < 0.1f
+            && guideWrapCache.font == settings.touch.font;
+
+        if (!cacheHit) {
+            std::u32string fullTitle = ceText(1408, "HF 1.6.2D Companion & Handheld Guide") + U" - " + title;
+            guideWrapCache.topic = guideTopic;
+            guideWrapCache.width = inner.w;
+            guideWrapCache.titleSize = titleSize;
+            guideWrapCache.bodySize = bodySize;
+            guideWrapCache.font = settings.touch.font;
+            guideWrapCache.titleLines = muiWrapText(fullTitle, inner.w, titleSize);
+            guideWrapCache.wrappedParagraphs.clear();
+            guideWrapCache.wrappedParagraphs.reserve(paragraphs.size());
+            float height = guideWrapCache.titleLines.size() * muiLineHeight(titleSize) + titleGap;
+            for (const std::u32string& paragraph : paragraphs) {
+                guideWrapCache.wrappedParagraphs.push_back(muiWrapText(paragraph, inner.w, bodySize));
+                height += guideWrapCache.wrappedParagraphs.back().size() * lineHeight + paragraphGap;
             }
-            if (end == std::u32string::npos) {
-                break;
-            }
-            start = end + step;
+            guideWrapCache.contentHeight = height;
         }
 
         resetDetail(ui, "guide." + std::to_string(guideTopic));
-        drawText(ui, "pipboy.detail", detail, ceText(1408, "HF 1.6.2D Companion & Handheld Guide") + U" - " + title, paragraphs);
+        drawWrappedText(ui, "pipboy.detail", detail, guideWrapCache.titleLines, guideWrapCache.wrappedParagraphs, guideWrapCache.contentHeight);
     }
 
     // Seen movies; the game plays the chosen one.

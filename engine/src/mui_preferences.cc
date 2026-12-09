@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -1261,6 +1262,13 @@ namespace {
         FilesAction pendingFiles = FilesAction::None;
         GamepadButton rebindAction = GamepadButton::Count;
 
+        // Cached disk/VFS diagnostics for the Mods & HF 1.6.2D tab.
+        bool modsCacheValid = false;
+        std::vector<std::string> cachedModOrderLines;
+        std::vector<std::string> cachedMountedArchives;
+        bool cachedHasMisans = false;
+        int64_t cachedMisansSize = 0;
+
         std::u32string optionLabel(const Row& row, int index);
         bool changed(const Row& row) const;
         bool anyChanged() const;
@@ -1386,8 +1394,16 @@ namespace {
         MuiScreenFrame frame = muiScreenFrame(ui, kBackground, !inGame);
         const MuiRect& content = frame.content;
 
-        if (muiGameScreenTabs(ui, frame.tabs, "prefs", MuiGameScreenTab::None, false) == MuiGameScreenTab::Back || frame.tappedOutside) {
+        bool backTab = muiGameScreenTabs(ui, frame.tabs, "prefs", MuiGameScreenTab::None, false) == MuiGameScreenTab::Back;
+        if (backTab) {
             back();
+        } else if (frame.tappedOutside) {
+            if (gamepadIsListeningForRebind()) {
+                gamepadSetListeningForRebind(false);
+                rebindAction = GamepadButton::Count;
+            } else {
+                back();
+            }
         }
 
         // Tablet windows: the roomy sizes.
@@ -1445,6 +1461,9 @@ namespace {
                 gamepadSetListeningForRebind(false);
                 rebindAction = GamepadButton::Count;
                 section = handheldTabs[i].sec;
+                if (section == Section::HandheldMods) {
+                    modsCacheValid = false;
+                }
                 resetScroll = true;
             }
         }
@@ -1747,14 +1766,14 @@ namespace {
         };
         static const BindRowDef kBindRows[] = {
             { GamepadButton::A, 1508, "Confirm / Primary Interact / Attack" },
-            { GamepadButton::B, 1509, "Back / Sneak / Stop Auto-Combat" },
-            { GamepadButton::X, 1510, "Reload / Area Info / Fire Mode" },
+            { GamepadButton::B, 1509, "Back / Cancel Move / Stop Auto-Combat" },
+            { GamepadButton::X, 1510, "Action Menu / Quick Reload / Fire Mode" },
             { GamepadButton::Y, 1511, "Highlight / Nearby / Called Shot" },
             { GamepadButton::LB, 1512, "System Wheel / Prev Enemy" },
             { GamepadButton::RB, 1513, "Tactics Wheel / Next Enemy" },
             { GamepadButton::L3, 1514, "L3: Toggle Direct Stick / Hex Cursor" },
             { GamepadButton::R3, 1515, "R3: Recenter / Hold 2.5x Magnifier" },
-            { GamepadButton::Select, 1516, "Area Map / Tactical View" },
+            { GamepadButton::Select, 1516, "Area Info / Tactical View" },
             { GamepadButton::Start, 1517, "Pause / Game Menu" },
         };
         constexpr int kBindRowCount = static_cast<int>(sizeof(kBindRows) / sizeof(kBindRows[0]));
@@ -1854,11 +1873,14 @@ namespace {
         muiDrawTextAligned(ceLabel(1507, "Action Bindings (Explore / Combat)"), { scrollArea.x, y, scrollArea.w, sectionTitleH }, ui.dp(12.5f), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
         y += sectionTitleH;
 
-        if (gamepadIsListeningForRebind()) {
+        bool wasListening = gamepadIsListeningForRebind();
+        MuiRect cancelBannerRect = {};
+        if (wasListening) {
             MuiRect banner = { scrollArea.x, y, scrollArea.w, bannerH - ui.dp(4.0f) };
+            cancelBannerRect = banner;
             muiFillRoundRect(banner, ui.dp(5.0f), muiRgb(0x332406, 235));
             muiStrokeRoundRect(banner, ui.dp(5.0f), ui.dp(1.3f), kSkinFocusGold);
-            std::u32string prompt = ceLabel(1503, "Press a controller button to bind (tap outside to cancel)...");
+            std::u32string prompt = ceLabel(1503, "Press a controller button to bind (tap banner or blank area to cancel)...");
             float pSize = muiFitTextSize(prompt, banner.w - ui.dp(12.0f), ui.dp(12.0f), ui.dp(9.5f));
             muiDrawTextAligned(prompt, banner, pSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
             bool cancelPressed = false;
@@ -1911,6 +1933,11 @@ namespace {
             }
         }
 
+        if (wasListening && gamepadIsListeningForRebind() && !scrolling && ui.tappedOutside(cancelBannerRect)) {
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
+        }
+
         muiPopClip();
     }
 
@@ -1919,39 +1946,63 @@ namespace {
         muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, true);
         MuiRect inner = rect.inset(ui.dp(10.0f));
 
-        std::vector<std::string> modOrderLines;
-        const char* modOrderCandidates[] = { "mods/mods_order.txt", "mods\\mods_order.txt" };
-        for (const char* path : modOrderCandidates) {
-            FILE* f = compat_fopen(path, "rt");
-            if (f != nullptr) {
-                char buf[260];
-                while (compat_fgets(buf, sizeof(buf), f) != nullptr) {
-                    std::string s(buf);
-                    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) {
-                        s.pop_back();
+        if (!modsCacheValid) {
+            modsCacheValid = true;
+            cachedModOrderLines.clear();
+            const char* modOrderCandidates[] = { "mods/mods_order.txt", "mods\\mods_order.txt" };
+            for (const char* path : modOrderCandidates) {
+                FILE* f = compat_fopen(path, "rt");
+                if (f != nullptr) {
+                    char buf[260];
+                    while (compat_fgets(buf, sizeof(buf), f) != nullptr) {
+                        std::string s(buf);
+                        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) {
+                            s.pop_back();
+                        }
+                        if (s.empty() || s[0] == ';' || s[0] == '#') {
+                            continue;
+                        }
+                        cachedModOrderLines.push_back(std::move(s));
                     }
-                    if (s.empty() || s[0] == ';' || s[0] == '#') {
-                        continue;
-                    }
-                    modOrderLines.push_back(s);
+                    fclose(f);
+                    break;
                 }
-                fclose(f);
-                break;
+            }
+
+            cachedMountedArchives.clear();
+            for (const XBase* base = xbaseGetFirst(); base != nullptr; base = base->next) {
+                if (base->isDbase && compat_strnicmp(base->path, "mods", 4) == 0 && (base->path[4] == '\\' || base->path[4] == '/')) {
+                    cachedMountedArchives.emplace_back(base->path);
+                }
+            }
+
+            cachedHasMisans = false;
+            cachedMisansSize = 0;
+            int vfsSize = 0;
+            if ((dbGetFileSize("fonts\\cjk\\MiSans-Medium.ttf", &vfsSize) == 0 && vfsSize > 0)
+                || (dbGetFileSize("fonts\\chs\\MiSans-Medium.ttf", &vfsSize) == 0 && vfsSize > 0)) {
+                cachedHasMisans = true;
+                cachedMisansSize = static_cast<int64_t>(vfsSize);
+            } else {
+                const char* diskFontCandidates[] = {
+                    "fonts/cjk/MiSans-Medium.ttf",
+                    "fonts/chs/MiSans-Medium.ttf",
+                };
+                for (const char* path : diskFontCandidates) {
+                    FILE* f = compat_fopen(path, "rb");
+                    if (f != nullptr) {
+                        long sz = getFileSize(f);
+                        fclose(f);
+                        cachedHasMisans = true;
+                        cachedMisansSize = sz > 0 ? static_cast<int64_t>(sz) : 0;
+                        break;
+                    }
+                }
             }
         }
 
-        std::vector<std::string> mountedArchives;
-        for (const XBase* base = xbaseGetFirst(); base != nullptr; base = base->next) {
-            if (base->isDbase && compat_strnicmp(base->path, "mods", 4) == 0 && (base->path[4] == '\\' || base->path[4] == '/')) {
-                mountedArchives.emplace_back(base->path);
-            }
-        }
-
-        int misansSize = 0;
-        bool hasMisans = (dbGetFileSize("fonts\\cjk\\MiSans-Medium.ttf", &misansSize) == 0 && misansSize > 0)
-            || (dbGetFileSize("fonts\\chs\\MiSans-Medium.ttf", &misansSize) == 0 && misansSize > 0)
-            || compat_file_exists("fonts/cjk/MiSans-Medium.ttf")
-            || compat_file_exists("fonts/chs/MiSans-Medium.ttf");
+        const std::vector<std::string>& modOrderLines = cachedModOrderLines;
+        const std::vector<std::string>& mountedArchives = cachedMountedArchives;
 
         float titleSize = ui.dp(tall ? 15.0f : 13.5f);
         float bodySize = ui.dp(tall ? 13.0f : 11.5f);
@@ -1964,8 +2015,16 @@ namespace {
         lines.push_back({ U"", kSkinCrtGreen });
         lines.push_back({ U"[ " + muiDecodeGameText(muiText(1453, "CJK Font Diagnostics")) + U" ]", kSkinAmber });
         lines.push_back({ muiDecodeUtf8(chsFontsActive() ? "TrueType CJK Font: ACTIVE" : "TrueType CJK Font: INACTIVE (AAF fallback)"), chsFontsActive() ? kSkinCrtGreenBright : kSkinDangerRed });
-        std::string misansStatus = hasMisans ? ("OK (" + std::to_string(misansSize / 1024) + " KB)") : "Not found in VFS";
-        lines.push_back({ muiDecodeUtf8("MiSans-Medium.ttf: ") + muiDecodeUtf8(misansStatus.c_str()), hasMisans ? kSkinCrtGreen : kSkinAmber });
+        std::string misansStatus;
+        if (!cachedHasMisans) {
+            misansStatus = "Not found in VFS";
+        } else if (cachedMisansSize > 0) {
+            int64_t kb = std::max<int64_t>(1, cachedMisansSize / 1024);
+            misansStatus = "OK (" + std::to_string(kb) + " KB)";
+        } else {
+            misansStatus = "OK";
+        }
+        lines.push_back({ muiDecodeUtf8("MiSans-Medium.ttf: ") + muiDecodeUtf8(misansStatus.c_str()), cachedHasMisans ? kSkinCrtGreen : kSkinAmber });
         lines.push_back({ muiDecodeUtf8("Font Encoding: ") + muiDecodeUtf8(chsFontEncodingName()) + U"  |  Game Charset: " + muiDecodeUtf8(gameCharsetName()), kSkinCrtGreen });
         lines.push_back({ muiDecodeUtf8("Language: ") + muiDecodeUtf8(settings.system.language.c_str()) + U"  |  Game Text Scale: " + muiDecodeUtf8(std::to_string(settings.touch.game_text_scale).c_str()) + U"%", kSkinCrtGreen });
         lines.push_back({ U"", kSkinCrtGreen });

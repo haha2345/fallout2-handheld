@@ -75,7 +75,13 @@ namespace {
 
     void FloatingTextScreen::build(MuiContext& ui)
     {
-        float scale = ui.screenRect().w / screenGetWidth();
+        gFloatingTextShown = 0;
+        int screenW = screenGetWidth();
+        int screenH = screenGetHeight();
+        if (screenW <= 0 || screenH <= 0) {
+            return;
+        }
+        float scale = ui.screenRect().w / static_cast<float>(screenW);
         float size = ui.dp(kTextSizeDp);
         float lineHeight = muiLineHeight(size);
         float outline = std::max(1.0f, ui.dp(1.0f));

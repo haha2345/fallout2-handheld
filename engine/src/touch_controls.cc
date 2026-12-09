@@ -1458,7 +1458,12 @@ void RadialMenuScreen::build(MuiContext& ui)
     const MuiTheme& theme = muiTheme();
 
     // Screen (logical) to output pixels.
-    float scale = ui.screenRect().w / screenGetWidth();
+    int screenW = screenGetWidth();
+    int screenH = screenGetHeight();
+    if (screenW <= 0 || screenH <= 0) {
+        return;
+    }
+    float scale = ui.screenRect().w / static_cast<float>(screenW);
     float appear = ui.appear();
     float centerX = gRadialMenu.centerX * scale;
     float centerY = gRadialMenu.centerY * scale;
@@ -1517,7 +1522,7 @@ void RadialMenuScreen::build(MuiContext& ui)
         if (y + height > ui.screenRect().bottom()) {
             y = highlightedY - highlightedRadius - gap - height;
         }
-        float x = std::clamp(highlightedX - width / 2.0f, 0.0f, ui.screenRect().w - width);
+        float x = std::clamp(highlightedX - width / 2.0f, 0.0f, std::max(0.0f, ui.screenRect().w - width));
         MuiRect label = { x, y, width, height };
         muiFillRoundRect(label, ui.dp(6.0f), theme.panel.withAlpha(alpha));
         muiStrokeRoundRect(label, ui.dp(6.0f), ui.dp(1.0f), theme.accent.withAlpha(alpha));

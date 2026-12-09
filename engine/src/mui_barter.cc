@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -66,8 +67,12 @@ namespace {
         float cx = rect.centerX();
         float cy = rect.centerY();
         float halfArm = std::min(rect.w * 0.36f, rect.h * 0.85f);
-        float maxDiff = static_cast<float>(std::max({ std::abs(offerVal), std::abs(requestVal), 100 }));
-        float ratio = std::clamp(static_cast<float>(requestVal - offerVal) / maxDiff, -1.0f, 1.0f);
+        int64_t offer64 = static_cast<int64_t>(offerVal);
+        int64_t request64 = static_cast<int64_t>(requestVal);
+        int64_t absOffer = offer64 < 0 ? -offer64 : offer64;
+        int64_t absRequest = request64 < 0 ? -request64 : request64;
+        float maxDiff = static_cast<float>(std::max<int64_t>({ absOffer, absRequest, 100 }));
+        float ratio = std::clamp(static_cast<float>(request64 - offer64) / maxDiff, -1.0f, 1.0f);
         float tiltY = ratio * std::min(rect.h * 0.24f, 5.0f * dpScale);
 
         MuiColor beamColor = kSkinAmber;
@@ -202,7 +207,7 @@ namespace {
         barterQueueAction({ type, playerSide, item, partyIndex });
     }
 
-    std::u32string number(int value)
+    std::u32string number(int64_t value)
     {
         return muiDecodeUtf8(std::to_string(value).c_str());
     }
@@ -364,8 +369,9 @@ namespace {
         if (view.partyMemberBarter) {
             diffStr = number(view.offerValue) + U" lb / " + number(view.requestValue) + U" lb";
         } else {
-            int delta = view.offerValue - view.requestValue;
-            diffStr = (delta >= 0 ? U"+$" : U"-$") + number(std::abs(delta));
+            int64_t delta = static_cast<int64_t>(view.offerValue) - static_cast<int64_t>(view.requestValue);
+            int64_t absDelta = delta < 0 ? -delta : delta;
+            diffStr = (delta >= 0 ? U"+$" : U"-$") + number(absDelta);
             diffColor = delta >= 0 ? kSkinCrtGreenBright : kSkinLedRed;
         }
         muiDrawTextAligned(diffStr, midFilterRect, ui.dp(tall ? 14.0f : 12.0f), diffColor, MuiAlign::Center, MuiAlign::Center);
@@ -448,11 +454,12 @@ namespace {
 
             bool offerPressed = false;
             bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
+            bool offerFocused = ui.isFocused("barter.offer.button");
             if (skin) {
-                muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.0f), offerPressed, true, false);
+                muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.0f), offerPressed, true, offerFocused);
             } else {
                 muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
-                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.accent);
+                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? kSkinFocusGold : theme.accent);
                 float offerFont = muiFitTextSize(offerLabel, std::max(0.0f, offerRect.w - ui.dp(8.0f)), ui.dp(14.0f), ui.dp(9.0f));
                 muiDrawTextAligned(offerLabel, offerRect, offerFont, theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
             }
@@ -464,11 +471,12 @@ namespace {
             MuiRect offerRect = { controlsX, centerBottom.y, controlsW, centerBottom.h };
             bool offerPressed = false;
             bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
+            bool offerFocused = ui.isFocused("barter.offer.button");
             if (skin) {
-                muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.0f), offerPressed, true, false);
+                muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.0f), offerPressed, true, offerFocused);
             } else {
                 muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
-                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.accent);
+                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? kSkinFocusGold : theme.accent);
                 muiDrawTextAligned(offerLabel, offerRect, ui.dp(14.0f), theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
             }
             if (offerTapped) {

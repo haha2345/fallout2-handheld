@@ -686,13 +686,14 @@ namespace {
             }
         }
 
+        bool dropFocused = ui.isFocused("inventory.drop_all");
         MuiColor fill = confirming ? kWarning : (pressed ? theme.buttonPressed : theme.button);
         MuiColor color = confirming ? muiRgb(0x2A1A00) : theme.accent;
         if (settings.handheld.industrial_skin) {
-            muiSkinDrawIndustrialButton(button, ui.pixelsPerDp, muiDecodeGameText(confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL")), ui.dp(tall ? 14.0f : 12.0f), confirming ? MuiButtonStyle::Danger : MuiButtonStyle::Normal, pressed, false);
+            muiSkinDrawIndustrialButton(button, ui.pixelsPerDp, muiDecodeGameText(confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL")), ui.dp(tall ? 14.0f : 12.0f), confirming ? MuiButtonStyle::Danger : MuiButtonStyle::Normal, pressed, dropFocused);
         } else {
             muiFillRoundRect(button, ui.dp(6.0f), fill);
-            muiStrokeRoundRect(button, ui.dp(6.0f), ui.dp(1.0f), confirming ? kWarning : theme.buttonBorder);
+            muiStrokeRoundRect(button, ui.dp(6.0f), ui.dp(1.0f), dropFocused ? kSkinFocusGold : (confirming ? kWarning : theme.buttonBorder));
             const char* label = confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL");
             MuiRect labelRect = button.inset(ui.dp(4.0f), 0.0f);
             muiPushClip(labelRect);
