@@ -31,6 +31,7 @@
 #include "display_monitor.h"
 #include "draw.h"
 #include "error_report.h"
+#include "exploration_ux.h"
 #include "file_utils.h"
 #include "game.h"
 #include "game_charset.h"
@@ -2312,6 +2313,7 @@ static int lsgLoadGameInSlot(int slot)
         errorReportSaveLoad(ErrorReason::SaveHeader, slot);
         fileClose(_flptr);
         gameReset();
+        explorationUxReset();
         _loadingGame = false;
         return -1;
     }
@@ -2332,6 +2334,7 @@ static int lsgLoadGameInSlot(int slot)
             debugPrint("LOADSAVE: Load function #%d data size read: %ld bytes.\n", index, fileTell(_flptr) - pos);
             fileClose(_flptr);
             gameReset();
+            explorationUxReset();
             _loadingGame = false;
             _loadingMapId = -1;
             return -1;
@@ -3598,6 +3601,7 @@ static int _DummyFunc(File* stream)
 static int _PrepLoad(File* stream)
 {
     gameReset();
+    explorationUxReset();
     gameMouseSetCursor(MOUSE_CURSOR_WAIT_PLANET);
     gMapHeader.name[0] = '\0';
     gameTimeSetTime(_LSData[_slot_cursor].gameTime);
@@ -3607,6 +3611,7 @@ static int _PrepLoad(File* stream)
 // 0x47F4C8
 static int _EndLoad(File* stream)
 {
+    explorationUxReset();
     wmMapMusicStart();
     dudeSetName(_LSData[_slot_cursor].characterName);
     interfaceBarRefresh();
@@ -3781,6 +3786,11 @@ static int _SlotMap2Game(File* stream)
                 snprintf(_str1, sizeof(_str1), "%s\\%s\\%s%.2d\\%s\\%s", _patches, "SAVEGAME", "SLOT", _slot_cursor + 1, basePath, protoPath);
 
                 if (_gzdecompress_file(_str1, _str0) == -1) {
+                    if (compat_file_exists(_str1)) {
+                        compat_remove(_str0);
+                        debugPrint("LOADSAVE: returning 6 (corrupt party proto %s)\n", _str1);
+                        return -1;
+                    }
                     if (protoSaveProtoId(protoId) == -1) {
                         debugPrint("LOADSAVE: returning 6\n");
                         return -1;

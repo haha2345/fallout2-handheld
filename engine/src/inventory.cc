@@ -5693,6 +5693,42 @@ static void inventoryPerformAction(const InventoryAction& action)
             break;
         }
         HandheldLoadoutSlot preset = explorationUxGetLoadoutSlot(action.x);
+        if (preset.isEmpty()) {
+            break;
+        }
+        auto matchesPidAndType = [](Object* obj, int rawPid, bool requireArmor) -> bool {
+            if (obj == nullptr || rawPid <= 0 || (obj->pid & 0xFFFFFF) != rawPid) {
+                return false;
+            }
+            bool isArmor = itemGetType(obj) == ITEM_TYPE_ARMOR;
+            return requireArmor == isArmor;
+        };
+        auto countAvailableByPid = [&](int rawPid, bool requireArmor) -> int {
+            if (rawPid <= 0 || _pud == nullptr) {
+                return 0;
+            }
+            int total = 0;
+            for (int i = 0; i < _pud->length; i++) {
+                Object* cand = _pud->items[i].item;
+                if (_pud->items[i].quantity > 0 && matchesPidAndType(cand, rawPid, requireArmor)) {
+                    total += _pud->items[i].quantity;
+                }
+            }
+            if (requireArmor) {
+                if (matchesPidAndType(gInventoryArmor, rawPid, true)) {
+                    total += 1;
+                }
+            } else {
+                if (matchesPidAndType(gInventoryLeftHandItem, rawPid, false)) {
+                    total += 1;
+                }
+                if (gInventoryRightHandItem != gInventoryLeftHandItem
+                    && matchesPidAndType(gInventoryRightHandItem, rawPid, false)) {
+                    total += 1;
+                }
+            }
+            return total;
+        };
         auto unequipSlotToBackpack = [](Object* slotObj, InventorySlot whichSlot) {
             if (slotObj == nullptr) {
                 return;
@@ -5741,27 +5777,64 @@ static void inventoryPerformAction(const InventoryAction& action)
             }
         };
 
-        if (gInventoryArmor != nullptr && (preset.armorPid <= 0 || (gInventoryArmor->pid & 0xFFFFFF) != preset.armorPid)) {
+        int curArmorPid = gInventoryArmor != nullptr ? (gInventoryArmor->pid & 0xFFFFFF) : 0;
+        int curLeftPid = gInventoryLeftHandItem != nullptr ? (gInventoryLeftHandItem->pid & 0xFFFFFF) : 0;
+        int curRightPid = gInventoryRightHandItem != nullptr ? (gInventoryRightHandItem->pid & 0xFFFFFF) : 0;
+
+        int sameHandPidCount = (preset.leftPid > 0 && preset.leftPid == preset.rightPid)
+            ? countAvailableByPid(preset.leftPid, false)
+            : 0;
+        bool armorAvail = (preset.armorPid <= 0)
+            || (curArmorPid == preset.armorPid)
+            || (countAvailableByPid(preset.armorPid, true) >= 1);
+        bool leftAvail = (preset.leftPid <= 0)
+            || (curLeftPid == preset.leftPid)
+            || (preset.leftPid == preset.rightPid
+                    ? sameHandPidCount >= (curRightPid == preset.rightPid ? 2 : 1)
+                    : countAvailableByPid(preset.leftPid, false) >= 1);
+        bool rightAvail = (preset.rightPid <= 0)
+            || (curRightPid == preset.rightPid)
+            || (preset.rightPid == preset.leftPid
+                    ? sameHandPidCount >= ((curLeftPid == preset.leftPid || leftAvail) ? 2 : 1)
+                    : countAvailableByPid(preset.rightPid, false) >= 1);
+
+        bool changeArmor = armorAvail && (curArmorPid != preset.armorPid);
+        bool changeLeft = leftAvail && (curLeftPid != preset.leftPid);
+        bool changeRight = rightAvail && (curRightPid != preset.rightPid);
+        if (changeLeft && !changeRight && preset.leftPid > 0 && curRightPid == preset.leftPid && countAvailableByPid(preset.leftPid, false) < 2) {
+            changeLeft = false;
+        }
+        if (changeRight && !changeLeft && preset.rightPid > 0 && curLeftPid == preset.rightPid && countAvailableByPid(preset.rightPid, false) < 2) {
+            changeRight = false;
+        }
+        if (!changeArmor && !changeLeft && !changeRight) {
+            break;
+        }
+
+        if (changeArmor && gInventoryArmor != nullptr) {
             unequipSlotToBackpack(gInventoryArmor, InventorySlot::Armor);
         }
-        if (gInventoryLeftHandItem != nullptr && (preset.leftPid <= 0 || (gInventoryLeftHandItem->pid & 0xFFFFFF) != preset.leftPid)) {
+        if (changeLeft && gInventoryLeftHandItem != nullptr) {
             unequipSlotToBackpack(gInventoryLeftHandItem, InventorySlot::LeftHand);
         }
-        if (gInventoryRightHandItem != nullptr && (preset.rightPid <= 0 || (gInventoryRightHandItem->pid & 0xFFFFFF) != preset.rightPid)) {
+        if (changeRight && gInventoryRightHandItem != nullptr) {
             unequipSlotToBackpack(gInventoryRightHandItem, InventorySlot::RightHand);
         }
 
-        if (preset.armorPid > 0 && gInventoryArmor == nullptr) {
+        if (changeArmor && preset.armorPid > 0 && gInventoryArmor == nullptr) {
             equipFromBackpackByPid(preset.armorPid, InventoryDropTarget::Armor, true);
         }
-        if (preset.leftPid > 0 && gInventoryLeftHandItem == nullptr) {
+        if (changeLeft && preset.leftPid > 0 && gInventoryLeftHandItem == nullptr) {
             equipFromBackpackByPid(preset.leftPid, InventoryDropTarget::LeftHand, false);
         }
-        if (preset.rightPid > 0 && gInventoryRightHandItem == nullptr) {
+        if (changeRight && preset.rightPid > 0 && gInventoryRightHandItem == nullptr) {
             equipFromBackpackByPid(preset.rightPid, InventoryDropTarget::RightHand, false);
         }
 
-        _inven_update_lighting(nullptr);
+        Object* activeHandItem = interfaceGetCurrentHand() == HAND_LEFT
+            ? gInventoryLeftHandItem
+            : gInventoryRightHandItem;
+        _inven_update_lighting(activeHandItem);
         inventoryAfterItemMove(0);
         break;
     }
@@ -6979,15 +7052,55 @@ static int barterMoveTopLevelCaps(Object* from, Object* to, int maxAmount, bool 
     return moved;
 }
 
+static bool barterItemIsProtectedForJunkMove(Object* item, int depth = 0)
+{
+    if (item == nullptr || depth > 8) {
+        return true;
+    }
+    if (explorationUxIsItemLocked(item)
+        || ProtoId(item) == ItemProtoTypeId::Money
+        || itemGetType(item) == ITEM_TYPE_KEY
+        || item->sid != -1) {
+        return true;
+    }
+    if (itemGetType(item) == ITEM_TYPE_CONTAINER) {
+        Inventory* containerInv = &(item->data.inventory);
+        for (int i = 0; i < containerInv->length; i++) {
+            Object* child = containerInv->items[i].item;
+            if (child == nullptr || containerInv->items[i].quantity <= 0) {
+                continue;
+            }
+            if (barterItemIsProtectedForJunkMove(child, depth + 1)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Object* bartererTable)
 {
     std::vector<BarterAction> actions;
     actions.swap(gBarterActions);
 
     for (const BarterAction& action : actions) {
-        static const char* const kBarterActions[] = { "to table", "from table", "give to party member", "select party member", "action menu", "auto balance caps" };
+        static const char* const kBarterActions[] = {
+            "to table",
+            "from table",
+            "give to party member",
+            "select party member",
+            "action menu",
+            "auto balance caps",
+            "move all junk",
+        };
+        static_assert(sizeof(kBarterActions) / sizeof(kBarterActions[0])
+                == static_cast<size_t>(BarterActionType::MoveAllJunk) + 1,
+            "kBarterActions must match BarterActionType enumerators");
+        const int actionIndex = static_cast<int>(action.type);
+        const int actionCount = static_cast<int>(sizeof(kBarterActions) / sizeof(kBarterActions[0]));
+        const char* actionName = (actionIndex >= 0 && actionIndex < actionCount) ? kBarterActions[actionIndex] : "unknown";
         actionLog("barter: %s%s, %s side, party index %d, left%s, trader%s",
-            kBarterActions[static_cast<int>(action.type)],
+            actionName,
             actionLogObject(action.item),
             action.playerSide ? "player" : "trader",
             action.partyIndex,
@@ -7120,7 +7233,7 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
                 if ((item->flags & (OBJECT_WORN | OBJECT_IN_ANY_HAND)) != 0) {
                     continue;
                 }
-                if (explorationUxIsItemLocked(item) || !explorationUxIsItemJunk(item)) {
+                if (barterItemIsProtectedForJunkMove(item) || !explorationUxIsItemJunk(item)) {
                     continue;
                 }
                 candidates.push_back({ item, qty });

@@ -11,6 +11,7 @@
 #include <SDL.h>
 
 #include "combat.h"
+#include "combat_tactics.h"
 #include "actions.h"
 #include "art.h"
 #include "automap.h"
@@ -1758,7 +1759,7 @@ namespace {
 
         switch (act.kind) {
         case DeferredActionKind::QuickLootSingle: {
-            if (!objectExistsAtCurrentElevation(act.target) || act.item == nullptr) {
+            if (!objectExistsAtCurrentElevation(act.target) || !isQuickLootableTarget(act.target) || act.item == nullptr) {
                 break;
             }
             int qty = itemGetQuantity(act.target, act.item);
@@ -1778,13 +1779,16 @@ namespace {
             break;
         }
         case DeferredActionKind::QuickLootAll: {
-            if (!objectExistsAtCurrentElevation(act.target)) {
+            if (!objectExistsAtCurrentElevation(act.target) || !isQuickLootableTarget(act.target)) {
                 break;
             }
             bool movedAny = false;
             bool overweight = false;
             Inventory* inv = &(act.target->data.inventory);
-            for (int i = inv->length - 1; i >= 0; i--) {
+            for (int i = inv->length - 1; i >= 0; i = std::min(i - 1, inv->length - 1)) {
+                if (i >= inv->length) {
+                    continue;
+                }
                 Object* item = inv->items[i].item;
                 int qty = inv->items[i].quantity;
                 if (item == nullptr || qty <= 0 || itemIsHidden(item)) {
@@ -1817,8 +1821,10 @@ namespace {
             break;
         }
         case DeferredActionKind::LockpickSkill: {
-            if (objectExistsAtCurrentElevation(act.target)) {
-                Object* actor = (act.actor != nullptr && objectExistsAtCurrentElevation(act.actor)) ? act.actor : gDude;
+            if (objectExistsAtCurrentElevation(act.target) && !isInCombat()) {
+                Object* actor = (act.actor != nullptr && objectExistsAtCurrentElevation(act.actor) && !critterIsDead(act.actor))
+                    ? act.actor
+                    : gDude;
                 actionUseSkill(actor, act.target, SKILL_LOCKPICK);
             }
             break;
@@ -1869,10 +1875,64 @@ namespace {
         }
     }
 
+    int gLastSeenMap = -1;
+    int gLastSeenElevation = -1;
+
 } // namespace
+
+void explorationUxReset()
+{
+    gAdsorbedTarget = nullptr;
+    gAreaInfoOpen = false;
+    gWasInCombat = false;
+    gReloadPromptExpireMs = 0;
+    gWorldFeedbacks.clear();
+    gSearchPulseStartMs = 0;
+    gLockAssistTarget = nullptr;
+    gLockAssistExpireMs = 0;
+    gLockAssistMap = -1;
+    gLockAssistElevation = 0;
+    gExpandedPartyMember = nullptr;
+    gPartyWaitOrderActive = false;
+    gMinimapLastRefreshMs = 0;
+    gMinimapLastMap = -1;
+    gMinimapLastElev = -1;
+    gMinimapLastDudeTile = -1;
+    gDeferredAction = DeferredOverlayAction {};
+    gLastSeenMap = -1;
+    gLastSeenElevation = -1;
+
+    if (gDisambiguatorPushed) {
+        gDisambiguatorScreen.chosenTarget = nullptr;
+        gDisambiguatorScreen.finished = true;
+        muiRemove(&gDisambiguatorScreen);
+        gDisambiguatorPushed = false;
+    }
+    if (gNearbyListPushed) {
+        gNearbyListScreen.pendingPrimary = nullptr;
+        gNearbyListScreen.pendingLook = nullptr;
+        gNearbyListScreen.finished = true;
+        muiRemove(&gNearbyListScreen);
+        gNearbyListPushed = false;
+    }
+}
 
 void explorationUxUpdateFrame()
 {
+    if (gGameLoaded) {
+        int curMap = static_cast<int>(mapGetCurrentMap());
+        if (gLastSeenMap != curMap || gLastSeenElevation != gElevation) {
+            gLastSeenMap = curMap;
+            gLastSeenElevation = gElevation;
+            gAdsorbedTarget = nullptr;
+            gLockAssistTarget = nullptr;
+            gLockAssistExpireMs = 0;
+            gExpandedPartyMember = nullptr;
+            gDeferredAction = DeferredOverlayAction {};
+            gWorldFeedbacks.clear();
+        }
+    }
+
     if (gDisambiguatorPushed && gDisambiguatorScreen.finished) {
         Object* chosen = gDisambiguatorScreen.chosenTarget;
         gDisambiguatorScreen.chosenTarget = nullptr;
@@ -1916,9 +1976,12 @@ void explorationUxUpdateFrame()
     gWasInCombat = combatNow;
 
     if (!gGameLoaded || gDude == nullptr || isoIsDisabled() || combatNow) {
-        if (combatNow) {
+        if (combatNow || !gGameLoaded) {
             gAdsorbedTarget = nullptr;
             gReloadPromptExpireMs = 0;
+            gLockAssistTarget = nullptr;
+            gLockAssistExpireMs = 0;
+            gDeferredAction = DeferredOverlayAction {};
         }
         return;
     }
@@ -2336,7 +2399,13 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
         return false;
     }
 
-    float slopPx = 10.0f * hudGetPixelsPerDp();
+    int outW = 0, outH = 0;
+    float scale = 1.0f;
+    if (gSdlRenderer != nullptr && SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH) == 0 && screenGetWidth() > 0) {
+        scale = std::max(1.0f, static_cast<float>(outW) / static_cast<float>(screenGetWidth()));
+    }
+    // Convert dp slop into game logical screen coordinates (sr / screenX / screenY are logical pixels).
+    float slopPx = std::clamp((10.0f * hudGetPixelsPerDp()) / scale, 4.0f, 14.0f);
     struct HitCand {
         NearbyEntry entry;
         float centerDistSq;
@@ -2418,11 +2487,6 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
         entries.push_back(std::move(h.entry));
     }
 
-    int outW = 0, outH = 0;
-    float scale = 1.0f;
-    if (gSdlRenderer != nullptr && SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH) == 0 && screenGetWidth() > 0) {
-        scale = static_cast<float>(outW) / static_cast<float>(screenGetWidth());
-    }
     gDisambiguatorScreen.open(entries, screenX * scale, screenY * scale);
     if (!gDisambiguatorPushed) {
         muiPush(&gDisambiguatorScreen);
@@ -2509,7 +2573,11 @@ bool explorationUxTogglePinPidToWheel(int pid)
 
 void explorationUxExecutePinnedWheelPid(int pid)
 {
-    if (pid <= 0 || gDude == nullptr || !gGameLoaded) {
+    if (pid <= 0 || gDude == nullptr || !gGameLoaded || critterIsDead(gDude)) {
+        return;
+    }
+    bool inCombat = isInCombat();
+    if (inCombat && (gCombatState & COMBAT_STATE_PLAYER_TURN) == 0) {
         return;
     }
     Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pid));
@@ -2517,15 +2585,16 @@ void explorationUxExecutePinnedWheelPid(int pid)
         return;
     }
 
+    int apCost = inCombat ? inventoryGetInvenApCost() : 0;
     ItemType type = itemGetType(item);
     if (type == ITEM_TYPE_DRUG) {
-        if (isInCombat()) {
-            int apCost = inventoryGetInvenApCost();
+        if (inCombat) {
             if (gDude->data.critter.combat.ap < apCost) {
                 explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
                 return;
             }
             if (_action_use_an_item_on_object(gDude, gDude, item) != -1) {
+                combatTacticsInvalidateMoveUndo();
                 gDude->data.critter.combat.ap = std::max(0, gDude->data.critter.combat.ap - apCost);
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
             }
@@ -2535,10 +2604,87 @@ void explorationUxExecutePinnedWheelPid(int pid)
         return;
     }
 
+    if (type == ITEM_TYPE_ARMOR) {
+        Object* oldArmor = critterGetArmor(gDude);
+        if (oldArmor == item) {
+            return;
+        }
+        if (inCombat && gDude->data.critter.combat.ap < apCost) {
+            explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+            return;
+        }
+
+        int equipRc = inventoryEquip(gDude, item, HAND_LEFT);
+        Object* curArmor = critterGetArmor(gDude);
+        if (curArmor == oldArmor) {
+            return;
+        }
+
+        adjustCritterStatsOnArmorChange(gDude, oldArmor, curArmor);
+        if (equipRc != 0 && !isoIsDisabled()) {
+            CritterFrameId baseFrameId = critterGetStat(gDude, STAT_GENDER) == GENDER_FEMALE
+                ? armorGetFemaleFrameId(curArmor)
+                : armorGetMaleFrameId(curArmor);
+            if (baseFrameId == CritterFrameId::Invalid) {
+                baseFrameId = CritterFrameId::First;
+            }
+            const CritterFrmId frmId(baseFrameId, ANIM_STAND, FrmId(gDude).weaponAnimation(), gDude->rotation + 1);
+            Rect rect;
+            objectSetFrmId(gDude, frmId, &rect);
+            tileWindowRefreshRect(&rect, gElevation);
+        }
+        interfaceRenderArmorClass(false);
+
+        if (inCombat) {
+            combatTacticsInvalidateMoveUndo();
+            gDude->data.critter.combat.ap = std::max(0, gDude->data.critter.combat.ap - apCost);
+            interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+        }
+        interfaceUpdateItems(false, INTERFACE_ITEM_ACTION_DEFAULT, INTERFACE_ITEM_ACTION_DEFAULT);
+        return;
+    }
+
     Hand hand = static_cast<Hand>(interfaceGetCurrentHand());
-    inventoryEquip(gDude, item, hand);
+    Hand otherHand = (hand == HAND_RIGHT) ? HAND_LEFT : HAND_RIGHT;
+    Object* prevHandItem = (hand == HAND_RIGHT) ? critterGetItem2(gDude) : critterGetItem1(gDude);
+    if (prevHandItem == item) {
+        if (type != ITEM_TYPE_WEAPON && _proto_action_can_use_on(ProtoId(item))) {
+            gameMouseSetMode(GAME_MOUSE_MODE_USE_CROSSHAIR);
+        }
+        return;
+    }
+
+    if (inCombat && gDude->data.critter.combat.ap < apCost) {
+        explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+        return;
+    }
+
+    Object* otherHandItem = (otherHand == HAND_RIGHT) ? critterGetItem2(gDude) : critterGetItem1(gDude);
+    bool unequippedOther = false;
+    if (otherHandItem == item) {
+        if (inventoryUnequipFunc(gDude, otherHand, false) != 0) {
+            return;
+        }
+        unequippedOther = true;
+    }
+
+    int equipRc = inventoryEquip(gDude, item, hand);
+    Object* curHandItem = (hand == HAND_RIGHT) ? critterGetItem2(gDude) : critterGetItem1(gDude);
+    if (equipRc != 0 && curHandItem != item) {
+        if (unequippedOther) {
+            inventoryEquipFunc(gDude, item, otherHand, false);
+        }
+        return;
+    }
+
+    if (inCombat) {
+        combatTacticsInvalidateMoveUndo();
+        gDude->data.critter.combat.ap = std::max(0, gDude->data.critter.combat.ap - apCost);
+        interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+    }
+
     interfaceUpdateItems(false, INTERFACE_ITEM_ACTION_DEFAULT, INTERFACE_ITEM_ACTION_DEFAULT);
-    if (type != ITEM_TYPE_WEAPON && type != ITEM_TYPE_ARMOR && _proto_action_can_use_on(ProtoId(item))) {
+    if (type != ITEM_TYPE_WEAPON && _proto_action_can_use_on(ProtoId(item))) {
         gameMouseSetMode(GAME_MOUSE_MODE_USE_CROSSHAIR);
     }
 }
@@ -2634,7 +2780,9 @@ namespace {
             compat_remove(tempPath.c_str());
             return;
         }
-        compat_rename(tempPath.c_str(), path.c_str());
+        if (compat_rename(tempPath.c_str(), path.c_str()) != 0) {
+            compat_remove(tempPath.c_str());
+        }
     }
 
     void loadPinsFromIni()
@@ -2830,75 +2978,172 @@ void explorationUxApplyLoadoutNow(int slotIndex)
         return;
     }
 
-    if (isInCombat()) {
-        int apCost = inventoryGetInvenApCost();
-        if (gDude->data.critter.combat.ap < apCost) {
-            explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
-            return;
-        }
-        gDude->data.critter.combat.ap = std::max(0, gDude->data.critter.combat.ap - apCost);
-        interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+    bool inCombat = isInCombat();
+    if (inCombat && (gCombatState & COMBAT_STATE_PLAYER_TURN) == 0) {
+        return;
     }
 
-    settings.handheld.active_loadout = targetIdx;
-    settingsSave();
-
-    auto findUnwornCarriedByRawPid = [](int rawPid, const Object* excludeObj) -> Object* {
+    auto findCarriedByRawPid = [](int rawPid, bool requireArmor, const Object* excludeObj) -> Object* {
         if (rawPid <= 0) {
             return nullptr;
         }
         Inventory* inv = &(gDude->data.inventory);
         for (int i = 0; i < inv->length; i++) {
             Object* cand = inv->items[i].item;
-            if (cand != nullptr && cand != excludeObj && (cand->pid & 0xFFFFFF) == rawPid) {
-                return cand;
+            if (cand == nullptr || inv->items[i].quantity <= 0) {
+                continue;
             }
+            if (cand == excludeObj && inv->items[i].quantity <= 1) {
+                continue;
+            }
+            if ((cand->pid & 0xFFFFFF) != rawPid) {
+                continue;
+            }
+            bool isArmor = itemGetType(cand) == ITEM_TYPE_ARMOR;
+            if (requireArmor != isArmor) {
+                continue;
+            }
+            return cand;
         }
         return nullptr;
     };
 
-    // 1. Armor slot
+    auto countCarriedByRawPid = [](int rawPid, bool requireArmor) -> int {
+        if (rawPid <= 0) {
+            return 0;
+        }
+        int total = 0;
+        Inventory* inv = &(gDude->data.inventory);
+        for (int i = 0; i < inv->length; i++) {
+            Object* cand = inv->items[i].item;
+            if (cand == nullptr || inv->items[i].quantity <= 0 || (cand->pid & 0xFFFFFF) != rawPid) {
+                continue;
+            }
+            bool isArmor = itemGetType(cand) == ITEM_TYPE_ARMOR;
+            if (requireArmor != isArmor) {
+                continue;
+            }
+            total += inv->items[i].quantity;
+        }
+        return total;
+    };
+
     Object* oldArmor = critterGetArmor(gDude);
     int curArmorPid = oldArmor != nullptr ? (oldArmor->pid & 0xFFFFFF) : 0;
-    if (slot.armorPid <= 0) {
-        if (oldArmor != nullptr) {
-            inventoryUnwieldSlot(gDude, InvenSlot::Armor);
-        }
-    } else if (curArmorPid != slot.armorPid) {
-        Object* newArmor = findUnwornCarriedByRawPid(slot.armorPid, nullptr);
-        if (newArmor != nullptr && itemGetType(newArmor) == ITEM_TYPE_ARMOR) {
-            if (inventoryEquipFunc(gDude, newArmor, HAND_LEFT, true) == 0) {
-                adjustCritterStatsOnArmorChange(gDude, oldArmor, newArmor);
-                interfaceRenderArmorClass(false);
+    Object* origLeft = critterGetItem1(gDude);
+    int curLeftPid = origLeft != nullptr ? (origLeft->pid & 0xFFFFFF) : 0;
+    Object* origRight = critterGetItem2(gDude);
+    int curRightPid = origRight != nullptr ? (origRight->pid & 0xFFFFFF) : 0;
+
+    int sameHandPidCount = (slot.leftPid > 0 && slot.leftPid == slot.rightPid)
+        ? countCarriedByRawPid(slot.leftPid, false)
+        : 0;
+    bool armorTargetAvail = (slot.armorPid <= 0) || (curArmorPid == slot.armorPid) || (countCarriedByRawPid(slot.armorPid, true) >= 1);
+    bool leftTargetAvail = (slot.leftPid <= 0)
+        || (curLeftPid == slot.leftPid)
+        || (slot.leftPid == slot.rightPid
+                ? sameHandPidCount >= (curRightPid == slot.rightPid ? 2 : 1)
+                : countCarriedByRawPid(slot.leftPid, false) >= 1);
+    bool rightTargetAvail = (slot.rightPid <= 0)
+        || (curRightPid == slot.rightPid)
+        || (slot.rightPid == slot.leftPid
+                ? sameHandPidCount >= ((curLeftPid == slot.leftPid || leftTargetAvail) ? 2 : 1)
+                : countCarriedByRawPid(slot.rightPid, false) >= 1);
+
+    bool changeArmor = armorTargetAvail && (curArmorPid != slot.armorPid);
+    bool changeLeft = leftTargetAvail && (curLeftPid != slot.leftPid);
+    bool changeRight = rightTargetAvail && (curRightPid != slot.rightPid);
+    if (changeLeft && !changeRight && slot.leftPid > 0 && curRightPid == slot.leftPid && countCarriedByRawPid(slot.leftPid, false) < 2) {
+        changeLeft = false;
+    }
+    if (changeRight && !changeLeft && slot.rightPid > 0 && curLeftPid == slot.rightPid && countCarriedByRawPid(slot.rightPid, false) < 2) {
+        changeRight = false;
+    }
+
+    if (!changeArmor && !changeLeft && !changeRight) {
+        settings.handheld.active_loadout = targetIdx;
+        settingsSave();
+        return;
+    }
+
+    int apCost = inCombat ? inventoryGetInvenApCost() : 0;
+    if (inCombat && gDude->data.critter.combat.ap < apCost) {
+        explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+        return;
+    }
+
+    bool changedAny = false;
+
+    // 1. Armor slot
+    if (changeArmor) {
+        if (slot.armorPid <= 0) {
+            if (oldArmor != nullptr && inventoryUnwieldSlot(gDude, InvenSlot::Armor) == 0) {
+                changedAny = true;
+            }
+        } else {
+            Object* newArmor = findCarriedByRawPid(slot.armorPid, true, oldArmor);
+            if (newArmor != nullptr) {
+                int equipRc = inventoryEquipFunc(gDude, newArmor, HAND_LEFT, true);
+                Object* curArmor = critterGetArmor(gDude);
+                if (curArmor != oldArmor) {
+                    adjustCritterStatsOnArmorChange(gDude, oldArmor, curArmor);
+                    if (equipRc != 0 && curArmor != nullptr && !isoIsDisabled()) {
+                        CritterFrameId baseFrameId = critterGetStat(gDude, STAT_GENDER) == GENDER_FEMALE
+                            ? armorGetFemaleFrameId(curArmor)
+                            : armorGetMaleFrameId(curArmor);
+                        if (baseFrameId == CritterFrameId::Invalid) {
+                            baseFrameId = CritterFrameId::First;
+                        }
+                        const CritterFrmId frmId(baseFrameId, ANIM_STAND, FrmId(gDude).weaponAnimation(), gDude->rotation + 1);
+                        Rect rect;
+                        objectSetFrmId(gDude, frmId, &rect);
+                        tileWindowRefreshRect(&rect, gElevation);
+                    }
+                    interfaceRenderArmorClass(false);
+                    changedAny = true;
+                }
             }
         }
     }
 
-    // 2. Unequip hands first if needed so dual identical weapons don't collide
-    Object* curLeft = critterGetItem1(gDude);
-    Object* curRight = critterGetItem2(gDude);
-    if (slot.leftPid <= 0 && curLeft != nullptr) {
-        inventoryUnequipFunc(gDude, HAND_LEFT, false);
+    // 2. Unequip mismatched hands first so left<->right swaps and dual identical weapons succeed.
+    if (changeLeft && origLeft != nullptr) {
+        if (inventoryUnequipFunc(gDude, HAND_LEFT, false) == 0) {
+            changedAny = true;
+        }
     }
-    if (slot.rightPid <= 0 && curRight != nullptr) {
-        inventoryUnequipFunc(gDude, HAND_RIGHT, false);
-    }
-
-    curLeft = critterGetItem1(gDude);
-    if (slot.leftPid > 0 && (curLeft == nullptr || (curLeft->pid & 0xFFFFFF) != slot.leftPid)) {
-        Object* newLeft = findUnwornCarriedByRawPid(slot.leftPid, critterGetItem2(gDude));
-        if (newLeft != nullptr && itemGetType(newLeft) != ITEM_TYPE_ARMOR) {
-            inventoryEquipFunc(gDude, newLeft, HAND_LEFT, false);
+    if (changeRight && origRight != nullptr) {
+        if (inventoryUnequipFunc(gDude, HAND_RIGHT, false) == 0) {
+            changedAny = true;
         }
     }
 
-    curRight = critterGetItem2(gDude);
-    if (slot.rightPid > 0 && (curRight == nullptr || (curRight->pid & 0xFFFFFF) != slot.rightPid)) {
-        Object* newRight = findUnwornCarriedByRawPid(slot.rightPid, critterGetItem1(gDude));
-        if (newRight != nullptr && itemGetType(newRight) != ITEM_TYPE_ARMOR) {
-            inventoryEquipFunc(gDude, newRight, HAND_RIGHT, false);
+    if (changeLeft && slot.leftPid > 0) {
+        Object* newLeft = findCarriedByRawPid(slot.leftPid, false, critterGetItem2(gDude));
+        if (newLeft != nullptr && inventoryEquipFunc(gDude, newLeft, HAND_LEFT, false) == 0) {
+            changedAny = true;
         }
     }
+
+    if (changeRight && slot.rightPid > 0) {
+        Object* newRight = findCarriedByRawPid(slot.rightPid, false, critterGetItem1(gDude));
+        if (newRight != nullptr && inventoryEquipFunc(gDude, newRight, HAND_RIGHT, false) == 0) {
+            changedAny = true;
+        }
+    }
+
+    if (!changedAny) {
+        return;
+    }
+
+    if (inCombat) {
+        combatTacticsInvalidateMoveUndo();
+        gDude->data.critter.combat.ap = std::max(0, gDude->data.critter.combat.ap - apCost);
+        interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+    }
+
+    settings.handheld.active_loadout = targetIdx;
+    settingsSave();
 
     interfaceUpdateItems(false, INTERFACE_ITEM_ACTION_DEFAULT, INTERFACE_ITEM_ACTION_DEFAULT);
     _gsound_med_butt_press(-1, 0);

@@ -142,9 +142,9 @@ enum class BarterActionType {
 };
 
 struct BarterAction {
-    BarterActionType type;
-    bool playerSide;
-    Object* item;
+    BarterActionType type = BarterActionType::MoveToTable;
+    bool playerSide = false;
+    Object* item = nullptr;
     int partyIndex = -1;
     bool onTable = false;
     bool quickMoveAll = false;

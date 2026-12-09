@@ -113,6 +113,11 @@ static void normalizePath(std::string& value, const char* section, const char* k
     compat_resolve_path(path);
 }
 
+static void normalizeLoadoutPresets(std::string& value, const char*, const char*)
+{
+    std::replace(value.begin(), value.end(), ';', '|');
+}
+
 template <typename T>
 class Clamp {
 public:
@@ -476,7 +481,7 @@ void initSettingsRegistry(bool isMapper)
     SETTING(worldmap_speed_ctrl);
     SETTING_P(worldmap_speed, clamp(1, 3));
     SETTING(loadout_presets_enabled);
-    SETTING(loadout_presets);
+    SETTING_P(loadout_presets, normalizeLoadoutPresets);
     SETTING_P(active_loadout, clamp(0, 2));
     SETTING(lan_save_transfer);
 #undef SECT

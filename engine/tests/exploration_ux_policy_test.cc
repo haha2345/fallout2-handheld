@@ -94,13 +94,47 @@ int main()
         slots[1] = { 74, 0, 0 };
         slots[2] = { 17, 75, 308 };
         std::string encoded = handheldSerializeLoadoutPresets(slots);
-        CHECK(encoded == "232,396,40;74,0,0;17,75,308");
+        CHECK(encoded == "232,396,40|74,0,0|17,75,308");
+        // Must contain no INI comment/control characters rejected by settingsValidateValue() or truncated by configParseLine().
+        CHECK(encoded.find_first_of("#;\r\n") == std::string::npos);
+        CHECK(encoded.find('\0') == std::string::npos);
+
+        // Simulate configParseLine() truncation at first ';' / '#' followed by re-parsing.
+        std::string iniLine = "loadout_presets=" + encoded + " ; trailing comment";
+        size_t commentPos = iniLine.find(';');
+        if (commentPos != std::string::npos) {
+            iniLine.erase(commentPos);
+        }
+        size_t eqPos = iniLine.find('=');
+        CHECK(eqPos != std::string::npos);
+        std::string iniValue = iniLine.substr(eqPos + 1);
+        while (!iniValue.empty() && iniValue.back() == ' ') {
+            iniValue.pop_back();
+        }
+        CHECK(iniValue == encoded);
 
         HandheldLoadoutSlot parsed[3];
-        handheldParseLoadoutPresets(encoded, parsed);
+        handheldParseLoadoutPresets(iniValue, parsed);
         CHECK(parsed[0].armorPid == 232 && parsed[0].leftPid == 396 && parsed[0].rightPid == 40);
         CHECK(parsed[1].armorPid == 74 && parsed[1].leftPid == 0 && parsed[1].rightPid == 0);
         CHECK(parsed[2].armorPid == 17 && parsed[2].leftPid == 75 && parsed[2].rightPid == 308);
+
+        // Legacy ';' separator and mixed ';'/'|' migration compatibility:
+        HandheldLoadoutSlot legacyParsed[3];
+        handheldParseLoadoutPresets("232,396,40;74,0,0;17,75,308", legacyParsed);
+        CHECK(legacyParsed[0].armorPid == 232 && legacyParsed[0].leftPid == 396 && legacyParsed[0].rightPid == 40);
+        CHECK(legacyParsed[1].armorPid == 74 && legacyParsed[1].leftPid == 0 && legacyParsed[1].rightPid == 0);
+        CHECK(legacyParsed[2].armorPid == 17 && legacyParsed[2].leftPid == 75 && legacyParsed[2].rightPid == 308);
+        CHECK(handheldSerializeLoadoutPresets(legacyParsed) == "232,396,40|74,0,0|17,75,308");
+
+        HandheldLoadoutSlot mixedParsed[3];
+        handheldParseLoadoutPresets("232,396,40;74,0,0|17,75,308", mixedParsed);
+        CHECK(mixedParsed[0].armorPid == 232 && mixedParsed[1].armorPid == 74 && mixedParsed[2].armorPid == 17);
+
+        // Negative PID values must clamp to 0 rather than wrapping via bitmask:
+        HandheldLoadoutSlot negParsed[3];
+        handheldParseLoadoutPresets("-1,10,-5|0,0,0|0,0,0", negParsed);
+        CHECK(negParsed[0].armorPid == 0 && negParsed[0].leftPid == 10 && negParsed[0].rightPid == 0);
     }
 
     // Phase-2 Feature 5: Built-in ISO/IEC 18004 QR Code matrix generator:

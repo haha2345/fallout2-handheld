@@ -17,7 +17,6 @@
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dirent.h>
-#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -376,11 +375,18 @@ namespace {
     char gCrashReportOut[8192] = { 0 };
     int gCrashPid = 0;
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    constexpr size_t kCrashAltStackBytes = 64 * 1024;
+    alignas(16) unsigned char gCrashAltStack[kCrashAltStackBytes];
     struct sigaction gOldSegv {};
     struct sigaction gOldAbrt {};
     struct sigaction gOldFpe {};
     struct sigaction gOldIll {};
     struct sigaction gOldBus {};
+    bool gHasOldSegv = false;
+    bool gHasOldAbrt = false;
+    bool gHasOldFpe = false;
+    bool gHasOldIll = false;
+    bool gHasOldBus = false;
     std::terminate_handler gOldTerminate = nullptr;
 #endif
 
@@ -1486,6 +1492,16 @@ namespace {
             }
         }
 
+        void putStrN(const char* s, size_t maxLen)
+        {
+            if (s == nullptr) {
+                return;
+            }
+            for (size_t i = 0; i < maxLen && s[i] != '\0' && len < cap; i++) {
+                data[len++] = s[i];
+            }
+        }
+
         void putU64Dec(unsigned long long v)
         {
             char tmp[24];
@@ -1500,6 +1516,16 @@ namespace {
             }
             while (idx > 0) {
                 putChar(tmp[--idx]);
+            }
+        }
+
+        void putI64Dec(long long v)
+        {
+            if (v < 0) {
+                putChar('-');
+                putU64Dec(0ULL - static_cast<unsigned long long>(v));
+            } else {
+                putU64Dec(static_cast<unsigned long long>(v));
             }
         }
 
@@ -1541,15 +1567,6 @@ namespace {
         }
     }
 
-    const char* crashBaseName(const char* path)
-    {
-        if (path == nullptr) {
-            return nullptr;
-        }
-        const char* slash = strrchr(path, '/');
-        return slash != nullptr ? slash + 1 : path;
-    }
-
     struct UnwindState {
         uintptr_t* pcs;
         int count;
@@ -1571,7 +1588,11 @@ namespace {
         if (path == nullptr || path[0] == '\0' || len == 0) {
             return;
         }
-        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_NOFOLLOW
+        flags |= O_NOFOLLOW;
+#endif
+        int fd = open(path, flags, 0644);
         if (fd < 0) {
             return;
         }
@@ -1590,17 +1611,21 @@ namespace {
         close(fd);
     }
 
-    void writeCrashPayload(int sig, const siginfo_t* info, const char* customReason)
+    size_t formatCrashReport(
+        int sig,
+        const siginfo_t* info,
+        const char* customReason,
+        const struct timespec& ts,
+        const uintptr_t* pcs,
+        int pcCount)
     {
         SignalBuf sb { gCrashReportOut, sizeof(gCrashReportOut) - 1, 0 };
         sb.putStr("========================================\n");
         sb.putStr("Fallout 2 Handheld Native Crash Report\n");
         sb.putStr("Build: ");
-        sb.putStr(gCrashBuildLine);
+        sb.putStrN(gCrashBuildLine, sizeof(gCrashBuildLine) - 1);
         sb.putChar('\n');
 
-        struct timespec ts {};
-        clock_gettime(CLOCK_REALTIME, &ts);
         sb.putStr("Timestamp(epoch): ");
         sb.putU64Dec(static_cast<unsigned long long>(ts.tv_sec));
         sb.putStr("  PID: ");
@@ -1615,10 +1640,10 @@ namespace {
             sb.putStr("Signal: ");
             sb.putStr(signalNameStr(sig));
             sb.putStr(" (");
-            sb.putU64Dec(static_cast<unsigned long long>(sig));
+            sb.putI64Dec(static_cast<long long>(sig));
             if (info != nullptr) {
                 sb.putStr("), si_code=");
-                sb.putU64Dec(static_cast<unsigned long long>(info->si_code));
+                sb.putI64Dec(static_cast<long long>(info->si_code));
                 sb.putStr(", fault=");
                 sb.putU64Hex(reinterpret_cast<unsigned long long>(info->si_addr));
             } else {
@@ -1627,80 +1652,125 @@ namespace {
             sb.putChar('\n');
         }
 
-        uintptr_t pcs[24] = {};
-        UnwindState unwind { pcs, 0, 24 };
-        _Unwind_Backtrace(unwindCallback, &unwind);
-        if (unwind.count > 0) {
+        // Raw PCs only: never call dladdr() inside a signal handler (bionic g_dl_mutex deadlock risk).
+        if (pcs != nullptr && pcCount > 0) {
             sb.putStr("Backtrace:\n");
-            for (int i = 0; i < unwind.count; i++) {
+            for (int i = 0; i < pcCount; i++) {
                 sb.putStr("Stack #");
                 sb.putU64Dec(static_cast<unsigned long long>(i));
                 sb.putStr(": ");
                 sb.putU64Hex(static_cast<unsigned long long>(pcs[i]));
-                Dl_info dl {};
-                if (dladdr(reinterpret_cast<const void*>(pcs[i]), &dl) != 0) {
-                    const char* fname = crashBaseName(dl.dli_fname);
-                    if (fname != nullptr) {
-                        sb.putChar(' ');
-                        sb.putStr(fname);
-                        if (dl.dli_fbase != nullptr) {
-                            unsigned long long rel = static_cast<unsigned long long>(pcs[i])
-                                - reinterpret_cast<unsigned long long>(dl.dli_fbase);
-                            sb.putChar('+');
-                            sb.putU64Hex(rel);
-                        }
-                    }
-                    if (dl.dli_sname != nullptr) {
-                        sb.putStr(" (");
-                        sb.putStr(dl.dli_sname);
-                        sb.putChar(')');
-                    }
-                }
                 sb.putChar('\n');
             }
         }
 
+        // Bounded read (<= 4095 bytes) prevents over-read if a concurrent writer tore gSignalContextBuf.
         int ctxIdx = gActiveContextIdx.load(std::memory_order_acquire);
         const char* ctx = gSignalContextBuf[ctxIdx == 0 ? 0 : 1];
         if (ctx[0] != '\0') {
-            sb.putStr(ctx);
+            sb.putStrN(ctx, sizeof(gSignalContextBuf[0]) - 1);
         }
         sb.data[sb.len] = '\0';
+        return sb.len;
+    }
 
-        writeFdAll(gCrashPrivatePendingPath, sb.data, sb.len);
-        writeFdAll(gCrashPrivateLatestPath, sb.data, sb.len);
-        writeFdAll(gCrashPublicLatestPath, sb.data, sb.len);
+    void flushCrashFiles(const char* data, size_t len, unsigned long long epochSec)
+    {
+        writeFdAll(gCrashPrivatePendingPath, data, len);
+        writeFdAll(gCrashPrivateLatestPath, data, len);
+        writeFdAll(gCrashPublicLatestPath, data, len);
 
-        // Permanent timestamped archive file using static stack buffer.
+        // Permanent timestamped archive file using fixed stack buffer.
         char archivePath[580];
         auto writeArchivePath = [&](const char* dir) {
             if (dir == nullptr || dir[0] == '\0') {
                 return;
             }
             SignalBuf pb { archivePath, sizeof(archivePath) - 1, 0 };
-            pb.putStr(dir);
+            pb.putStrN(dir, sizeof(gCrashPrivateDir) - 1);
             pb.putStr("/native_crash_");
-            pb.putU64Dec(static_cast<unsigned long long>(ts.tv_sec));
+            pb.putU64Dec(epochSec);
             pb.putStr(".log");
             pb.data[pb.len] = '\0';
-            writeFdAll(archivePath, sb.data, sb.len);
+            writeFdAll(archivePath, data, len);
         };
         writeArchivePath(gCrashPrivateDir);
         writeArchivePath(gCrashPublicDir);
     }
 
+    void writeCrashPayload(int sig, const siginfo_t* info, const char* customReason)
+    {
+        struct timespec ts {};
+        clock_gettime(CLOCK_REALTIME, &ts);
+        unsigned long long epochSec = static_cast<unsigned long long>(ts.tv_sec);
+
+        // Phase 1 (strictly async-signal-safe): flush minimal header + recent events first
+        // so crash evidence is preserved on disk even if stack unwinding faults or hangs.
+        size_t minLen = formatCrashReport(sig, info, customReason, ts, nullptr, 0);
+        flushCrashFiles(gCrashReportOut, minLen, epochSec);
+
+        // Phase 2 (best-effort raw PCs only, no dladdr): enrich crash files with raw return addresses.
+        uintptr_t pcs[24] = {};
+        UnwindState unwind { pcs, 0, 24 };
+        _Unwind_Backtrace(unwindCallback, &unwind);
+        if (unwind.count > 0) {
+            size_t fullLen = formatCrashReport(sig, info, customReason, ts, pcs, unwind.count);
+            flushCrashFiles(gCrashReportOut, fullLen, epochSec);
+        }
+    }
+
+    const struct sigaction* savedOldAction(int sig)
+    {
+        switch (sig) {
+        case SIGSEGV:
+            return gHasOldSegv ? &gOldSegv : nullptr;
+        case SIGABRT:
+            return gHasOldAbrt ? &gOldAbrt : nullptr;
+        case SIGFPE:
+            return gHasOldFpe ? &gOldFpe : nullptr;
+        case SIGILL:
+            return gHasOldIll ? &gOldIll : nullptr;
+        case SIGBUS:
+            return gHasOldBus ? &gOldBus : nullptr;
+        default:
+            return nullptr;
+        }
+    }
+
+    void fatalSignalHandler(int sig, siginfo_t* info, void* /*ucontext*/);
+
+    void restoreAndRaiseSignal(int sig)
+    {
+        const struct sigaction* oldAct = savedOldAction(sig);
+        bool useOld = oldAct != nullptr
+            && !((oldAct->sa_flags & SA_SIGINFO) != 0 && oldAct->sa_sigaction == fatalSignalHandler);
+        if (useOld) {
+            sigaction(sig, oldAct, nullptr);
+        } else {
+            struct sigaction dfl {};
+            dfl.sa_handler = SIG_DFL;
+            sigemptyset(&dfl.sa_mask);
+            sigaction(sig, &dfl, nullptr);
+        }
+
+        // Unblock `sig` before re-raising so the kernel delivers it immediately to the
+        // restored handler / default action (preserving Android tombstoned & REASON_CRASH_NATIVE).
+        sigset_t unblock;
+        sigemptyset(&unblock);
+        sigaddset(&unblock, sig);
+        sigprocmask(SIG_UNBLOCK, &unblock, nullptr);
+
+        ::raise(sig);
+        _exit(128 + sig);
+    }
+
     void fatalSignalHandler(int sig, siginfo_t* info, void* /*ucontext*/)
     {
         if (gCrashHandling.exchange(1, std::memory_order_relaxed) != 0) {
-            _exit(128 + sig);
+            restoreAndRaiseSignal(sig);
         }
         writeCrashPayload(sig, info, nullptr);
-        struct sigaction dfl {};
-        dfl.sa_handler = SIG_DFL;
-        sigemptyset(&dfl.sa_mask);
-        sigaction(sig, &dfl, nullptr);
-        ::raise(sig);
-        _exit(128 + sig);
+        restoreAndRaiseSignal(sig);
     }
 
     void terminateCrashHandler()
@@ -1712,6 +1782,18 @@ namespace {
             gOldTerminate();
         }
         abort();
+    }
+
+    void copyBoundedPath(char* dst, size_t dstCap, const std::string& src)
+    {
+        if (dstCap == 0) {
+            return;
+        }
+        if (src.empty() || src.size() >= dstCap) {
+            dst[0] = '\0';
+            return;
+        }
+        memcpy(dst, src.data(), src.size() + 1);
     }
 
     void installCrashHandlers()
@@ -1730,25 +1812,31 @@ namespace {
         ensureDirExists(privDir);
         ensureDirExists(pubDir);
 
-        snprintf(gCrashPrivateDir, sizeof(gCrashPrivateDir), "%s", privDir.c_str());
-        snprintf(gCrashPrivatePendingPath, sizeof(gCrashPrivatePendingPath), "%s", joinPath(privDir, kNativeCrashPendingFile).c_str());
-        snprintf(gCrashPrivateLatestPath, sizeof(gCrashPrivateLatestPath), "%s", joinPath(privDir, kCrashLatestFile).c_str());
+        copyBoundedPath(gCrashPrivateDir, sizeof(gCrashPrivateDir), privDir);
+        copyBoundedPath(gCrashPrivatePendingPath, sizeof(gCrashPrivatePendingPath), joinPath(privDir, kNativeCrashPendingFile));
+        copyBoundedPath(gCrashPrivateLatestPath, sizeof(gCrashPrivateLatestPath), joinPath(privDir, kCrashLatestFile));
         if (!pubDir.empty() && pubDir != privDir) {
-            snprintf(gCrashPublicDir, sizeof(gCrashPublicDir), "%s", pubDir.c_str());
-            snprintf(gCrashPublicLatestPath, sizeof(gCrashPublicLatestPath), "%s", joinPath(pubDir, kCrashLatestFile).c_str());
+            copyBoundedPath(gCrashPublicDir, sizeof(gCrashPublicDir), pubDir);
+            copyBoundedPath(gCrashPublicLatestPath, sizeof(gCrashPublicLatestPath), joinPath(pubDir, kCrashLatestFile));
         }
         snprintf(gCrashBuildLine, sizeof(gCrashBuildLine), "%s", buildLine().c_str());
         gCrashPid = runningProcess();
 
+        stack_t ss {};
+        ss.ss_sp = gCrashAltStack;
+        ss.ss_size = sizeof(gCrashAltStack);
+        ss.ss_flags = 0;
+        bool altStackOk = (sigaltstack(&ss, nullptr) == 0);
+
         struct sigaction sa {};
         sa.sa_sigaction = fatalSignalHandler;
         sigemptyset(&sa.sa_mask);
-        sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
-        sigaction(SIGSEGV, &sa, &gOldSegv);
-        sigaction(SIGABRT, &sa, &gOldAbrt);
-        sigaction(SIGFPE, &sa, &gOldFpe);
-        sigaction(SIGILL, &sa, &gOldIll);
-        sigaction(SIGBUS, &sa, &gOldBus);
+        sa.sa_flags = SA_SIGINFO | SA_RESETHAND | (altStackOk ? SA_ONSTACK : 0);
+        gHasOldSegv = (sigaction(SIGSEGV, &sa, &gOldSegv) == 0);
+        gHasOldAbrt = (sigaction(SIGABRT, &sa, &gOldAbrt) == 0);
+        gHasOldFpe = (sigaction(SIGFPE, &sa, &gOldFpe) == 0);
+        gHasOldIll = (sigaction(SIGILL, &sa, &gOldIll) == 0);
+        gHasOldBus = (sigaction(SIGBUS, &sa, &gOldBus) == 0);
         gOldTerminate = std::set_terminate(terminateCrashHandler);
     }
 #endif
@@ -2099,6 +2187,84 @@ std::string errorReportTestText(ErrorReason reason)
 }
 
 #ifdef __ANDROID__
+namespace {
+
+    // Strictly converts standard UTF-8 (including 4-byte supplementary codepoints)
+    // to UTF-16 jchar units, replacing malformed bytes/overlongs/surrogates with
+    // U+FFFD so JNI NewString never triggers ART CheckJNI Modified-UTF-8 aborts.
+    std::vector<jchar> utf8ToJchars(const std::string& utf8)
+    {
+        std::vector<jchar> out;
+        out.reserve(utf8.size());
+        const unsigned char* bytes = reinterpret_cast<const unsigned char*>(utf8.data());
+        const size_t len = utf8.size();
+        size_t i = 0;
+
+        while (i < len) {
+            unsigned char b0 = bytes[i];
+            if (b0 < 0x80) {
+                out.push_back(static_cast<jchar>(b0));
+                ++i;
+                continue;
+            }
+
+            uint32_t cp = 0;
+            size_t seqLen = 0;
+            if (b0 >= 0xC2 && b0 <= 0xDF) {
+                cp = b0 & 0x1Fu;
+                seqLen = 2;
+            } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+                cp = b0 & 0x0Fu;
+                seqLen = 3;
+            } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+                cp = b0 & 0x07u;
+                seqLen = 4;
+            } else {
+                out.push_back(static_cast<jchar>(0xFFFD));
+                ++i;
+                continue;
+            }
+
+            if (i + seqLen > len) {
+                out.push_back(static_cast<jchar>(0xFFFD));
+                ++i;
+                continue;
+            }
+
+            bool valid = true;
+            for (size_t k = 1; k < seqLen; k++) {
+                unsigned char bk = bytes[i + k];
+                if ((bk & 0xC0u) != 0x80u) {
+                    valid = false;
+                    break;
+                }
+                cp = (cp << 6) | (bk & 0x3Fu);
+            }
+
+            if (!valid
+                || (seqLen == 3 && cp < 0x800u)
+                || (seqLen == 4 && cp < 0x10000u)
+                || (cp >= 0xD800u && cp <= 0xDFFFu)
+                || cp > 0x10FFFFu) {
+                out.push_back(static_cast<jchar>(0xFFFD));
+                ++i;
+                continue;
+            }
+
+            if (cp <= 0xFFFFu) {
+                out.push_back(static_cast<jchar>(cp));
+            } else {
+                uint32_t v = cp - 0x10000u;
+                out.push_back(static_cast<jchar>(0xD800u + (v >> 10)));
+                out.push_back(static_cast<jchar>(0xDC00u + (v & 0x3FFu)));
+            }
+            i += seqLen;
+        }
+        return out;
+    }
+
+} // namespace
+
 // The activity's hang watchdog (MainActivity.java), on its own thread.
 extern "C" JNIEXPORT jlong JNICALL Java_com_alexbatalov_fallout2ce_MainActivity_nativeWatchState(JNIEnv* env, jclass clazz)
 {
@@ -2107,8 +2273,14 @@ extern "C" JNIEXPORT jlong JNICALL Java_com_alexbatalov_fallout2ce_MainActivity_
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_alexbatalov_fallout2ce_MainActivity_nativeReportTexts(JNIEnv* env, jclass clazz)
 {
-    std::lock_guard<std::mutex> lock(gMutex);
-    return env->NewStringUTF(gPlatformTexts.c_str());
+    std::string texts;
+    {
+        std::lock_guard<std::mutex> lock(gMutex);
+        texts = gPlatformTexts;
+    }
+    std::vector<jchar> utf16 = utf8ToJchars(texts);
+    static const jchar kEmpty = 0;
+    return env->NewString(utf16.empty() ? &kEmpty : utf16.data(), static_cast<jsize>(utf16.size()));
 }
 
 // The watchdog closes the game: not a crash for the next start.

@@ -2095,6 +2095,7 @@ void combatReset()
     criticalsReset();
     combat_reset_hit_location_penalty();
     combatTacticsReset();
+    explorationUxReset();
 }
 
 // 0x420E14
@@ -2709,6 +2710,7 @@ static void _combat_begin(Object* attacker)
     _combat_turn_running = 0;
     animationStop();
     tickersRemove(_dude_fidget);
+    explorationUxReset();
     _combat_elev = gElevation;
 
     if (!isInCombat()) {

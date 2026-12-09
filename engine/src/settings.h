@@ -462,7 +462,7 @@ struct HandheldSettings {
     bool worldmap_speed_ctrl = true;
     int worldmap_speed = 1; // 1..3x overland travel speed
     bool loadout_presets_enabled = true;
-    std::string loadout_presets; // 3 slots: "armor0,left0,right0;armor1,left1,right1;armor2,left2,right2"
+    std::string loadout_presets; // 3 slots: "armor0,left0,right0|armor1,left1,right1|armor2,left2,right2"
     int active_loadout = 0; // 0..2
     bool lan_save_transfer = true;
 };

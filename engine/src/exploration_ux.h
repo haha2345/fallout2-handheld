@@ -35,6 +35,9 @@ void handheldPinsAdd(const HandheldMapPin& pin);
 // Removes the closest pin matching (mapId, elevation) within [maxDist], persisting `handheld_pins.ini`.
 bool handheldPinsRemoveNearest(int mapId, int elevation, float x, float y, float maxDist);
 
+// Resets transient exploration UX state (call on map change, save load, and combat entry/reset).
+void explorationUxReset();
+
 // Per-frame exploration UX update (adsorption target validation, combat-end
 // reload prompt detection, quick-reload [X] trigger, nearby list lifecycle).
 void explorationUxUpdateFrame();

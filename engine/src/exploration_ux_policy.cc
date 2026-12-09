@@ -183,28 +183,29 @@ void handheldParseLoadoutPresets(const std::string& raw, HandheldLoadoutSlot out
     size_t pos = 0;
     int slotIdx = 0;
     while (pos < raw.size() && slotIdx < 3) {
-        size_t semi = raw.find(';', pos);
-        std::string chunk = semi == std::string::npos ? raw.substr(pos) : raw.substr(pos, semi - pos);
+        // Accept both '|' (canonical, INI-safe) and legacy ';' slot separators.
+        size_t sep = raw.find_first_of("|;", pos);
+        std::string chunk = sep == std::string::npos ? raw.substr(pos) : raw.substr(pos, sep - pos);
         int a = 0;
         int l = 0;
         int r = 0;
         if (std::sscanf(chunk.c_str(), "%d,%d,%d", &a, &l, &r) >= 1) {
-            outSlots[slotIdx].armorPid = std::max(0, a & 0xFFFFFF);
-            outSlots[slotIdx].leftPid = std::max(0, l & 0xFFFFFF);
-            outSlots[slotIdx].rightPid = std::max(0, r & 0xFFFFFF);
+            outSlots[slotIdx].armorPid = a > 0 ? (a & 0xFFFFFF) : 0;
+            outSlots[slotIdx].leftPid = l > 0 ? (l & 0xFFFFFF) : 0;
+            outSlots[slotIdx].rightPid = r > 0 ? (r & 0xFFFFFF) : 0;
         }
         ++slotIdx;
-        if (semi == std::string::npos) {
+        if (sep == std::string::npos) {
             break;
         }
-        pos = semi + 1;
+        pos = sep + 1;
     }
 }
 
 std::string handheldSerializeLoadoutPresets(const HandheldLoadoutSlot slots[3])
 {
     char buf[192];
-    std::snprintf(buf, sizeof(buf), "%d,%d,%d;%d,%d,%d;%d,%d,%d",
+    std::snprintf(buf, sizeof(buf), "%d,%d,%d|%d,%d,%d|%d,%d,%d",
         std::max(0, slots[0].armorPid), std::max(0, slots[0].leftPid), std::max(0, slots[0].rightPid),
         std::max(0, slots[1].armorPid), std::max(0, slots[1].leftPid), std::max(0, slots[1].rightPid),
         std::max(0, slots[2].armorPid), std::max(0, slots[2].leftPid), std::max(0, slots[2].rightPid));

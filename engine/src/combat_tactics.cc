@@ -100,13 +100,16 @@ namespace {
         int originRightAmmo = -1;
         int originInvLen = 0;
         int originInvWeight = 0;
+        int originInvQty = 0;
+        size_t originCombatantCount = 0;
     };
 
     MoveUndoSnapshot gMoveUndo;
     bool gMoveUndoRequested = false;
 
-    // Active combatants synced from combat.cc.
+    // Active combatants and verified hostile teams synced from combat.cc.
     std::unordered_set<Object*> gActiveCombatants;
+    std::unordered_set<int> gHostileTeams;
 
     // Gamepad edge / combo tracking inside _combat_input().
     bool gPrevRtDown = false;
@@ -115,6 +118,27 @@ namespace {
     bool gLbHoldRadialFired = false;
     bool gRbHoldRadialFired = false;
     unsigned int gLastAutoStepMs = 0;
+    int gAutoConsecutiveAttackFailures = 0;
+
+    int countInventoryTotalQuantity(const Object* obj, int depth = 0)
+    {
+        if (obj == nullptr || depth > 4) {
+            return 0;
+        }
+        int total = 0;
+        const Inventory& inv = obj->data.inventory;
+        for (int i = 0; i < inv.length; i++) {
+            const InventoryItem& entry = inv.items[i];
+            if (entry.item == nullptr || entry.quantity <= 0) {
+                continue;
+            }
+            total += entry.quantity;
+            if (itemGetType(entry.item) == ITEM_TYPE_CONTAINER) {
+                total += countInventoryTotalQuantity(entry.item, depth + 1);
+            }
+        }
+        return total;
+    }
 
     bool objectExistsAtElevation(Object* object)
     {
@@ -382,8 +406,11 @@ namespace {
     }
 
     // Attempts approach-and-attack. Returns true if an attack or approach move started.
-    bool startApproachAndAttack(Object* target, bool quietOnFailure)
+    bool startApproachAndAttack(Object* target, bool quietOnFailure, bool* outAttackFailed = nullptr)
     {
+        if (outAttackFailed != nullptr) {
+            *outAttackFailed = false;
+        }
         if (target == nullptr || gDude == nullptr) {
             return false;
         }
@@ -431,8 +458,27 @@ namespace {
             if (quietOnFailure) {
                 HitMode hitMode = HIT_MODE_INVALID;
                 bool aiming = false;
-                interfaceGetCurrentHitMode(&hitMode, &aiming);
-                _combat_attack(gDude, target, hitMode, HIT_LOCATION_UNCALLED);
+                if (interfaceGetCurrentHitMode(&hitMode, &aiming) == -1) {
+                    if (outAttackFailed != nullptr) {
+                        *outAttackFailed = true;
+                    }
+                    return false;
+                }
+                int apBefore = gDude->data.critter.combat.ap;
+                int freeBefore = _combat_free_move;
+                int attackRc = _combat_attack(gDude, target, hitMode, HIT_LOCATION_UNCALLED);
+                bool progressed = (attackRc != -1)
+                    && (gDude->data.critter.combat.ap < apBefore
+                        || _combat_free_move < freeBefore
+                        || animationIsBusy(gDude) != 0
+                        || !isInCombat()
+                        || (gCombatState & COMBAT_STATE_PLAYER_TURN) == 0);
+                if (!progressed) {
+                    if (outAttackFailed != nullptr) {
+                        *outAttackFailed = true;
+                    }
+                    return false;
+                }
             } else {
                 _combat_attack_this(target);
             }
@@ -482,26 +528,115 @@ namespace {
         int stopTile = -1;
         bool hitsFriendly = false;
     };
+    SprayRayTrace traceSprayRayFrom(int startTile, int endTile, Object* lockedTarget, std::vector<Object*>* outFriendlyCritters);
     SprayRayTrace traceSprayRay(int endTile, Object* lockedTarget, std::vector<Object*>* outFriendlyCritters);
 
-    bool burstHitsFriendlyForTarget(Object* target, HitMode burstMode)
+    void collectBlastTiles(int blastCenterTile, int blastRadius, std::unordered_set<int>* outTiles)
     {
-        if (gDude == nullptr || target == nullptr || target->elevation != gElevation) {
+        if (outTiles == nullptr) {
+            return;
+        }
+        outTiles->clear();
+        if (gDude == nullptr || !tileIsValid(blastCenterTile) || blastRadius <= 0) {
+            return;
+        }
+        std::unordered_map<int, int> dists;
+        std::deque<int> queue;
+        dists[blastCenterTile] = 0;
+        queue.push_back(blastCenterTile);
+        outTiles->insert(blastCenterTile);
+
+        while (!queue.empty()) {
+            int t = queue.front();
+            queue.pop_front();
+            int d = dists[t];
+            if (d >= blastRadius) {
+                continue;
+            }
+            for (int r = 0; r < ROTATION_COUNT; r++) {
+                int n = tileGetTileInDirection(t, static_cast<Rotation>(r), 1);
+                if (!tileIsValid(n) || dists.count(n) != 0) {
+                    continue;
+                }
+                dists[n] = d + 1;
+                queue.push_back(n);
+                if (!_combat_is_shot_blocked(gDude, n, blastCenterTile, nullptr, nullptr)) {
+                    outTiles->insert(n);
+                }
+            }
+        }
+    }
+
+    bool burstHitsFriendlyFromTile(int fromTile, Object* target, HitMode burstMode)
+    {
+        if (gDude == nullptr || target == nullptr || target->elevation != gElevation || !tileIsValid(fromTile)) {
             return false;
         }
         int range = weaponGetRange(gDude, burstMode);
-        int centerEnd = _tile_num_beyond(gDude->tile, target->tile, range);
-        int centerRefTile = objectGetDistanceBetween(gDude, target) <= 3
-            ? _tile_num_beyond(gDude->tile, target->tile, 3)
+        int centerEnd = _tile_num_beyond(fromTile, target->tile, range);
+        int centerRefTile = objectGetDistanceBetweenTiles(gDude, fromTile, target, target->tile) <= 3
+            ? _tile_num_beyond(fromTile, target->tile, 3)
             : target->tile;
-        Rotation backRot = tileGetRotationTo(centerRefTile, gDude->tile);
+        Rotation backRot = tileGetRotationTo(centerRefTile, fromTile);
         int leftRef = tileGetTileInDirection(centerRefTile, (backRot + 1) % ROTATION_COUNT, 1);
         int rightRef = tileGetTileInDirection(centerRefTile, (backRot + 5) % ROTATION_COUNT, 1);
         std::vector<Object*> friendlyRisks;
-        traceSprayRay(centerEnd, target, &friendlyRisks);
-        traceSprayRay(_tile_num_beyond(gDude->tile, leftRef, range), target, &friendlyRisks);
-        traceSprayRay(_tile_num_beyond(gDude->tile, rightRef, range), target, &friendlyRisks);
+        traceSprayRayFrom(fromTile, centerEnd, target, &friendlyRisks);
+        traceSprayRayFrom(fromTile, _tile_num_beyond(fromTile, leftRef, range), target, &friendlyRisks);
+        traceSprayRayFrom(fromTile, _tile_num_beyond(fromTile, rightRef, range), target, &friendlyRisks);
         return !friendlyRisks.empty();
+    }
+
+    bool blastHitsFriendlyFromTile(int shooterTile, Object* target, HitMode mode)
+    {
+        if (gDude == nullptr || target == nullptr || target->elevation != gElevation || !tileIsValid(target->tile)) {
+            return false;
+        }
+        Object* weapon = critterGetWeaponForHitMode(gDude, mode);
+        if (weapon == nullptr) {
+            return false;
+        }
+        int blastRadius = weaponGetDamageRadius(weapon, mode);
+        if (blastRadius <= 0) {
+            return false;
+        }
+
+        std::unordered_set<int> blastTiles;
+        collectBlastTiles(target->tile, blastRadius, &blastTiles);
+        if (blastTiles.count(gDude->tile) != 0 || (tileIsValid(shooterTile) && blastTiles.count(shooterTile) != 0)) {
+            return true;
+        }
+
+        for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+            if (obj == target || !isLivingCritter(obj) || combatTacticsIsEnemy(obj)) {
+                continue;
+            }
+            if (blastTiles.count(obj->tile) != 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool attackModeHasFriendlyFireRisk(int fromTile, Object* target, HitMode mode)
+    {
+        if (gDude == nullptr || target == nullptr || mode == HIT_MODE_INVALID) {
+            return false;
+        }
+        Object* weapon = critterGetWeaponForHitMode(gDude, mode);
+        if (weapon == nullptr) {
+            return false;
+        }
+        AnimationType anim = weaponGetAnimationForHitMode(weapon, mode);
+        if ((anim == ANIM_FIRE_BURST || anim == ANIM_FIRE_CONTINUOUS)
+            && burstHitsFriendlyFromTile(fromTile, target, mode)) {
+            return true;
+        }
+        if (weaponGetDamageRadius(weapon, mode) > 0
+            && blastHitsFriendlyFromTile(fromTile, target, mode)) {
+            return true;
+        }
+        return false;
     }
 
     bool tryAutoUseHealingItem()
@@ -522,6 +657,7 @@ namespace {
             Object* item = objectGetCarriedObjectByProtoId(gDude, pid);
             if (item != nullptr && objectGetCarriedQuantityByProtoId(gDude, pid) > 0) {
                 if (_action_use_an_item_on_object(gDude, gDude, item) != -1) {
+                    combatTacticsInvalidateMoveUndo();
                     gDude->data.critter.combat.ap = std::max(gDude->data.critter.combat.ap - medApCost, 0);
                     interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
                     muiNotify(muiText(1565, "Auto-Combat used Stimpak"), MuiNoticeKind::Log);
@@ -648,22 +784,22 @@ namespace {
         }
     }
 
-    // Traces a single spray ray from gDude->tile toward [endTile], recording
+    // Traces a single spray ray from [startTile] toward [endTile], recording
     // traversed tiles, stop tile, and any non-hostile critters in the line of fire.
-    SprayRayTrace traceSprayRay(int endTile, Object* lockedTarget, std::vector<Object*>* outFriendlyCritters)
+    SprayRayTrace traceSprayRayFrom(int startTile, int endTile, Object* lockedTarget, std::vector<Object*>* outFriendlyCritters)
     {
         SprayRayTrace trace;
-        if (gDude == nullptr || !tileIsValid(endTile)) {
+        if (gDude == nullptr || !tileIsValid(startTile) || !tileIsValid(endTile)) {
             return trace;
         }
 
         // Collect geometric tiles along the ray up to the first non-critter blocker.
         StraightPathNode nodes[200];
-        int nodeCount = _make_straight_path_func(gDude, gDude->tile, endTile, nodes, nullptr, 16, _obj_shoot_blocking_at);
+        int nodeCount = _make_straight_path_func(gDude, startTile, endTile, nodes, nullptr, 16, _obj_shoot_blocking_at);
         std::unordered_set<int> seenTiles;
 
         // First scan obstacles along the straight ray using the exact combat LOF function.
-        int currTile = gDude->tile;
+        int currTile = startTile;
         Object* obstacle = gDude;
         int hardStopTile = endTile;
         int stepsGuard = 0;
@@ -678,7 +814,8 @@ namespace {
             }
             if (obstacle != lockedTarget && isLivingCritter(obstacle) && !combatTacticsIsEnemy(obstacle)) {
                 trace.hitsFriendly = true;
-                if (std::find(outFriendlyCritters->begin(), outFriendlyCritters->end(), obstacle) == outFriendlyCritters->end()) {
+                if (outFriendlyCritters != nullptr
+                    && std::find(outFriendlyCritters->begin(), outFriendlyCritters->end(), obstacle) == outFriendlyCritters->end()) {
                     outFriendlyCritters->push_back(obstacle);
                 }
             }
@@ -697,13 +834,13 @@ namespace {
         }
 
         trace.stopTile = hardStopTile;
-        int maxDist = tileDistanceBetween(gDude->tile, hardStopTile);
+        int maxDist = tileDistanceBetween(startTile, hardStopTile);
         for (int i = 0; i < nodeCount; i++) {
             int t = nodes[i].tile;
-            if (!tileIsValid(t) || t == gDude->tile) {
+            if (!tileIsValid(t) || t == startTile) {
                 continue;
             }
-            if (tileDistanceBetween(gDude->tile, t) > maxDist) {
+            if (tileDistanceBetween(startTile, t) > maxDist) {
                 break;
             }
             if (seenTiles.insert(t).second) {
@@ -714,6 +851,14 @@ namespace {
             }
         }
         return trace;
+    }
+
+    SprayRayTrace traceSprayRay(int endTile, Object* lockedTarget, std::vector<Object*>* outFriendlyCritters)
+    {
+        if (gDude == nullptr) {
+            return SprayRayTrace {};
+        }
+        return traceSprayRayFrom(gDude->tile, endTile, lockedTarget, outFriendlyCritters);
     }
 
     // Floating industrial-metal Quick Meds Belt modal (REQ-CMB-08).
@@ -871,6 +1016,7 @@ void combatTacticsReset()
     gApproachPreviewCache = ApproachPreviewCache {};
     combatTacticsInvalidateMoveUndo();
     gActiveCombatants.clear();
+    gHostileTeams.clear();
     settings.handheld.combat_auto = false;
     gPrevRtDown = false;
     gLbRbComboActive = false;
@@ -878,18 +1024,36 @@ void combatTacticsReset()
     gLbHoldRadialFired = false;
     gRbHoldRadialFired = false;
     gLastAutoStepMs = 0;
+    gAutoConsecutiveAttackFailures = 0;
 }
 
 void combatTacticsSetCombatants(Object* const* combatants, int activeCount, int totalCount)
 {
     gActiveCombatants.clear();
+    gHostileTeams.clear();
     if (combatants == nullptr || activeCount <= 0) {
         return;
     }
     int limit = std::min(activeCount, totalCount);
     for (int i = 0; i < limit; i++) {
-        if (combatants[i] != nullptr) {
-            gActiveCombatants.insert(combatants[i]);
+        Object* c = combatants[i];
+        if (c == nullptr) {
+            continue;
+        }
+        gActiveCombatants.insert(c);
+        if (gDude == nullptr || FrmId(c).objectType() != OBJ_TYPE_CRITTER) {
+            continue;
+        }
+        if (critterIsDead(c) || (c->data.critter.combat.results & DAM_DEAD) != DAM_NONE) {
+            continue;
+        }
+        Object* who = c->data.critter.combat.whoHitMe;
+        if (isFriendlyUnit(c)) {
+            if (who != nullptr && FrmId(who).objectType() == OBJ_TYPE_CRITTER && !isFriendlyUnit(who)) {
+                gHostileTeams.insert(who->data.critter.combat.team);
+            }
+        } else if (who != nullptr && isFriendlyUnit(who)) {
+            gHostileTeams.insert(c->data.critter.combat.team);
         }
     }
 }
@@ -902,18 +1066,20 @@ bool combatTacticsIsEnemy(Object* critter)
     if (isFriendlyUnit(critter)) {
         return false;
     }
-    if (!gActiveCombatants.empty()) {
-        if (gActiveCombatants.count(critter) != 0) {
-            return true;
-        }
-        Object* who = critter->data.critter.combat.whoHitMe;
-        if (who != nullptr && isFriendlyUnit(who)) {
-            return true;
-        }
-        return false;
+    // Match combat.cc:3740 hostility rules: a different team alone (such as friendly
+    // town guards or third-party patrols in the combatant list) is not hostile.
+    Object* who = critter->data.critter.combat.whoHitMe;
+    if (who != nullptr && isFriendlyUnit(who)) {
+        return true;
     }
-    return critter->data.critter.combat.whoHitMe != nullptr
-        || (critter->outline & OUTLINE_TYPE_MAX) == OUTLINE_TYPE_HOSTILE;
+    if (gDude->data.critter.combat.whoHitMe == critter) {
+        return true;
+    }
+    if (!gActiveCombatants.empty()) {
+        return gActiveCombatants.count(critter) != 0
+            && gHostileTeams.count(critter->data.critter.combat.team) != 0;
+    }
+    return false;
 }
 
 void combatTacticsAttack(Object* target)
@@ -979,6 +1145,8 @@ void combatTacticsRecordMoveUndoSnapshot()
     gMoveUndo.originRightAmmo = (gMoveUndo.originRight != nullptr && itemGetType(gMoveUndo.originRight) == ITEM_TYPE_WEAPON) ? ammoGetQuantity(gMoveUndo.originRight) : -1;
     gMoveUndo.originInvLen = gDude->data.inventory.length;
     gMoveUndo.originInvWeight = objectGetInventoryWeight(gDude);
+    gMoveUndo.originInvQty = countInventoryTotalQuantity(gDude);
+    gMoveUndo.originCombatantCount = gActiveCombatants.size();
     gMoveUndoRequested = false;
 }
 
@@ -1017,7 +1185,9 @@ bool combatTacticsCanUndoMove()
         || curLeftAmmo != gMoveUndo.originLeftAmmo
         || curRightAmmo != gMoveUndo.originRightAmmo
         || gDude->data.inventory.length != gMoveUndo.originInvLen
-        || objectGetInventoryWeight(gDude) != gMoveUndo.originInvWeight) {
+        || objectGetInventoryWeight(gDude) != gMoveUndo.originInvWeight
+        || countInventoryTotalQuantity(gDude) != gMoveUndo.originInvQty
+        || gActiveCombatants.size() != gMoveUndo.originCombatantCount) {
         combatTacticsInvalidateMoveUndo();
         return false;
     }
@@ -1028,7 +1198,11 @@ bool combatTacticsCanUndoMove()
 
     int curTotalAp = gDude->data.critter.combat.ap + _combat_free_move;
     int origTotalAp = gMoveUndo.originAp + gMoveUndo.originFreeMove;
-    if (origTotalAp <= curTotalAp) {
+    if (origTotalAp < curTotalAp) {
+        combatTacticsInvalidateMoveUndo();
+        return false;
+    }
+    if (origTotalAp == curTotalAp) {
         return false;
     }
 
@@ -1057,18 +1231,19 @@ void combatTacticsUpdateInCombat()
             if (blocker == nullptr || blocker == gDude) {
                 Rect dirty1;
                 Rect dirty2;
-                objectSetLocation(gDude, gMoveUndo.originTile, gMoveUndo.elevation, &dirty1);
-                objectSetRotation(gDude, gMoveUndo.originRot, &dirty2);
-                gDude->data.critter.combat.ap = gMoveUndo.originAp;
-                _combat_free_move = gMoveUndo.originFreeMove;
-                mapHintsSetDestination(-1);
-                _combat_highlight_change();
-                tileWindowRefresh();
-                interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
-                combatTacticsInvalidateMoveUndo();
-                _gsound_med_butt_press(-1, 0);
-                muiNotify(muiText(1592, "Movement undone"), MuiNoticeKind::Log);
-                return;
+                if (objectSetLocation(gDude, gMoveUndo.originTile, gMoveUndo.elevation, &dirty1) == 0) {
+                    objectSetRotation(gDude, gMoveUndo.originRot, &dirty2);
+                    gDude->data.critter.combat.ap = gMoveUndo.originAp;
+                    _combat_free_move = gMoveUndo.originFreeMove;
+                    mapHintsSetDestination(-1);
+                    _combat_highlight_change();
+                    tileWindowRefresh();
+                    interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                    combatTacticsInvalidateMoveUndo();
+                    _gsound_med_butt_press(-1, 0);
+                    muiNotify(muiText(1592, "Movement undone"), MuiNoticeKind::Log);
+                    return;
+                }
             }
             combatTacticsInvalidateMoveUndo();
         }
@@ -1100,7 +1275,25 @@ void combatTacticsUpdateInCombat()
         HitMode hitMode = HIT_MODE_INVALID;
         bool aiming = false;
         if (uncalled && interfaceGetCurrentHitMode(&hitMode, &aiming) != -1) {
-            _combat_attack(gDude, target, hitMode, HIT_LOCATION_UNCALLED);
+            if (attackModeHasFriendlyFireRisk(gDude->tile, target, hitMode)) {
+                settings.handheld.combat_auto = false;
+                muiNotify(muiText(1347, "Friendly Fire Risk!"), MuiNoticeKind::Warning);
+                return;
+            }
+            int apBefore = gDude->data.critter.combat.ap;
+            int freeBefore = _combat_free_move;
+            int attackRc = _combat_attack(gDude, target, hitMode, HIT_LOCATION_UNCALLED);
+            bool progressed = (attackRc != -1)
+                && (gDude->data.critter.combat.ap < apBefore
+                    || _combat_free_move < freeBefore
+                    || animationIsBusy(gDude) != 0
+                    || !isInCombat()
+                    || (gCombatState & COMBAT_STATE_PLAYER_TURN) == 0);
+            if (!progressed) {
+                ++gAutoConsecutiveAttackFailures;
+            } else {
+                gAutoConsecutiveAttackFailures = 0;
+            }
         } else {
             _combat_attack_this(target);
         }
@@ -1204,57 +1397,97 @@ void combatTacticsAutoStep()
         return;
     }
 
-    // Style-specific fire mode management (Burst vs Single).
+    // Style-specific fire mode management (Burst vs Single) + universal friendly-fire/AOE safety.
     if (hitMode != HIT_MODE_INVALID) {
         Object* weapon = critterGetWeaponForHitMode(gDude, hitMode);
         if (weapon != nullptr) {
-            AnimationType curAnim = weaponGetAnimationForHitMode(weapon, hitMode);
-            bool isBurstNow = (curAnim == ANIM_FIRE_BURST || curAnim == ANIM_FIRE_CONTINUOUS);
-            if (style == 2 && isBurstNow) {
-                // Conservative/Ranged: prefer single-shot to conserve ammo.
+            auto cycleSkippingReload = [&]() {
                 interfaceCycleItemAction();
                 if (interfaceGetCurrentItemAction() == INTERFACE_ITEM_ACTION_RELOAD) {
                     interfaceCycleItemAction();
                 }
+            };
+
+            AnimationType curAnim = weaponGetAnimationForHitMode(weapon, hitMode);
+            bool isBurstNow = (curAnim == ANIM_FIRE_BURST || curAnim == ANIM_FIRE_CONTINUOUS);
+            if (style == 2 && isBurstNow) {
+                // Conservative/Ranged: prefer single-shot to conserve ammo.
+                cycleSkippingReload();
                 interfaceGetCurrentHitMode(&hitMode, &aiming);
-            } else if (style == 1) {
-                if (!isBurstNow) {
-                    // Check if cycling enters a safe burst mode without friendly fire.
-                    HitMode prevMode = hitMode;
-                    interfaceCycleItemAction();
-                    if (interfaceGetCurrentItemAction() == INTERFACE_ITEM_ACTION_RELOAD) {
-                        interfaceCycleItemAction();
+            } else if (style == 1 && !isBurstNow) {
+                // Check if cycling enters a safe burst mode without friendly fire.
+                HitMode prevMode = hitMode;
+                bool prevAim = aiming;
+                cycleSkippingReload();
+                HitMode candMode = HIT_MODE_INVALID;
+                bool candAim = false;
+                if (interfaceGetCurrentHitMode(&candMode, &candAim) != -1 && candMode != prevMode) {
+                    AnimationType candAnim = weaponGetAnimationForHitMode(weapon, candMode);
+                    bool candBurst = (candAnim == ANIM_FIRE_BURST || candAnim == ANIM_FIRE_CONTINUOUS);
+                    if (candBurst
+                        && !attackModeHasFriendlyFireRisk(gDude->tile, enemy, candMode)
+                        && weaponHasAmmoForAttack(weapon, candMode)
+                        && gDude->data.critter.combat.ap >= weaponGetActionPointCost(gDude, candMode, false)) {
+                        hitMode = candMode;
+                        aiming = candAim;
+                    } else {
+                        // Restore previous mode.
+                        for (int guard = 0; guard < 6; guard++) {
+                            HitMode curM = HIT_MODE_INVALID;
+                            bool curA = false;
+                            if (interfaceGetCurrentHitMode(&curM, &curA) != -1 && curM == prevMode && curA == prevAim) {
+                                break;
+                            }
+                            interfaceCycleItemAction();
+                        }
+                        interfaceGetCurrentHitMode(&hitMode, &aiming);
                     }
+                }
+            }
+
+            // Universal friendly-fire & self-blast guard for ALL styles (0..3):
+            // protects against burst sprays, burst-only weapons (Minigun/Bozar/Flamer),
+            // and explosive AOE weapons (grenades/rockets).
+            int checkTile = gDude->tile;
+            ApproachPreview approachCheck;
+            if (computeApproachPlan(enemy, &approachCheck, nullptr, nullptr) && approachCheck.valid && tileIsValid(approachCheck.moveTile)) {
+                checkTile = approachCheck.moveTile;
+            }
+            if (attackModeHasFriendlyFireRisk(gDude->tile, enemy, hitMode)
+                || (checkTile != gDude->tile && attackModeHasFriendlyFireRisk(checkTile, enemy, hitMode))) {
+                bool foundSafeMode = false;
+                HitMode origMode = hitMode;
+                bool origAim = aiming;
+                for (int guard = 0; guard < 4; guard++) {
+                    cycleSkippingReload();
                     HitMode candMode = HIT_MODE_INVALID;
                     bool candAim = false;
-                    if (interfaceGetCurrentHitMode(&candMode, &candAim) != -1 && candMode != prevMode) {
-                        AnimationType candAnim = weaponGetAnimationForHitMode(weapon, candMode);
-                        bool candBurst = (candAnim == ANIM_FIRE_BURST || candAnim == ANIM_FIRE_CONTINUOUS);
-                        if (candBurst && !burstHitsFriendlyForTarget(enemy, candMode)
-                            && weaponHasAmmoForAttack(weapon, candMode)
-                            && gDude->data.critter.combat.ap >= weaponGetActionPointCost(gDude, candMode, false)) {
-                            hitMode = candMode;
-                            aiming = candAim;
-                        } else {
-                            // Restore previous mode.
-                            for (int guard = 0; guard < 4; guard++) {
-                                HitMode curM = HIT_MODE_INVALID;
-                                bool curA = false;
-                                if (interfaceGetCurrentHitMode(&curM, &curA) != -1 && curM == prevMode && !curA) {
-                                    break;
-                                }
-                                interfaceCycleItemAction();
-                            }
-                            interfaceGetCurrentHitMode(&hitMode, &aiming);
-                        }
+                    if (interfaceGetCurrentHitMode(&candMode, &candAim) == -1) {
+                        break;
                     }
-                } else if (burstHitsFriendlyForTarget(enemy, hitMode)) {
-                    // Avoid friendly fire even in Aggressive mode!
-                    interfaceCycleItemAction();
-                    if (interfaceGetCurrentItemAction() == INTERFACE_ITEM_ACTION_RELOAD) {
-                        interfaceCycleItemAction();
+                    int candCheckTile = gDude->tile;
+                    ApproachPreview candApproach;
+                    if (computeApproachPlan(enemy, &candApproach, nullptr, nullptr) && candApproach.valid && tileIsValid(candApproach.moveTile)) {
+                        candCheckTile = candApproach.moveTile;
                     }
-                    interfaceGetCurrentHitMode(&hitMode, &aiming);
+                    if (!attackModeHasFriendlyFireRisk(gDude->tile, enemy, candMode)
+                        && (candCheckTile == gDude->tile || !attackModeHasFriendlyFireRisk(candCheckTile, enemy, candMode))
+                        && (ammoGetCapacity(weapon) <= 0 || weaponHasAmmoForAttack(weapon, candMode))) {
+                        hitMode = candMode;
+                        aiming = candAim;
+                        foundSafeMode = true;
+                        break;
+                    }
+                    if (candMode == origMode && candAim == origAim) {
+                        break;
+                    }
+                }
+                if (!foundSafeMode) {
+                    settings.handheld.combat_auto = false;
+                    combatTacticsCancel();
+                    gAutoConsecutiveAttackFailures = 0;
+                    muiNotify(muiText(1347, "Friendly Fire Risk!"), MuiNoticeKind::Warning);
+                    return;
                 }
             }
         }
@@ -1268,7 +1501,9 @@ void combatTacticsAutoStep()
         int attackAp = weaponGetActionPointCost(gDude, hitMode, aiming);
         int stepCost = critterGetMovementPointCostAdjustedForCrippledLegs(gDude, 1);
         int curDist = objectGetDistanceBetween(gDude, enemy);
-        if (wRange > 3 && curDist <= 2 && stepCost > 0 && (gDude->data.critter.combat.ap + _combat_free_move) >= attackAp + stepCost) {
+        if (wRange > 3 && curDist <= 2 && stepCost > 0
+            && gDude->data.critter.combat.ap >= attackAp
+            && (gDude->data.critter.combat.ap + _combat_free_move) >= attackAp + stepCost) {
             Rotation awayRot = tileGetRotationTo(enemy->tile, gDude->tile);
             for (int dStep : { 2, 1 }) {
                 if ((gDude->data.critter.combat.ap + _combat_free_move) < attackAp + dStep * stepCost) {
@@ -1276,7 +1511,8 @@ void combatTacticsAutoStep()
                 }
                 int kiteTile = tileGetTileInDirection(gDude->tile, awayRot, dStep);
                 if (tileIsValid(kiteTile) && tileHasClearShot(kiteTile, enemy, wRange, true)) {
-                    if (playerMoveTo(kiteTile, false) == 0) {
+                    int actualSteps = _make_path(gDude, gDude->tile, kiteTile, nullptr, 1);
+                    if (actualSteps > 0 && actualSteps <= dStep && playerMoveTo(kiteTile, false) == 0) {
                         mapHintsSetDestination(kiteTile);
                         return;
                     }
@@ -1285,12 +1521,23 @@ void combatTacticsAutoStep()
         }
     }
 
-    if (startApproachAndAttack(enemy, true)) {
+    bool attackFailed = false;
+    if (startApproachAndAttack(enemy, true, &attackFailed)) {
+        gAutoConsecutiveAttackFailures = 0;
+        return;
+    }
+    if (attackFailed) {
+        ++gAutoConsecutiveAttackFailures;
+        if (gAutoConsecutiveAttackFailures >= 2) {
+            gAutoConsecutiveAttackFailures = 0;
+            gameCommandPost(GameCommandType::EndTurn);
+        }
         return;
     }
 
     // Style 2 (Ranged/Conservative) with ranged weapon holds position when target is beyond single-turn reach.
     if (style == 2 && hitMode != HIT_MODE_INVALID && weaponGetRange(gDude, hitMode) > 3) {
+        gAutoConsecutiveAttackFailures = 0;
         gameCommandPost(GameCommandType::EndTurn);
         return;
     }
@@ -1312,12 +1559,14 @@ void combatTacticsAutoStep()
             if (tileIsValid(dest) && dest != gDude->tile && _obj_blocking_at(gDude, dest, gDude->elevation) == nullptr) {
                 if (playerMoveTo(dest, false) == 0) {
                     mapHintsSetDestination(dest);
+                    gAutoConsecutiveAttackFailures = 0;
                     return;
                 }
             }
         }
     }
 
+    gAutoConsecutiveAttackFailures = 0;
     gameCommandPost(GameCommandType::EndTurn);
 }
 
@@ -1408,6 +1657,7 @@ void combatTacticsOpenQuickMeds()
             return;
         }
         if (_action_use_an_item_on_object(gDude, gDude, screen.chosenItem) != -1) {
+            combatTacticsInvalidateMoveUndo();
             gDude->data.critter.combat.ap = std::max(gDude->data.critter.combat.ap - medApCost, 0);
             interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
         }
@@ -1500,7 +1750,13 @@ bool combatTacticsHandleGamepadInput(bool* outSuppressReloadCommand)
             || (weapon != nullptr && ammoGetCapacity(weapon) > 0 && !weaponHasAmmoForAttack(weapon, hitMode));
 
         if (needsReload) {
+            int beforeAp = gDude->data.critter.combat.ap;
+            int beforeQty = weapon != nullptr ? ammoGetQuantity(weapon) : -1;
             interfaceReloadCurrentWeapon();
+            if (gDude->data.critter.combat.ap != beforeAp
+                || (weapon != nullptr && ammoGetQuantity(weapon) != beforeQty)) {
+                combatTacticsInvalidateMoveUndo();
+            }
             if (interfaceGetCurrentItemAction() == INTERFACE_ITEM_ACTION_RELOAD) {
                 interfaceCycleItemAction();
             }
@@ -1625,7 +1881,7 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                     int pendingTile = -1;
                     Object* pendingTarget = nullptr;
                     touchControlsGetSelection(&pendingAction, &pendingTile, &pendingTarget);
-                    if (pendingTarget != nullptr && pendingTarget->elevation == gElevation && tileIsValid(pendingTarget->tile)) {
+                    if (pendingTarget != nullptr && objectExistsAtElevation(pendingTarget) && pendingTarget->elevation == gElevation && tileIsValid(pendingTarget->tile)) {
                         blastCenterTile = pendingTarget->tile;
                     } else if (tileIsValid(pendingTile)) {
                         blastCenterTile = pendingTile;
@@ -1633,7 +1889,7 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                         int cursorTile = -1;
                         Object* cursorTarget = nullptr;
                         if (touchControlsGetGamepadCursor(&cursorTile, &cursorTarget)) {
-                            if (cursorTarget != nullptr && cursorTarget->elevation == gElevation && tileIsValid(cursorTarget->tile)) {
+                            if (cursorTarget != nullptr && objectExistsAtElevation(cursorTarget) && cursorTarget->elevation == gElevation && tileIsValid(cursorTarget->tile)) {
                                 blastCenterTile = cursorTarget->tile;
                             } else if (tileIsValid(cursorTile)) {
                                 blastCenterTile = cursorTile;
@@ -1644,31 +1900,7 @@ void combatTacticsDrawOverlay(MuiContext& ui)
 
                 if (tileIsValid(blastCenterTile)) {
                     std::unordered_set<int> blastTiles;
-                    std::unordered_map<int, int> dists;
-                    std::deque<int> queue;
-                    dists[blastCenterTile] = 0;
-                    queue.push_back(blastCenterTile);
-                    blastTiles.insert(blastCenterTile);
-
-                    while (!queue.empty()) {
-                        int t = queue.front();
-                        queue.pop_front();
-                        int d = dists[t];
-                        if (d >= blastRadius) {
-                            continue;
-                        }
-                        for (int r = 0; r < ROTATION_COUNT; r++) {
-                            int n = tileGetTileInDirection(t, static_cast<Rotation>(r), 1);
-                            if (!tileIsValid(n) || dists.count(n) != 0) {
-                                continue;
-                            }
-                            dists[n] = d + 1;
-                            queue.push_back(n);
-                            if (!_combat_is_shot_blocked(gDude, n, blastCenterTile, nullptr, nullptr)) {
-                                blastTiles.insert(n);
-                            }
-                        }
-                    }
+                    collectBlastTiles(blastCenterTile, blastRadius, &blastTiles);
 
                     for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
                         if (obj == lockedTarget || !isLivingCritter(obj) || combatTacticsIsEnemy(obj)) {

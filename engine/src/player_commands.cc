@@ -100,6 +100,9 @@ void playerPrimaryAction(Object* target)
     case OBJ_TYPE_SCENERY:
     case OBJ_TYPE_MISC:
         if (objectType == OBJ_TYPE_SCENERY && _obj_action_can_use(target)) {
+            if (isInCombat()) {
+                combatTacticsInvalidateMoveUndo();
+            }
             _action_use_an_object(gDude, target);
         } else if (objectType != OBJ_TYPE_MISC) {
             playerLook(target);
@@ -124,6 +127,9 @@ void playerPrimaryAction(Object* target)
             mapHintsSetInteraction(nullptr);
             explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1494, "Empty container / No items");
             break;
+        }
+        if (isInCombat()) {
+            combatTacticsInvalidateMoveUndo();
         }
         actionPickUp(gDude, target);
         break;
@@ -157,6 +163,9 @@ void playerPrimaryAction(Object* target)
                 mapHintsSetInteraction(nullptr);
                 explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1493, "Empty corpse / No items");
             } else {
+                if (isInCombat()) {
+                    combatTacticsInvalidateMoveUndo();
+                }
                 actionLootCritter(gDude, target);
             }
         }

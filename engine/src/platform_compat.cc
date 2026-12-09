@@ -563,7 +563,43 @@ int compat_rename(const char* oldFileName, const char* newFileName)
     char nativeNewFileName[COMPAT_MAX_PATH];
     compat_prepare_native_path(nativeNewFileName, newFileName);
 
+#ifdef _WIN32
+    DWORD attrs = GetFileAttributesA(nativeOldFileName);
+    bool isDir = (attrs != INVALID_FILE_ATTRIBUTES) && ((attrs & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    DWORD moveFlags = isDir ? 0 : (MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    int rc = 0;
+    if (!MoveFileExA(nativeOldFileName, nativeNewFileName, moveFlags)) {
+        DWORD err = GetLastError();
+        switch (err) {
+        case ERROR_FILE_NOT_FOUND:
+        case ERROR_PATH_NOT_FOUND:
+            errno = ENOENT;
+            break;
+        case ERROR_ACCESS_DENIED:
+        case ERROR_SHARING_VIOLATION:
+        case ERROR_LOCK_VIOLATION:
+            errno = EACCES;
+            break;
+        case ERROR_ALREADY_EXISTS:
+        case ERROR_FILE_EXISTS:
+            errno = EEXIST;
+            break;
+        case ERROR_NOT_SAME_DEVICE:
+            errno = EXDEV;
+            break;
+        case ERROR_INVALID_NAME:
+        case ERROR_INVALID_PARAMETER:
+            errno = EINVAL;
+            break;
+        default:
+            errno = EIO;
+            break;
+        }
+        rc = -1;
+    }
+#else
     int rc = rename(nativeOldFileName, nativeNewFileName);
+#endif
     if (rc == 0) {
         // A renamed directory takes its subtree's listings with it.
         compatDirectoryEntryCacheClear();
