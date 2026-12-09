@@ -337,4 +337,170 @@ public class GameSavesTest {
         assertEquals("Big5", GameSaves.gameCharset("", "traditional-chinese").name());
         assertEquals("windows-1252", GameSaves.gameCharset(null, "klingon").name());
     }
+
+    @Test
+    public void rootSaveDatIsIgnoredWithoutCrashing() throws IOException {
+        GameFilesTest.MemorySource rootOnly = new GameFilesTest.MemorySource();
+        rootOnly.files.put("SAVE.DAT", saveDat("Root", "bare", 1, 1, 2024, 1));
+        assertNull(GameSaves.find(rootOnly, game, "now", "", COMPARER));
+
+        GameFilesTest.MemorySource mixed = new GameFilesTest.MemorySource();
+        mixed.files.put("SAVE.DAT", saveDat("Root", "bare", 1, 1, 2024, 1));
+        mixed.files.put("SLOT01/SAVE.DAT", saveDat("Valid", "slot1", 2, 1, 2024, 2));
+        GameSaves.Found found = GameSaves.find(mixed, game, "now", "", COMPARER);
+        assertEquals("", found.root);
+        assertEquals(1, found.saves.size());
+        assertEquals("slot1", found.saves.get(0).header.description);
+    }
+
+    @Test
+    public void ddrawIniIsReadOnceAndMissingCallbacksDoNotThrowNpe() throws IOException {
+        final int[] ddrawReads = { 0 };
+        GameFilesTest.MemorySource base = new GameFilesTest.MemorySource();
+        base.files.put("Fallout 2/ddraw.ini", "[Misc]\nAutoQuickSave=1\nAutoQuickSavePage=2\n".getBytes(StandardCharsets.ISO_8859_1));
+        base.files.put("Fallout 2/data/SAVEGAME/SLOT21/SAVE.DAT", saveDat("A", "quick", 3, 3, 2025, 10));
+
+        GameImport.Source counting = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return base.list();
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                for (GameImport.Entry entry : wanted) {
+                    if (entry.path.toLowerCase(java.util.Locale.ROOT).endsWith("ddraw.ini")) {
+                        ddrawReads[0]++;
+                    }
+                }
+                base.read(wanted, sink);
+            }
+        };
+
+        GameSaves.Found found = GameSaves.find(counting, game, "now", "", COMPARER);
+        assertEquals(1, ddrawReads[0]);
+        assertEquals(1, found.saves.size());
+        assertTrue(found.saves.get(0).quick);
+
+        // A broken/incomplete source that skips emitting callbacks must not NPE.
+        GameImport.Source silent = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return Arrays.asList(
+                    new GameImport.Entry("Fallout 2/ddraw.ini", 32, "ddraw", false, false),
+                    new GameImport.Entry("Fallout 2/fallout2.cfg", 32, "cfg", false, false),
+                    new GameImport.Entry("Fallout 2/data/fallout2-saves.txt", 32, "info", false, false),
+                    new GameImport.Entry("Fallout 2/data/SAVEGAME/SLOT01/SAVE.DAT", 2000, "save", false, false));
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) {
+                // Intentionally emit nothing.
+            }
+        };
+        GameSaves.Found empty = GameSaves.find(silent, game, "now", "", COMPARER);
+        assertEquals(1, empty.saves.size());
+        assertFalse(empty.withInfo);
+        assertFalse(empty.saves.get(0).header.valid);
+    }
+
+    @Test
+    public void previewStreamsLargeSaveDatAndRejectsOversizedTextMetadata() throws IOException {
+        final byte[] head = saveDat("Hero", "streamed", 5, 6, 2025, 42);
+        final byte[] head4k = new byte[GameSaves.SAVE_HEAD_BYTES];
+        System.arraycopy(head, 0, head4k, 0, head.length);
+        final long totalBytes = 8L * 1024 * 1024;
+        final String expectedId = GameSaves.saveId(head4k, head4k.length, totalBytes);
+
+        GameImport.Source largeSave = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return java.util.Collections.singletonList(
+                    new GameImport.Entry("SLOT01/SAVE.DAT", totalBytes, "save", false, false));
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                byte[] zeros = new byte[64 * 1024];
+                for (GameImport.Entry entry : wanted) {
+                    sink.begin(entry);
+                    sink.data(head4k, head4k.length);
+                    long remaining = totalBytes - head4k.length;
+                    while (remaining > 0) {
+                        int chunk = (int) Math.min(zeros.length, remaining);
+                        sink.data(zeros, chunk);
+                        remaining -= chunk;
+                    }
+                    sink.end(entry);
+                }
+            }
+        };
+
+        GameSaves.Found found = GameSaves.find(largeSave, game, "now", "", COMPARER);
+        assertEquals(1, found.saves.size());
+        assertEquals("streamed", found.saves.get(0).header.description);
+        assertEquals(expectedId, found.saves.get(0).id);
+
+        // Oversized fallout2-saves.txt must abort immediately with IOException.
+        final int[] chunksFed = { 0 };
+        GameImport.Source oversizedInfo = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return Arrays.asList(
+                    new GameImport.Entry("SAVEGAME/SLOT01/SAVE.DAT", head.length, "save", false, false),
+                    new GameImport.Entry(GameSaves.INFO, GameSaves.MAX_PREVIEW_TEXT_BYTES + 1024L, "info", false, false));
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                byte[] block = new byte[64 * 1024];
+                for (GameImport.Entry entry : wanted) {
+                    sink.begin(entry);
+                    if (entry.path.equals(GameSaves.INFO)) {
+                        for (int i = 0; i < 64; i++) {
+                            chunksFed[0]++;
+                            sink.data(block, block.length);
+                        }
+                    } else {
+                        sink.data(head, head.length);
+                    }
+                    sink.end(entry);
+                }
+            }
+        };
+        try {
+            GameSaves.find(oversizedInfo, game, "now", "", COMPARER);
+            fail("expected IOException for oversized preview metadata");
+        } catch (IOException expected) {
+            assertTrue("should stop streaming as soon as cap is exceeded", chunksFed[0] <= 17);
+        }
+
+        // Oversized ddraw.ini must also abort with IOException.
+        GameImport.Source oversizedDdraw = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return Arrays.asList(
+                    new GameImport.Entry("Fallout 2/ddraw.ini", GameSaves.MAX_PREVIEW_TEXT_BYTES + 1024L, "ddraw", false, false),
+                    new GameImport.Entry("Fallout 2/data/SAVEGAME/SLOT01/SAVE.DAT", head.length, "save", false, false));
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                byte[] block = new byte[64 * 1024];
+                for (GameImport.Entry entry : wanted) {
+                    sink.begin(entry);
+                    for (int i = 0; i < 20; i++) {
+                        sink.data(block, block.length);
+                    }
+                    sink.end(entry);
+                }
+            }
+        };
+        try {
+            GameSaves.find(oversizedDdraw, game, "now", "", COMPARER);
+            fail("expected IOException for oversized ddraw.ini");
+        } catch (IOException expected) {
+            // Expected cap enforcement.
+        }
+    }
 }

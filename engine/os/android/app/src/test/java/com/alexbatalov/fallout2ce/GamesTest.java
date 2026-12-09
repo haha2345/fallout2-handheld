@@ -4,6 +4,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.junit.Rule;
 import org.junit.Test;
@@ -158,5 +159,162 @@ public class GamesTest {
         // No media folder on the device: every game in the app's.
         Games.Game none = Games.current(app, null, data);
         assertEquals(new File(app, "games/1"), none.folder);
+    }
+
+    private static void installGame(File folder, String saveContent) throws IOException {
+        write(new File(folder, "master.dat"), "master");
+        write(new File(folder, "critter.dat"), "critter");
+        write(new File(folder, "data/SAVEGAME/SLOT01/SAVE.DAT"), saveContent);
+    }
+
+    @Test
+    public void setOpenRollsBackRenamedFolderWhenRegistryWriteFails() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+        File source = new File(app, "games/1");
+        File target = new File(media, "games/1");
+        installGame(source, "hero-save");
+        write(new File(data, "games.txt"), "current=1\ngames=1\n");
+
+        // A directory at games.txt.tmp makes write(registry) fail reliably on
+        // all platforms after source.renameTo(target) has already succeeded.
+        File blocker = new File(data, "games.txt.tmp");
+        assertTrue(blocker.mkdirs());
+
+        try {
+            Games.setOpen(app, media, data, "1", true, null);
+            fail("expected IOException when registry write fails");
+        } catch (IOException expected) {
+            // Expected failure.
+        }
+
+        // The renamed game and its save must be rolled back to source.
+        assertTrue(GameImport.isInstalled(source));
+        assertEquals("hero-save", read(new File(source, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertFalse(target.exists());
+        assertEquals(source, Games.current(app, media, data).folder);
+    }
+
+    @Test
+    public void setOpenMovesGameBetweenAppAndMedia() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+        File hidden = new File(app, "games/1");
+        File open = new File(media, "games/1");
+        installGame(hidden, "save-v1");
+        write(new File(data, "games.txt"), "current=1\ngames=1\n");
+
+        Games.setOpen(app, media, data, "1", true, null);
+        assertFalse(hidden.exists());
+        assertTrue(GameImport.isInstalled(open));
+        assertEquals("save-v1", read(new File(open, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertTrue(new File(media, ".nomedia").isFile());
+        assertEquals(open, Games.current(app, media, data).folder);
+
+        Games.setOpen(app, media, data, "1", false, null);
+        assertFalse(open.exists());
+        assertTrue(GameImport.isInstalled(hidden));
+        assertEquals("save-v1", read(new File(hidden, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertEquals(hidden, Games.current(app, media, data).folder);
+    }
+
+    @Test
+    public void tidyKeepsOnlyCopyInOtherFolderWhenRegisteredFolderIsEmpty() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+
+        // Simulate process killed after source.renameTo(target) and before
+        // writing games.txt: registry still says game 1 is in app/ (empty) and
+        // non-current game 2 is in app/ (missing), while the only copies live
+        // in media/.
+        File emptySource = new File(app, "games/1");
+        assertTrue(emptySource.mkdirs());
+        File onlyCopy1 = new File(media, "games/1");
+        installGame(onlyCopy1, "save-game-1");
+
+        File onlyCopy2 = new File(media, "games/2");
+        installGame(onlyCopy2, "save-game-2");
+        write(new File(data, "games/2/saves.txt"), "records-2");
+
+        write(new File(data, "games.txt"), "current=1\ngames=1,2\ngame.1.location=app\ngame.2.location=app\n");
+
+        File[] trashRoots = Games.tidy(app, media, data);
+        Games.emptyTrashNow(trashRoots);
+
+        // Neither game's only copy in otherFolder may be deleted.
+        assertTrue(GameImport.isInstalled(onlyCopy1));
+        assertEquals("save-game-1", read(new File(onlyCopy1, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertTrue(GameImport.isInstalled(onlyCopy2));
+        assertEquals("save-game-2", read(new File(onlyCopy2, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertEquals("records-2", read(new File(data, "games/2/saves.txt")));
+
+        // Location is recovered so Games.current resolves to the intact copy.
+        assertEquals(onlyCopy1, Games.current(app, media, data).folder);
+    }
+
+    @Test
+    public void tidyKeepsOtherFolderWhenRegisteredFolderIsUninstalledAndNonEmpty() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+
+        // Registered folder is non-empty but not installed (e.g. partial files),
+        // while otherFolder holds a copy: tidy must not delete otherFolder.
+        File partial = new File(app, "games/1");
+        write(new File(partial, "fallout2.cfg"), "[system]\nlanguage=chs\n");
+        File other = new File(media, "games/1");
+        installGame(other, "kept-save");
+        write(new File(data, "games.txt"), "current=1\ngames=1\ngame.1.location=app\n");
+
+        File[] trashRoots = Games.tidy(app, media, data);
+        Games.emptyTrashNow(trashRoots);
+
+        assertTrue(new File(partial, "fallout2.cfg").isFile());
+        assertTrue(GameImport.isInstalled(other));
+        assertEquals("kept-save", read(new File(other, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+    }
+
+    @Test
+    public void tidyRemovesStaleCopyWhenRegisteredFolderIsInstalled() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+
+        File registered = new File(app, "games/1");
+        installGame(registered, "active-save");
+        File stale = new File(media, "games/1");
+        write(new File(stale, "master.dat"), "stale-master");
+        write(new File(stale, "leftover.txt"), "leftover");
+        write(new File(data, "games.txt"), "current=1\ngames=1\ngame.1.location=app\n");
+
+        File[] trashRoots = Games.tidy(app, media, data);
+        Games.emptyTrashNow(trashRoots);
+
+        assertTrue(GameImport.isInstalled(registered));
+        assertEquals("active-save", read(new File(registered, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertFalse(stale.exists());
+        assertEquals(0, names(new File(media, "games")).length);
+    }
+
+    @Test
+    public void setOpenDoesNotDiscardOnlyCopyAlreadyAtTarget() throws IOException {
+        File app = temporary.newFolder("app");
+        File media = temporary.newFolder("media");
+        File data = temporary.newFolder("data");
+
+        File emptySource = new File(app, "games/1");
+        assertTrue(emptySource.mkdirs());
+        File target = new File(media, "games/1");
+        installGame(target, "recovered-save");
+        write(new File(data, "games.txt"), "current=1\ngames=1\ngame.1.location=app\n");
+
+        Games.setOpen(app, media, data, "1", true, null);
+
+        assertTrue(GameImport.isInstalled(target));
+        assertEquals("recovered-save", read(new File(target, "data/SAVEGAME/SLOT01/SAVE.DAT")));
+        assertEquals(target, Games.current(app, media, data).folder);
     }
 }

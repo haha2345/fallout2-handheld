@@ -45,6 +45,12 @@ final class GameSaves {
     static final int TOTAL_SLOTS = 1000;
     static final int SLOTS_PER_PAGE = 10;
 
+    // Preview bounds: header & FNV-1a identity only need SAVE.DAT's first 4 KB
+    // plus its total length; text metadata (fallout2-saves.txt, configs) stays
+    // small and must never exhaust the heap on malformed archives.
+    static final int SAVE_HEAD_BYTES = 4096;
+    static final int MAX_PREVIEW_TEXT_BYTES = 1024 * 1024;
+
     // Levels of SaveCompatibility (src/save_composition.h).
     static final int SAME = 0;
     static final int LIKELY = 1;
@@ -166,7 +172,27 @@ final class GameSaves {
             out.getFD().sync();
         }
         if (!temporary.renameTo(file)) {
-            throw new IOException("can't write " + file);
+            // POSIX replaces atomically above; Windows does not overwrite an
+            // existing target with File.renameTo (relevant to JVM unit tests).
+            boolean replaced = false;
+            if (file.isFile()) {
+                File backup = new File(file.getPath() + ".bak");
+                //noinspection ResultOfMethodCallIgnored
+                backup.delete();
+                if (file.renameTo(backup)) {
+                    if (temporary.renameTo(file)) {
+                        //noinspection ResultOfMethodCallIgnored
+                        backup.delete();
+                        replaced = true;
+                    } else {
+                        //noinspection ResultOfMethodCallIgnored
+                        backup.renameTo(file);
+                    }
+                }
+            }
+            if (!replaced) {
+                throw new IOException("can't write " + file);
+            }
         }
     }
 
@@ -410,6 +436,9 @@ final class GameSaves {
                 continue;
             }
             String slotFolder = path.substring(0, path.length() - name.length());
+            if (slotFolder.isEmpty()) {
+                continue;
+            }
             String folderName = baseName(slotFolder.substring(0, slotFolder.length() - 1));
             if (slotOf(folderName) == -1) {
                 continue;
@@ -503,24 +532,35 @@ final class GameSaves {
             }
         }
 
+        String ddrawText = null;
         if (ddraw != null) {
-            String name = GameFiles.configName(new String(readAll(source, Collections.singletonList(ddraw)).get(ddraw), StandardCharsets.ISO_8859_1));
+            byte[] ddrawBytes = readLimitedText(source, ddraw, MAX_PREVIEW_TEXT_BYTES);
+            if (ddrawBytes != null) {
+                ddrawText = new String(ddrawBytes, StandardCharsets.ISO_8859_1);
+            }
+            String name = GameFiles.configName(ddrawText);
             config = configs.get(name.toLowerCase(Locale.ROOT));
         } else {
             config = configs.get(GameFiles.CONFIG);
         }
 
-        // One pass: the saves' SAVE.DAT, the records, the configs.
+        // One pass: the saves' SAVE.DAT (streamed: first 4 KB + total size
+        // only), the records and the game's config (reusing ddrawText read
+        // above so solid archives are not scanned twice for ddraw.ini).
         List<GameImport.Entry> wanted = new ArrayList<>();
+        Set<GameImport.Entry> saveEntries = new HashSet<>();
         for (FoundSave save : found.saves) {
             wanted.add(save.saveDat);
+            saveEntries.add(save.saveDat);
         }
-        for (GameImport.Entry entry : new GameImport.Entry[] { info, config, ddraw }) {
+        for (GameImport.Entry entry : new GameImport.Entry[] { info, config }) {
             if (entry != null) {
                 wanted.add(entry);
             }
         }
-        Map<GameImport.Entry, byte[]> contents = readAll(source, wanted);
+        Map<GameImport.Entry, SavePreview> savePreviews = new HashMap<>();
+        Map<GameImport.Entry, byte[]> textContents = new HashMap<>();
+        readPreview(source, wanted, saveEntries, savePreviews, textContents, MAX_PREVIEW_TEXT_BYTES);
 
         String language = "english";
         File installedConfig = GameFiles.configFile(game);
@@ -531,14 +571,16 @@ final class GameSaves {
         Charset textCharset = gameCharset(charset, language);
 
         Map<Integer, Record> infoRecords = new HashMap<>();
-        if (info != null) {
-            infoRecords = parseRecords(new String(contents.get(info), StandardCharsets.UTF_8));
+        byte[] infoBytes = info != null ? textContents.get(info) : null;
+        if (infoBytes != null) {
+            infoRecords = parseRecords(new String(infoBytes, StandardCharsets.UTF_8));
             found.withInfo = true;
         }
 
+        byte[] configBytes = config != null ? textContents.get(config) : null;
         int[] sourceQuick = quickRange(
-            config != null ? new String(contents.get(config), StandardCharsets.ISO_8859_1) : null,
-            ddraw != null ? new String(contents.get(ddraw), StandardCharsets.ISO_8859_1) : null);
+            configBytes != null ? new String(configBytes, StandardCharsets.ISO_8859_1) : null,
+            ddrawText);
         found.sameGame = !sourceArchives.isEmpty() && sourceArchives.equals(installedArchives(game));
 
         Set<String> installedIds = new HashSet<>();
@@ -550,9 +592,12 @@ final class GameSaves {
         }
 
         for (FoundSave save : found.saves) {
-            byte[] data = contents.get(save.saveDat);
-            save.header = parseHeader(data, data.length, textCharset);
-            save.id = saveId(data, data.length, data.length);
+            SavePreview preview = savePreviews.get(save.saveDat);
+            if (preview == null) {
+                preview = new SavePreview();
+            }
+            save.header = parseHeader(preview.head, preview.headLength, textCharset);
+            save.id = saveId(preview.head, preview.headLength, preview.totalSize);
             save.duplicate = installedIds.contains(save.id);
 
             Record record = infoRecords.get(save.sourceSlot);
@@ -660,30 +705,69 @@ final class GameSaves {
         }
     }
 
-    private static Map<GameImport.Entry, byte[]> readAll(GameImport.Source source, List<GameImport.Entry> wanted) throws IOException {
-        Map<GameImport.Entry, byte[]> contents = new HashMap<>();
+    private static final class SavePreview {
+        final byte[] head = new byte[SAVE_HEAD_BYTES];
+        int headLength;
+        long totalSize;
+    }
+
+    private static byte[] readLimitedText(GameImport.Source source, GameImport.Entry entry, int maxBytes) throws IOException {
+        Map<GameImport.Entry, byte[]> textContents = new HashMap<>();
+        readPreview(source, Collections.singletonList(entry), Collections.emptySet(), new HashMap<>(), textContents, maxBytes);
+        return textContents.get(entry);
+    }
+
+    private static void readPreview(GameImport.Source source, List<GameImport.Entry> wanted, Set<GameImport.Entry> saveEntries,
+        Map<GameImport.Entry, SavePreview> savePreviews, Map<GameImport.Entry, byte[]> textContents, int maxTextBytes) throws IOException {
         if (wanted.isEmpty()) {
-            return contents;
+            return;
         }
         source.read(wanted, new GameImport.EntrySink() {
-            private ByteArrayOutputStream current;
+            private SavePreview currentSave;
+            private ByteArrayOutputStream currentText;
+            private String currentPath;
 
             @Override
             public void begin(GameImport.Entry entry) {
-                current = new ByteArrayOutputStream();
+                currentPath = entry.path;
+                if (saveEntries.contains(entry)) {
+                    currentSave = new SavePreview();
+                    currentText = null;
+                } else {
+                    currentSave = null;
+                    currentText = new ByteArrayOutputStream();
+                }
             }
 
             @Override
-            public void data(byte[] buffer, int length) {
-                current.write(buffer, 0, length);
+            public void data(byte[] buffer, int length) throws IOException {
+                if (currentSave != null) {
+                    int remaining = SAVE_HEAD_BYTES - currentSave.headLength;
+                    if (remaining > 0) {
+                        int take = Math.min(length, remaining);
+                        System.arraycopy(buffer, 0, currentSave.head, currentSave.headLength, take);
+                        currentSave.headLength += take;
+                    }
+                    currentSave.totalSize += length;
+                } else if (currentText != null) {
+                    if (length > maxTextBytes - currentText.size()) {
+                        throw new IOException("preview file too large: " + currentPath);
+                    }
+                    currentText.write(buffer, 0, length);
+                }
             }
 
             @Override
             public void end(GameImport.Entry entry) {
-                contents.put(entry, current.toByteArray());
+                if (currentSave != null) {
+                    savePreviews.put(entry, currentSave);
+                    currentSave = null;
+                } else if (currentText != null) {
+                    textContents.put(entry, currentText.toByteArray());
+                    currentText = null;
+                }
             }
         });
-        return contents;
     }
 
     // Where the saves go.

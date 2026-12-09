@@ -22,7 +22,7 @@ final class UpdateRelease {
     static final int MAX_NOTES_LENGTH = 32768;
     static final long HANDHELD_VERSION_BASE = 10_000_000L;
     private static final Pattern HANDHELD_TAG = Pattern.compile(
-        "v([0-9]+)\\.([0-9]+)\\.([0-9]+)(?:-handheld\\.[0-9]+)?");
+        "v([0-9]+)\\.([0-9]+)\\.([0-9]+)");
     private static final Pattern LEGACY_MOBILE_TAG = Pattern.compile(
         "v([0-9]+)\\.([0-9]+)\\.([0-9]+)-mobile\\.([0-9]+)(?:-chs\\.[0-9]+)?");
 
@@ -70,6 +70,7 @@ final class UpdateRelease {
     }
 
     static boolean tagMatchesVersionName(String tag, String versionName) {
+        if (versionName == null) return false;
         long tagVersion = versionCode(tag);
         long apkVersion = versionCode("v" + versionName);
         return tagVersion > 0 && tagVersion == apkVersion;

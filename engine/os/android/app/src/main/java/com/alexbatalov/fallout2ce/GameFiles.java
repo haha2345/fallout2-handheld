@@ -439,9 +439,16 @@ final class GameFiles {
         for (String path : staged) {
             // An installed file's own name (its case) is kept.
             String existing = installed.get(path.toLowerCase(Locale.ROOT));
-            journal.append("M\t").append(path).append('\t').append(existing != null ? existing : path).append('\n');
+            String destination = existing != null ? existing : path;
+            if (GameImport.hasControlChars(path) || GameImport.hasControlChars(destination)) {
+                throw new IOException("bad path");
+            }
+            journal.append("M\t").append(path).append('\t').append(destination).append('\n');
         }
         for (String path : removed) {
+            if (GameImport.hasControlChars(path)) {
+                throw new IOException("bad path");
+            }
             journal.append("D\t").append(path).append('\n');
         }
 
@@ -469,7 +476,7 @@ final class GameFiles {
             // Nevada's "!docs/Библия Невады.pdf").
             String[] lines = new String(readBytes(journalFile), StandardCharsets.UTF_8).split("\n");
             for (String line : lines) {
-                String[] parts = line.split("\t");
+                String[] parts = line.split("\t", -1);
                 if (parts.length == 2 && parts[0].equals("D")) {
                     File file = GameImport.targetFile(target, parts[1]);
                     //noinspection ResultOfMethodCallIgnored
@@ -478,9 +485,9 @@ final class GameFiles {
                 }
             }
             for (String line : lines) {
-                String[] parts = line.split("\t");
+                String[] parts = line.split("\t", -1);
                 if (parts.length == 3 && parts[0].equals("M")) {
-                    File from = new File(staging, parts[1]);
+                    File from = GameImport.targetFile(staging, parts[1]);
                     File to = GameImport.targetFile(target, parts[2]);
                     if (!from.isFile()) {
                         if (to.isFile()) {

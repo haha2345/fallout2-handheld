@@ -723,14 +723,28 @@ final class GameImport {
     }
 
     // The source's path inside [target], never outside it ("../" in an
-    // archive).
+    // archive) and never carrying control characters ("\0", "\r", "\n", "\t")
+    // that could corrupt or inject lines in a tab/newline journal.
     static File targetFile(File target, String path) throws IOException {
+        if (path == null || path.isEmpty() || hasControlChars(path)) {
+            throw new IOException("bad path");
+        }
         File file = new File(target, path);
         String root = target.getCanonicalPath() + File.separator;
         if (!file.getCanonicalPath().startsWith(root)) {
             throw new IOException("bad path " + path);
         }
         return file;
+    }
+
+    static boolean hasControlChars(String path) {
+        for (int index = 0; index < path.length(); index++) {
+            char ch = path.charAt(index);
+            if (ch == '\0' || ch == '\r' || ch == '\n' || ch == '\t') {
+                return true;
+            }
+        }
+        return false;
     }
 
     // A computer's config may name the game's files and music with full

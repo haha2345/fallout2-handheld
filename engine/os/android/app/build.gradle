@@ -116,10 +116,13 @@ android {
         // releases upgrade cleanly over legacy 1.3.0-mobile.13 (1,030,013) builds
         // and match UpdateRelease.versionCode().
         def versionFile = file('../../../VERSION')
-        def appVersion = versionFile.isFile() ? versionFile.getText('UTF-8').trim() : '1.0.0'
-        def semverMatcher = (appVersion =~ /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-handheld\.[0-9]+)?$/)
+        if (!versionFile.isFile()) {
+            throw new GradleException("Missing VERSION file: ${versionFile}")
+        }
+        def appVersion = versionFile.getText('UTF-8').trim()
+        def semverMatcher = (appVersion =~ /^([0-9]+)\.([0-9]+)\.([0-9]+)$/)
         if (!semverMatcher.matches()) {
-            throw new GradleException("Invalid VERSION '${appVersion}': expected MAJOR.MINOR.PATCH")
+            throw new GradleException("Invalid VERSION '${appVersion}': expected strict MAJOR.MINOR.PATCH")
         }
         int verMajor = Integer.parseInt(semverMatcher.group(1))
         int verMinor = Integer.parseInt(semverMatcher.group(2))
@@ -155,38 +158,84 @@ android {
         }
     }
 
+    boolean allowDebugReleaseSigning = project.hasProperty('fallout2ce.allowDebugReleaseSigning') &&
+        project.property('fallout2ce.allowDebugReleaseSigning').toString().trim().equalsIgnoreCase('true')
+
     signingConfigs {
         // Override default debug signing config to make sure every CI runner
         // uses the same key for painless updates.
         def debugKeystorePropertiesFile = rootProject.file('debug-keystore.properties')
-        if (debugKeystorePropertiesFile.exists()) {
+        if (debugKeystorePropertiesFile.isFile()) {
             def debugKeystoreProperties = new Properties()
-            debugKeystoreProperties.load(new FileInputStream(debugKeystorePropertiesFile))
+            debugKeystorePropertiesFile.withInputStream { stream ->
+                debugKeystoreProperties.load(stream)
+            }
 
-            debug {
-                storeFile rootProject.file(debugKeystoreProperties.getProperty('storeFile'))
-                storePassword debugKeystoreProperties.getProperty('storePassword')
-                keyAlias debugKeystoreProperties.getProperty('keyAlias')
-                keyPassword debugKeystoreProperties.getProperty('keyPassword')
+            def debugStoreFileProp = debugKeystoreProperties.getProperty('storeFile')?.trim()
+            if (debugStoreFileProp) {
+                File debugStoreFile = new File(debugStoreFileProp).isAbsolute()
+                    ? new File(debugStoreFileProp)
+                    : rootProject.file(debugStoreFileProp)
+                debug {
+                    storeFile debugStoreFile
+                    storePassword debugKeystoreProperties.getProperty('storePassword')
+                    keyAlias debugKeystoreProperties.getProperty('keyAlias')
+                    keyPassword debugKeystoreProperties.getProperty('keyPassword')
+                }
             }
         }
 
         // The keystore's properties: where the Gradle property
         // `fallout2ce.releaseKeystoreProperties` (~/.gradle/gradle.properties)
         // says, so the key and its passwords stay outside the repository;
-        // else os/android/release-keystore.properties (upstream's CI). The
-        // key file is relative to the properties file.
-        def releaseKeystoreProperties = new Properties()
-        def releaseKeystorePropertiesFile = project.hasProperty('fallout2ce.releaseKeystoreProperties')
-            ? file(project.property('fallout2ce.releaseKeystoreProperties'))
-            : (rootProject.file('release-keystore.properties').exists()
-                ? rootProject.file('release-keystore.properties')
-                : rootProject.file('../../.android-signing/release-keystore.properties'))
-        if (releaseKeystorePropertiesFile.exists()) {
-            releaseKeystoreProperties.load(new FileInputStream(releaseKeystorePropertiesFile))
+        // else os/android/release-keystore.properties (upstream's CI) or
+        // engine/.android-signing/release-keystore.properties. Relative
+        // storeFile paths are resolved against the properties file's folder.
+        File releaseKeystorePropertiesFile = null
+        if (project.hasProperty('fallout2ce.releaseKeystoreProperties')) {
+            String explicitProp = project.property('fallout2ce.releaseKeystoreProperties')?.toString()?.trim()
+            if (!explicitProp) {
+                throw new GradleException("Gradle property 'fallout2ce.releaseKeystoreProperties' is empty.")
+            }
+            releaseKeystorePropertiesFile = file(explicitProp)
+            if (!releaseKeystorePropertiesFile.isFile()) {
+                throw new GradleException("Release keystore properties file not found: ${releaseKeystorePropertiesFile}")
+            }
+        } else if (rootProject.file('release-keystore.properties').isFile()) {
+            releaseKeystorePropertiesFile = rootProject.file('release-keystore.properties')
+        } else if (rootProject.file('../../.android-signing/release-keystore.properties').isFile()) {
+            releaseKeystorePropertiesFile = rootProject.file('../../.android-signing/release-keystore.properties')
+        }
+
+        if (releaseKeystorePropertiesFile != null) {
+            def releaseKeystoreProperties = new Properties()
+            releaseKeystorePropertiesFile.withInputStream { stream ->
+                releaseKeystoreProperties.load(stream)
+            }
+
+            List<String> missingFields = ['storeFile', 'storePassword', 'keyAlias', 'keyPassword'].findAll { key ->
+                String value = releaseKeystoreProperties.getProperty(key)
+                value == null || value.trim().isEmpty()
+            }
+            if (!missingFields.isEmpty()) {
+                throw new GradleException(
+                    "Invalid release keystore properties (${releaseKeystorePropertiesFile}): " +
+                    "missing required field(s): ${missingFields.join(', ')}"
+                )
+            }
+
+            String storeFileProp = releaseKeystoreProperties.getProperty('storeFile').trim()
+            File resolvedStoreFile = new File(storeFileProp).isAbsolute()
+                ? new File(storeFileProp)
+                : new File(releaseKeystorePropertiesFile.parentFile, storeFileProp)
+            if (!resolvedStoreFile.isFile()) {
+                throw new GradleException(
+                    "Release keystore file not found: ${resolvedStoreFile} (from ${releaseKeystorePropertiesFile})"
+                )
+            }
 
             release {
-                storeFile new File(releaseKeystorePropertiesFile.parentFile, releaseKeystoreProperties.getProperty('storeFile'))
+                storeFile resolvedStoreFile
                 storePassword releaseKeystoreProperties.getProperty('storePassword')
                 keyAlias releaseKeystoreProperties.getProperty('keyAlias')
                 keyPassword releaseKeystoreProperties.getProperty('keyPassword')
@@ -212,10 +261,15 @@ android {
                 }
             }
 
-            // A release key is preferred. Older CI releases silently produced
-            // an unsigned APK when it was absent, which Android refuses to
-            // install; the standard debug key keeps that artifact installable.
-            signingConfig signingConfigs.findByName('release') ?: signingConfigs.getByName('debug')
+            // Require a release signing config by default so release builds
+            // cannot silently fall back to the debug key. Debug-signed release
+            // artifacts require explicit -Pfallout2ce.allowDebugReleaseSigning=true.
+            def releaseSigningConfig = signingConfigs.findByName('release')
+            if (releaseSigningConfig != null) {
+                signingConfig releaseSigningConfig
+            } else if (allowDebugReleaseSigning) {
+                signingConfig signingConfigs.getByName('debug')
+            }
         }
         // Optimized native code (Release, -O2 with unused code dropped) as
         // the debug app: same package, data and key, so it installs over it
@@ -296,6 +350,34 @@ def bundleCeDat = tasks.register('bundleCeDat', Sync) {
 
 tasks.named('preBuild') {
     dependsOn bundleCeDat
+}
+
+def releaseSigningTaskNames = [
+    'assembleRelease',
+    'bundleRelease',
+    'packageRelease',
+    'packageReleaseBundle',
+    'signReleaseBundle',
+    'validateSigningRelease',
+    'installRelease',
+] as Set
+
+gradle.taskGraph.whenReady { taskGraph ->
+    boolean hasReleaseSigning = android.signingConfigs.findByName('release') != null
+    boolean allowDebugRelease = project.hasProperty('fallout2ce.allowDebugReleaseSigning') &&
+        project.property('fallout2ce.allowDebugReleaseSigning').toString().trim().equalsIgnoreCase('true')
+    if (!hasReleaseSigning && !allowDebugRelease) {
+        boolean buildingReleaseArtifact = taskGraph.allTasks.any { task ->
+            task.project == project && releaseSigningTaskNames.contains(task.name)
+        }
+        if (buildingReleaseArtifact) {
+            throw new GradleException(
+                "Release signing configuration is missing. Provide -Pfallout2ce.releaseKeystoreProperties=<path> " +
+                "(or release-keystore.properties), or explicitly pass -Pfallout2ce.allowDebugReleaseSigning=true " +
+                "for a debug-signed release build."
+            )
+        }
+    }
 }
 
 dependencies {

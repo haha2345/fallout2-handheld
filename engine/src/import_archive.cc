@@ -23,6 +23,10 @@ namespace fallout {
 namespace {
 
     constexpr size_t kBufferSize = 1024 * 1024;
+    constexpr uint64_t kMaxZipDirectorySize = 64ull * 1024 * 1024;
+    constexpr size_t kMaxArchiveEntries = 1000000;
+    constexpr uint64_t kMaxEntryUncompressedBytes = 8ull * 1024 * 1024 * 1024;
+    constexpr uint64_t kMaxReadTotalBytes = 16ull * 1024 * 1024 * 1024;
 
     // Reads [size] bytes at [offset]; false on an error or the file's end.
     bool readAt(int fd, uint64_t offset, void* buffer, size_t size)
@@ -95,7 +99,19 @@ namespace {
             if (index + length > text.size()) {
                 return false;
             }
-            for (size_t next = 1; next < length; next++) {
+            if (length >= 2) {
+                uint8_t b1 = static_cast<uint8_t>(text[index + 1]);
+                if ((b1 & 0xC0) != 0x80) {
+                    return false;
+                }
+                if ((byte == 0xE0 && b1 < 0xA0)
+                    || (byte == 0xED && b1 >= 0xA0)
+                    || (byte == 0xF0 && b1 < 0x90)
+                    || (byte == 0xF4 && b1 > 0x8F)) {
+                    return false;
+                }
+            }
+            for (size_t next = 2; next < length; next++) {
                 if ((static_cast<uint8_t>(text[index + next]) & 0xC0) != 0x80) {
                     return false;
                 }
@@ -180,10 +196,23 @@ namespace {
         return hasMultibyte;
     }
 
-    // An archive's path as the importer wants it: "/" between folders, no
-    // leading "/" or "./".
-    std::string normalizePath(std::string path)
+    bool hasDisallowedControlChars(const std::string& path)
     {
+        for (unsigned char ch : path) {
+            if (ch == '\0' || ch == '\r' || ch == '\n' || ch == '\t') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // An archive's path as the importer wants it: "/" between folders, no
+    // leading "/" or "./", and no control characters ("\0", "\r", "\n", "\t").
+    bool normalizePath(std::string path, std::string* out)
+    {
+        if (hasDisallowedControlChars(path)) {
+            return false;
+        }
         std::replace(path.begin(), path.end(), '\\', '/');
         while (true) {
             if (path.compare(0, 1, "/") == 0) {
@@ -194,7 +223,11 @@ namespace {
                 break;
             }
         }
-        return path;
+        if (path.empty()) {
+            return false;
+        }
+        *out = std::move(path);
+        return true;
     }
 
 } // namespace
@@ -263,7 +296,7 @@ namespace {
         };
 
         bool findEnd(uint64_t* directoryOffset, uint64_t* directorySize, uint64_t* count);
-        bool readItem(size_t index, ImportArchiveSink& sink);
+        bool readItem(size_t index, ImportArchiveSink& sink, uint64_t* totalWritten);
         bool readStored(size_t index, uint64_t offset, ImportArchiveSink& sink, uint32_t* crc, uint64_t* written);
         bool readDeflated(size_t index, uint64_t offset, ImportArchiveSink& sink, uint32_t* crc, uint64_t* written);
         bool readDeflated64(size_t index, uint64_t offset, ImportArchiveSink& sink, uint32_t* crc, uint64_t* written);
@@ -362,7 +395,7 @@ namespace {
             return false;
         }
 
-        if (directorySize > 512ull * 1024 * 1024 || count > directorySize / 46 + 1) {
+        if (directorySize > kMaxZipDirectorySize || count > directorySize / 46 || count > kMaxArchiveEntries) {
             return fail(ImportArchiveError::kCorrupt, "zip directory too large");
         }
         std::vector<uint8_t> directory(static_cast<size_t>(directorySize));
@@ -423,15 +456,19 @@ namespace {
                 } else if (id == 0x7075 && length >= 5 && data[0] == 1) {
                     uint32_t nameCrc = le32(data + 1);
                     if (nameCrc == crc32(0, header + 46, nameLength)) {
-                        name.assign(reinterpret_cast<const char*>(data + 5), length - 5);
+                        std::string candidate(reinterpret_cast<const char*>(data + 5), length - 5);
+                        if (isValidUtf8(candidate)) {
+                            name = std::move(candidate);
+                        }
                     }
                 }
                 extra = data + length;
             }
 
             if (name.empty()) {
-                // Bit 11: the name is UTF-8.
-                name = (flags & 0x0800) != 0 ? rawName : importArchiveDecodeName(rawName);
+                // Even with bit 11 set, verify UTF-8 and fall back safely if
+                // a producer wrote legacy GBK/CP866 bytes.
+                name = importArchiveDecodeName(rawName);
             }
             position = next;
 
@@ -443,7 +480,9 @@ namespace {
             }
 
             ImportArchiveEntry entry;
-            entry.path = normalizePath(name);
+            if (!normalizePath(name, &entry.path)) {
+                return fail(ImportArchiveError::kCorrupt, "invalid archive path");
+            }
             entry.size = size;
             // Bit 0: encrypted; 99: WinZip's AES.
             entry.encrypted = (flags & 0x0001) != 0 || method == 99;
@@ -456,6 +495,11 @@ namespace {
 
     bool ZipArchive::read(const std::vector<size_t>& indices, ImportArchiveSink& sink)
     {
+        for (size_t index : indices) {
+            if (index >= _items.size()) {
+                return fail(ImportArchiveError::kCorrupt, "no such entry");
+            }
+        }
         std::vector<size_t> ordered = indices;
         std::sort(ordered.begin(), ordered.end(), [this](size_t a, size_t b) {
             return _items[a].localOffset < _items[b].localOffset;
@@ -463,18 +507,16 @@ namespace {
 
         _input.resize(kBufferSize);
         _output.resize(kBufferSize);
+        uint64_t totalWritten = 0;
         for (size_t index : ordered) {
-            if (index >= _items.size()) {
-                return fail(ImportArchiveError::kCorrupt, "no such entry");
-            }
-            if (!readItem(index, sink)) {
+            if (!readItem(index, sink, &totalWritten)) {
                 return false;
             }
         }
         return true;
     }
 
-    bool ZipArchive::readItem(size_t index, ImportArchiveSink& sink)
+    bool ZipArchive::readItem(size_t index, ImportArchiveSink& sink, uint64_t* totalWritten)
     {
         const ImportArchiveEntry& entry = _entries[index];
         const Item& item = _items[index];
@@ -484,14 +526,24 @@ namespace {
         if (!entry.supported) {
             return fail(ImportArchiveError::kUnsupported, entry.path + ": zip method " + std::to_string(item.method));
         }
+        if (entry.size > kMaxEntryUncompressedBytes || entry.size > kMaxReadTotalBytes - *totalWritten) {
+            return fail(ImportArchiveError::kCorrupt, entry.path + ": entry exceeds size limit");
+        }
 
         uint8_t local[30];
+        if (item.localOffset > _size || _base > _size - item.localOffset) {
+            return fail(ImportArchiveError::kCorrupt, entry.path + ": local header past the end of the file");
+        }
         uint64_t localOffset = _base + item.localOffset;
-        if (!readAt(_fd, localOffset, local, sizeof(local)) || le32(local) != 0x04034B50) {
+        if (sizeof(local) > _size - localOffset || !readAt(_fd, localOffset, local, sizeof(local)) || le32(local) != 0x04034B50) {
             return fail(ImportArchiveError::kCorrupt, entry.path + ": no local header");
         }
-        uint64_t dataOffset = localOffset + 30 + le16(local + 26) + le16(local + 28);
-        if (dataOffset + item.compressedSize > _size) {
+        uint64_t headerSize = 30ull + le16(local + 26) + le16(local + 28);
+        if (headerSize > _size - localOffset) {
+            return fail(ImportArchiveError::kCorrupt, entry.path + ": local header past the end of the file");
+        }
+        uint64_t dataOffset = localOffset + headerSize;
+        if (item.compressedSize > _size - dataOffset) {
             return fail(ImportArchiveError::kCorrupt, entry.path + ": data past the end of the file");
         }
 
@@ -520,6 +572,7 @@ namespace {
         if (written != entry.size || crc != item.crc) {
             return fail(ImportArchiveError::kCorrupt, entry.path + ": wrong size or CRC");
         }
+        *totalWritten += written;
         if (!sink.end(index)) {
             return fail(ImportArchiveError::kStopped, entry.path);
         }
@@ -529,6 +582,9 @@ namespace {
     bool ZipArchive::readStored(size_t index, uint64_t offset, ImportArchiveSink& sink, uint32_t* crc, uint64_t* written)
     {
         uint64_t remaining = _items[index].compressedSize;
+        if (remaining != _entries[index].size) {
+            return fail(ImportArchiveError::kCorrupt, _entries[index].path + ": stored size mismatch");
+        }
         while (remaining > 0) {
             size_t chunk = static_cast<size_t>(std::min<uint64_t>(remaining, _input.size()));
             if (!readAt(_fd, offset, _input.data(), chunk)) {
@@ -548,6 +604,7 @@ namespace {
     bool ZipArchive::readDeflated(size_t index, uint64_t offset, ImportArchiveSink& sink, uint32_t* crc, uint64_t* written)
     {
         const std::string& path = _entries[index].path;
+        const uint64_t maxBytes = _entries[index].size;
         z_stream stream;
         memset(&stream, 0, sizeof(stream));
         if (inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
@@ -584,6 +641,10 @@ namespace {
 
             size_t produced = _output.size() - stream.avail_out;
             if (produced > 0) {
+                if (produced > maxBytes - *written) {
+                    ok = fail(ImportArchiveError::kCorrupt, path + ": uncompressed size exceeds header");
+                    break;
+                }
                 *crc = crc32(*crc, _output.data(), static_cast<uInt>(produced));
                 *written += produced;
                 if (!sink.data(_output.data(), produced)) {
@@ -604,8 +665,10 @@ namespace {
         ImportArchiveSink* sink;
         uint32_t crc;
         uint64_t written;
+        uint64_t maxBytes;
         bool readFailed;
         bool stopped;
+        bool sizeExceeded;
     };
 
     unsigned deflate64In(void* descriptor, unsigned char** buffer)
@@ -628,6 +691,10 @@ namespace {
     int deflate64Out(void* descriptor, unsigned char* buffer, unsigned length)
     {
         Deflate64Context* context = static_cast<Deflate64Context*>(descriptor);
+        if (length > context->maxBytes - context->written) {
+            context->sizeExceeded = true;
+            return 1;
+        }
         context->crc = crc32(context->crc, buffer, length);
         context->written += length;
         if (!context->sink->data(buffer, length)) {
@@ -647,7 +714,10 @@ namespace {
             return fail(ImportArchiveError::kCorrupt, path + ": inflateBack9Init failed");
         }
 
-        Deflate64Context context = { _fd, offset, _items[index].compressedSize, &_input, &sink, *crc, *written, false, false };
+        Deflate64Context context = {
+            _fd, offset, _items[index].compressedSize, &_input, &sink,
+            *crc, *written, _entries[index].size, false, false, false
+        };
         stream.next_in = Z_NULL;
         stream.avail_in = 0;
         int result = inflateBack9(&stream, deflate64In, &context, deflate64Out, &context);
@@ -655,6 +725,9 @@ namespace {
 
         *crc = context.crc;
         *written = context.written;
+        if (context.sizeExceeded) {
+            return fail(ImportArchiveError::kCorrupt, path + ": uncompressed size exceeds header");
+        }
         if (context.stopped) {
             return fail(ImportArchiveError::kStopped, path);
         }
@@ -724,11 +797,13 @@ namespace {
         struct archive* begin(Io& io);
         bool failWith(struct archive* archive, const std::string& path);
         // Reads the entries of [wanted] (header's place -> entry) in one pass.
-        bool readPass(const std::unordered_map<uint64_t, size_t>& wanted, ImportArchiveSink& sink);
+        bool readPass(const std::unordered_map<uint64_t, size_t>& wanted, ImportArchiveSink& sink, uint64_t* totalWritten);
 
         // For each entry: the place in the archive of the header with its
-        // data (a hard link's: its file's).
+        // data (a hard link's: its file's), and whether the archive header
+        // declared a concrete uncompressed size.
         std::vector<uint64_t> _headers;
+        std::vector<bool> _hasSize;
     };
 
     la_ssize_t LibArchive::readCallback(struct archive* archive, void* data, const void** buffer)
@@ -776,6 +851,9 @@ namespace {
         default:
             return ARCHIVE_FATAL;
         }
+        if ((offset > 0 && base > INT64_MAX - offset) || (offset < 0 && base < INT64_MIN - offset)) {
+            return ARCHIVE_FATAL;
+        }
         int64_t target = base + offset;
         if (target < 0) {
             return ARCHIVE_FATAL;
@@ -799,6 +877,7 @@ namespace {
     {
         struct archive* archive = archive_read_new();
         if (archive == nullptr) {
+            fail(ImportArchiveError::kUnreadable, "can't allocate archive reader");
             return nullptr;
         }
         archive_read_support_format_7zip(archive);
@@ -892,19 +971,34 @@ namespace {
                 ok = fail(ImportArchiveError::kCorrupt, "a name that can't be read");
                 break;
             }
-            std::string path = normalizePath(importArchiveDecodeName(name));
+            if (_entries.size() >= kMaxArchiveEntries) {
+                ok = fail(ImportArchiveError::kCorrupt, "too many archive entries");
+                break;
+            }
+            std::string path;
+            if (!normalizePath(importArchiveDecodeName(name), &path)) {
+                ok = fail(ImportArchiveError::kCorrupt, "invalid archive path");
+                break;
+            }
 
             ImportArchiveEntry entry;
             uint64_t dataHeader = number;
+            bool hasSize = false;
             if (hardLink) {
-                auto target = byPath.find(normalizePath(importArchiveDecodeName(link)));
+                std::string linkPath;
+                if (!normalizePath(importArchiveDecodeName(link), &linkPath)) {
+                    continue;
+                }
+                auto target = byPath.find(linkPath);
                 if (target == byPath.end()) {
                     continue;
                 }
                 entry = _entries[target->second];
                 dataHeader = _headers[target->second];
+                hasSize = _hasSize[target->second];
             } else {
-                entry.size = archive_entry_size_is_set(header) ? static_cast<uint64_t>(std::max<la_int64_t>(archive_entry_size(header), 0)) : 0;
+                hasSize = archive_entry_size_is_set(header) != 0;
+                entry.size = hasSize ? static_cast<uint64_t>(std::max<la_int64_t>(archive_entry_size(header), 0)) : 0;
                 entry.encrypted = archive_entry_is_data_encrypted(header) != 0;
                 entry.supported = !entry.encrypted;
             }
@@ -912,6 +1006,7 @@ namespace {
             byPath[path] = _entries.size();
             _entries.push_back(entry);
             _headers.push_back(dataHeader);
+            _hasSize.push_back(hasSize);
         }
         archive_read_free(archive);
         return ok;
@@ -935,6 +1030,7 @@ namespace {
             passes = std::max(passes, sharing.size());
         }
 
+        uint64_t totalWritten = 0;
         for (size_t pass = 0; pass < passes; pass++) {
             std::unordered_map<uint64_t, size_t> wanted;
             for (const auto& it : byHeader) {
@@ -942,14 +1038,14 @@ namespace {
                     wanted[it.first] = it.second[pass];
                 }
             }
-            if (!readPass(wanted, sink)) {
+            if (!readPass(wanted, sink, &totalWritten)) {
                 return false;
             }
         }
         return true;
     }
 
-    bool LibArchive::readPass(const std::unordered_map<uint64_t, size_t>& wanted, ImportArchiveSink& sink)
+    bool LibArchive::readPass(const std::unordered_map<uint64_t, size_t>& wanted, ImportArchiveSink& sink, uint64_t* totalWritten)
     {
         Utf8Locale utf8;
         Io io = { _fd, _size, 0, std::vector<uint8_t>(kBufferSize), nullptr, false };
@@ -979,6 +1075,10 @@ namespace {
             }
             size_t index = it->second;
             const std::string& path = _entries[index].path;
+            const uint64_t entryLimit = _hasSize[index]
+                ? std::min<uint64_t>(_entries[index].size, kMaxEntryUncompressedBytes)
+                : kMaxEntryUncompressedBytes;
+            uint64_t entryWritten = 0;
             remaining--;
 
             if (!sink.begin(index)) {
@@ -994,6 +1094,13 @@ namespace {
                     ok = failWith(archive, path);
                     break;
                 }
+                uint64_t chunk = static_cast<uint64_t>(read);
+                if (chunk > entryLimit - entryWritten || chunk > kMaxReadTotalBytes - *totalWritten) {
+                    ok = fail(ImportArchiveError::kCorrupt, path + ": uncompressed size exceeds limit");
+                    break;
+                }
+                entryWritten += chunk;
+                *totalWritten += chunk;
                 if (!sink.data(buffer.data(), static_cast<size_t>(read))) {
                     ok = fail(ImportArchiveError::kStopped, path);
                     break;
@@ -1025,8 +1132,9 @@ namespace {
 
         static const uint8_t k7z[6] = { '7', 'z', 0xBC, 0xAF, 0x27, 0x1C };
         if (length >= 32 && memcmp(start, k7z, sizeof(k7z)) == 0) {
-            uint64_t headerEnd = 32 + le64(start + 12) + le64(start + 20);
-            if (headerEnd > size) {
+            uint64_t nextHeaderOffset = le64(start + 12);
+            uint64_t nextHeaderSize = le64(start + 20);
+            if (size < 32 || nextHeaderOffset > size - 32 || nextHeaderSize > size - 32 - nextHeaderOffset) {
                 *message = "7z header past the end of the file";
                 return true;
             }

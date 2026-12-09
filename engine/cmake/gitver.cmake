@@ -47,8 +47,12 @@ endif()
 # Define a variable for CI_BUILD
 set(CI_BUILD 0)
 
-# Create git_version.h file
+# Create git_version.h file in the build tree (avoid dirtying the source tree)
+set(FALLOUT_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/git_version.h")
+    message(WARNING "Stale source-tree ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/git_version.h detected; remove it so builds use ${FALLOUT_GENERATED_INCLUDE_DIR}/platform/git_version.h")
+endif()
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/git_version.h.in
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/git_version.h
+    "${FALLOUT_GENERATED_INCLUDE_DIR}/platform/git_version.h"
 )

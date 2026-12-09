@@ -639,4 +639,46 @@ public class GameFilesTest {
         assertFalse(exists("debug.log"));
         assertEquals("THE GAME'S OWN", read("fores_change.log"));
     }
+
+    @Test
+    public void rejectsControlCharactersInTargetPathsAndInstall() throws IOException {
+        installGame();
+        for (String bad : new String[] { "a\nb", "a\rb", "a\tb", "a\0b", "mods/x\nD\tdata/SAVEGAME/SLOT01/SAVE.DAT" }) {
+            try {
+                GameImport.targetFile(game, bad);
+                fail("expected IOException for: " + bad);
+            } catch (IOException expected) {
+                // Expected rejection.
+            }
+        }
+
+        MemorySource malicious = new MemorySource()
+            .put("master.dat", "MASTER")
+            .put("critter.dat", "CRITTER")
+            .put("mods/ok\nD\tdata/SAVEGAME/SLOT01/SAVE.DAT", "INJECTED");
+        try {
+            install(malicious, false, false);
+            fail("expected IOException for control char in archive entry");
+        } catch (IOException expected) {
+            // Expected rejection before staging/journal write.
+        }
+        assertEquals("SAVE", read("data/SAVEGAME/SLOT01/SAVE.DAT"));
+        assertFalse(exists(GameFiles.STAGING));
+        assertFalse(exists(GameFiles.JOURNAL));
+    }
+
+    @Test
+    public void finishRejectsJournalStagingTraversal() throws IOException {
+        installGame();
+        // Craft a journal trying to escape .import-staging via "../" in `from`.
+        write(GameFiles.JOURNAL, "M\t../data/SAVEGAME/SLOT01/SAVE.DAT\tmods/stolen.dat\n");
+        try {
+            GameFiles.finish(game);
+            fail("expected IOException for staging escape in journal");
+        } catch (IOException expected) {
+            // Expected rejection by GameImport.targetFile(staging, parts[1]).
+        }
+        assertEquals("SAVE", read("data/SAVEGAME/SLOT01/SAVE.DAT"));
+        assertFalse(exists("mods/stolen.dat"));
+    }
 }

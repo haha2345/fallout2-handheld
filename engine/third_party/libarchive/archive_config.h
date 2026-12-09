@@ -52,7 +52,19 @@
 #define HAVE_DECL_UINT64_MAX 1
 #define HAVE_DECL_UINTMAX_MAX 1
 
-#if !defined(__EMSCRIPTEN__)
+#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__has_include)
+#if __has_include(<features.h>)
+#include <features.h>
+#endif
+#else
+#include <features.h>
+#endif
+#endif
+
+#if !defined(__EMSCRIPTEN__) && (defined(__ANDROID__) || defined(__APPLE__) \
+    || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) \
+    || (defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 36))))
 #define HAVE_ARC4RANDOM_BUF 1
 #endif
 #define HAVE_EILSEQ 1

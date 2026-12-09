@@ -14,14 +14,29 @@ public final class UpdateReleaseCompatibilityTestMain {
         if (UpdateRelease.versionCode("v1.0.0") != 10100000) {
             throw new AssertionError("handheld v1.0.0 versionCode must be 10100000");
         }
-        if (UpdateRelease.versionCode("v1.0.1") <= UpdateRelease.versionCode("v1.0.0")) {
-            throw new AssertionError("patch bump must increment versionCode");
+        if (UpdateRelease.versionCode("v1.1.0") != 10101000) {
+            throw new AssertionError("handheld v1.1.0 versionCode must be 10101000");
         }
-        if (!UpdateRelease.tagMatchesVersionName("v1.0.0", "1.0.0")) {
-            throw new AssertionError("v1.0.0 tag must match 1.0.0 APK versionName");
+        if (UpdateRelease.versionCode("v1.1.1") != 10101001) {
+            throw new AssertionError("handheld v1.1.1 versionCode must be 10101001");
         }
-        if (UpdateRelease.tagMatchesVersionName("v1.0.1", "1.0.0")) {
+        if (UpdateRelease.versionCode("v1.1.1") <= UpdateRelease.versionCode("v1.1.0")) {
+            throw new AssertionError("patch bump v1.1.1 must strictly exceed v1.1.0");
+        }
+        if (UpdateRelease.versionCode("v1.1.0-handheld.1") != -1) {
+            throw new AssertionError("suffixed tag v1.1.0-handheld.1 must be rejected");
+        }
+        if (!UpdateRelease.tagMatchesVersionName("v1.1.0", "1.1.0")) {
+            throw new AssertionError("v1.1.0 tag must match 1.1.0 APK versionName");
+        }
+        if (!UpdateRelease.tagMatchesVersionName("v1.1.1", "1.1.1")) {
+            throw new AssertionError("v1.1.1 tag must match 1.1.1 APK versionName");
+        }
+        if (UpdateRelease.tagMatchesVersionName("v1.1.1", "1.1.0")) {
             throw new AssertionError("mismatched handheld APK version must be rejected");
+        }
+        if (UpdateRelease.tagMatchesVersionName("v1.1.0-handheld.1", "1.1.0")) {
+            throw new AssertionError("suffixed tag v1.1.0-handheld.1 must not match 1.1.0");
         }
         if (!"haha2345/fallout2-handheld".equals(UpdateRelease.RELEASE_REPOSITORY)) {
             throw new AssertionError("updates must use this fork's releases");

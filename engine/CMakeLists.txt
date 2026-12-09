@@ -14,7 +14,18 @@ if(APPLE)
     endif()
 endif()
 
-project(${EXECUTABLE_NAME})
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+    message(FATAL_ERROR "Missing VERSION file: ${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+endif()
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _FALLOUT_VERSION_LINES LIMIT_COUNT 1)
+string(STRIP "${_FALLOUT_VERSION_LINES}" _FALLOUT_FILE_VERSION)
+if(_FALLOUT_FILE_VERSION MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
+    set(_FALLOUT_PROJECT_VERSION "${CMAKE_MATCH_1}")
+else()
+    message(FATAL_ERROR "Invalid VERSION '${_FALLOUT_FILE_VERSION}': expected MAJOR.MINOR.PATCH")
+endif()
+
+project(${EXECUTABLE_NAME} VERSION ${_FALLOUT_PROJECT_VERSION})
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
@@ -493,6 +504,7 @@ target_sources(${EXECUTABLE_NAME} PUBLIC ${FALLOUT_PLATFORM_SOURCES})
 
 target_include_directories(${EXECUTABLE_NAME} PUBLIC "third_party/lodepng")
 target_include_directories(${EXECUTABLE_NAME} PRIVATE "third_party/stb")
+target_include_directories(${EXECUTABLE_NAME} PRIVATE "${FALLOUT_GENERATED_INCLUDE_DIR}")
 
 set(FALLOUT_HAVE_STB_VORBIS OFF)
 if(FALLOUT_AUDIO_OGG)
@@ -526,9 +538,8 @@ target_compile_definitions(${EXECUTABLE_NAME} PRIVATE FALLOUT_DIAGNOSTICS=$<BOOL
 # The version the app shows (Android: its versionName; otherwise VERSION file).
 set(FALLOUT_APP_VERSION "" CACHE STRING "Version shown in the settings' About section")
 set(_FALLOUT_RESOLVED_VERSION "${FALLOUT_APP_VERSION}")
-if(NOT _FALLOUT_RESOLVED_VERSION AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
-    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" _FALLOUT_VERSION_LINES LIMIT_COUNT 1)
-    string(STRIP "${_FALLOUT_VERSION_LINES}" _FALLOUT_RESOLVED_VERSION)
+if(NOT _FALLOUT_RESOLVED_VERSION)
+    set(_FALLOUT_RESOLVED_VERSION "${_FALLOUT_FILE_VERSION}")
 endif()
 # The web page gives the engine its version (app_version.h).
 if(_FALLOUT_RESOLVED_VERSION AND NOT EMSCRIPTEN)
@@ -638,8 +649,8 @@ if(APPLE)
     endif()
 
     set(MACOSX_BUNDLE_GUI_IDENTIFIER "com.alexbatalov.fallout2-ce")
-    set(MACOSX_BUNDLE_SHORT_VERSION_STRING "1.3.0")
-    set(MACOSX_BUNDLE_BUNDLE_VERSION "1.3.0")
+    set(MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
+    set(MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 endif()
 
 if((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
@@ -647,8 +658,8 @@ if((NOT ${CMAKE_SYSTEM_NAME} MATCHES "Emscripten"))
         add_subdirectory("third_party/zlib")
         add_subdirectory("third_party/sdl2")
     else()
-        find_package(ZLIB)
-        find_package(SDL2)
+        find_package(ZLIB REQUIRED)
+        find_package(SDL2 REQUIRED)
     endif()
 else()
     include("os/web/web.cmake")
@@ -692,6 +703,8 @@ if(FALLOUT_VENDORED AND (NOT IOS) AND (NOT WIN32) AND (NOT CMAKE_SYSTEM_NAME MAT
         add_library(fallout2-import SHARED "src/import_archive_jni.cc" "src/save_composition.cc"
             "src/file_tree.cc" "src/file_tree_jni.cc")
         target_link_libraries(fallout2-import PRIVATE import_archive)
+        # Archives and files over 2 GB on 32-bit Android (pread, lseek, stat).
+        target_compile_definitions(fallout2-import PRIVATE _FILE_OFFSET_BITS=64)
         # Only the JNI functions (JNIEXPORT) are needed from outside.
         set_target_properties(fallout2-import PROPERTIES
             C_VISIBILITY_PRESET hidden
@@ -827,6 +840,17 @@ if((NOT ANDROID) AND (NOT IOS) AND (NOT CMAKE_SYSTEM_NAME MATCHES "Emscripten"))
     )
 
     target_compile_definitions(mapper-ce PUBLIC FALLOUT_MAPPER)
+    if(FALLOUT_HAVE_STB_VORBIS)
+        target_include_directories(mapper-ce PRIVATE "${_fallout_stb_vorbis_dir}")
+        target_compile_definitions(mapper-ce PRIVATE HAVE_STB_VORBIS=1)
+    else()
+        target_compile_definitions(mapper-ce PRIVATE HAVE_STB_VORBIS=0)
+    endif()
+    target_compile_definitions(mapper-ce PRIVATE FALLOUT_DIAGNOSTICS=$<BOOL:${FALLOUT_DIAGNOSTICS}>)
+    if(_FALLOUT_RESOLVED_VERSION AND NOT EMSCRIPTEN)
+        target_compile_definitions(mapper-ce PRIVATE FALLOUT_APP_VERSION="${_FALLOUT_RESOLVED_VERSION}")
+    endif()
+    target_include_directories(mapper-ce PRIVATE "${FALLOUT_GENERATED_INCLUDE_DIR}")
 
     if(WIN32)
         target_compile_definitions(mapper-ce PUBLIC
@@ -911,11 +935,6 @@ endif()
 # Add option to enable AddressSanitizer
 option(ENABLE_ASAN "Enable AddressSanitizer for debug builds" OFF)
 
-# Set C++ standard and other existing settings
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED YES)
-set(CMAKE_CXX_EXTENSIONS NO)
-
 # Define ASan flags for supported compilers (GCC, Clang, MSVC)
 if(ENABLE_ASAN)
     if(CMAKE_SYSTEM_NAME MATCHES "Emscripten|Android|iOS")
@@ -975,8 +994,10 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     ce_add_test(sound_tempo_test "src/sound_tempo.cc")
     ce_add_test(file_tree_test "src/file_tree.cc")
     ce_add_test(platform_compat_test "src/platform_compat.cc")
+    target_include_directories(platform_compat_test PRIVATE ${ZLIB_INCLUDE_DIRS} ${SDL2_INCLUDE_DIRS})
     target_link_libraries(platform_compat_test ${ZLIB_LIBRARIES} ${SDL2_LIBRARIES})
     ce_add_test(dfile_test "src/dfile.cc" "src/platform_compat.cc")
+    target_include_directories(dfile_test PRIVATE ${ZLIB_INCLUDE_DIRS} ${SDL2_INCLUDE_DIRS})
     target_link_libraries(dfile_test fpattern_windows::fpattern_windows ${ZLIB_LIBRARIES} ${SDL2_LIBRARIES})
     ce_add_test(mui_screen_plan_test "src/mui_screen_plan.cc")
     ce_add_test(autosave_ring_test "src/autosave_ring_policy.cc")
@@ -987,6 +1008,42 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     ce_add_test(sfall_global_vars_test "src/sfall_global_vars.cc")
     target_compile_options(sfall_global_vars_test PRIVATE -fsanitize=alignment -fno-sanitize-recover=alignment)
     target_link_options(sfall_global_vars_test PRIVATE -fsanitize=alignment)
+    add_executable(message_dbcs_test EXCLUDE_FROM_ALL
+        "tests/message_dbcs_test.cc"
+        "src/message.cc"
+        "src/cjk_charset.cc"
+        "src/game_language.cc"
+    )
+    target_include_directories(message_dbcs_test PRIVATE "src" ${ZLIB_INCLUDE_DIRS} ${SDL2_INCLUDE_DIRS})
+    add_test(NAME message_dbcs_test
+        COMMAND message_dbcs_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
+    ce_add_test(lan_save_transfer_test "src/lan_save_transfer.cc")
+    target_compile_definitions(lan_save_transfer_test PRIVATE LAN_SAVE_TRANSFER_LOGIC_ONLY)
+    target_include_directories(lan_save_transfer_test PRIVATE ${ZLIB_INCLUDE_DIRS})
+    target_link_libraries(lan_save_transfer_test PRIVATE ${ZLIB_LIBRARIES})
+    ce_add_test(cjk_charset_test "src/cjk_charset.cc")
+    add_executable(cjk_font_coverage_test EXCLUDE_FROM_ALL
+        "tests/cjk_font_coverage_test.cc"
+        "src/cjk_charset.cc"
+    )
+    target_include_directories(cjk_font_coverage_test PRIVATE "src" "third_party/stb")
+    add_test(NAME cjk_font_coverage_test
+        COMMAND cjk_font_coverage_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/fonts/cjk/MiSans-Medium.ttf"
+            "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/text/cht/game/ce.msg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/text/chinese/game/ce.msg")
+    add_executable(chinese_ui_localization_test EXCLUDE_FROM_ALL
+        "tests/chinese_ui_localization_test.cc"
+        "src/cjk_charset.cc"
+    )
+    target_include_directories(chinese_ui_localization_test PRIVATE "src")
+    add_test(NAME chinese_ui_localization_test
+        COMMAND chinese_ui_localization_test
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/mui_dialog.cc"
+            "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/text/cht/game/ce.msg"
+            "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/text/chinese/game/ce.msg")
+    ce_add_test(cjk_font_pack_test "src/cjk_font_pack.cc")
+    ce_add_test(game_language_test "src/game_language.cc")
 
     add_custom_target(ce_unit_tests
         DEPENDS
@@ -1002,5 +1059,12 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             crash_archive_policy_test
             exploration_ux_policy_test
             sfall_global_vars_test
+            message_dbcs_test
+            lan_save_transfer_test
+            cjk_charset_test
+            cjk_font_coverage_test
+            chinese_ui_localization_test
+            cjk_font_pack_test
+            game_language_test
     )
 endif()

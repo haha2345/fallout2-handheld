@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -292,22 +293,45 @@ final class Games {
     // Imports given up (folders no game was made of), copies a move cut short
     // left, and the trash (in the background).
     static void tidy(Context context) throws IOException {
-        File[] games = change(context, (places, data, registry) -> {
+        File[] games = tidy(appFolder(context), mediaFolder(context), context.getFilesDir());
+        emptyTrash(games);
+    }
+
+    static File[] tidy(File app, File media, File data) throws IOException {
+        return locked(app, media, data, true, (places, privateData, registry) -> {
             List<String> ids = ids(registry);
             // A game's copy in the place it is not (a move cut short, or its
-            // old copy not yet away): away, deleted below. Only the games'
-            // own folders: what else is there stays.
+            // old copy not yet away): away, deleted below — only when the
+            // registered folder actually holds an installed game. If a rename
+            // succeeded and the process died before the registry write, the
+            // other folder holds the only copy and must not be deleted.
             for (String id : ids) {
+                File folder = places.game(id).folder;
                 File stale = places.otherFolder(id);
-                if (stale != null && stale.exists() && !moveToTrash(stale)) {
-                    Log.w(TAG, "copy left where the game is not: " + id);
+                if (stale == null || !stale.exists()) {
+                    continue;
+                }
+                if (GameImport.isInstalled(folder)) {
+                    if (!moveToTrash(stale)) {
+                        warn("copy left where the game is not: " + id);
+                    }
+                } else if (GameImport.isInstalled(stale) && isMissingOrEmpty(folder)) {
+                    if (folder.isDirectory()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        folder.delete();
+                    }
+                    registry.setProperty(key(id, KEY_LOCATION), places.isOpen(id) ? HIDDEN : OPEN);
+                    warn("recovered game location from other folder: " + id);
+                } else {
+                    warn("keeping folder in other location while registered folder is not installed: " + id);
                 }
             }
             String current = registry.getProperty(KEY_CURRENT, FIRST);
             List<String> kept = new ArrayList<>();
             for (String id : ids) {
                 Game game = places.game(id);
-                if (id.equals(current) || GameImport.isInstalled(game.folder)) {
+                File other = places.otherFolder(id);
+                if (id.equals(current) || GameImport.isInstalled(game.folder) || (other != null && !isMissingOrEmpty(other))) {
                     kept.add(id);
                     continue;
                 }
@@ -319,7 +343,7 @@ final class Games {
                 if (game.folder.exists() && !game.folder.renameTo(away)) {
                     throw new IOException("not moved away: " + id);
                 }
-                File dataAway = new File(new File(data, GAMES), TRASH + id + "-" + System.currentTimeMillis());
+                File dataAway = new File(new File(privateData, GAMES), TRASH + id + "-" + System.currentTimeMillis());
                 if (game.data.exists() && !game.data.renameTo(dataAway)) {
                     throw new IOException("records not moved away: " + id);
                 }
@@ -327,7 +351,6 @@ final class Games {
             registry.setProperty(KEY_GAMES, String.join(",", kept));
             return places.gamesFolders();
         });
-        emptyTrash(games);
     }
 
     // The name the list shows: the player's, else the game's version line
@@ -436,12 +459,14 @@ final class Games {
     }
 
     private static synchronized <T> T locked(Context context, boolean write, Change<T> change) throws IOException {
-        File app = appFolder(context);
-        File data = context.getFilesDir();
+        return locked(appFolder(context), mediaFolder(context), context.getFilesDir(), write, change);
+    }
+
+    private static synchronized <T> T locked(File app, File media, File data, boolean write, Change<T> change) throws IOException {
         try (RandomAccessFile lockFile = new RandomAccessFile(new File(data, LOCK), "rw");
              FileLock ignored = lockFile.getChannel().lock()) {
             Properties registry = registry(app, data);
-            T result = change.apply(new Places(app, mediaFolder(context), data, registry), data, registry);
+            T result = change.apply(new Places(app, media, data, registry), data, registry);
             if (write) {
                 write(registry, new File(data, REGISTRY));
             }
@@ -483,17 +508,19 @@ final class Games {
     // into the app's: renamed where the system lets (one storage), else
     // copied (the free space checked first; names as bytes, FileTree), the
     // old copy deleted in the background once the registry says where it is.
-    // A failure puts a renamed folder back and moves a copy away; cut short by
-    // the app's end, the registry still names the old place and `tidy` takes
-    // the copy away. The game must not run. Not on the main thread.
+    // A failure puts a renamed folder back and moves a copy away; if a rename
+    // is cut short by the app's end before the registry write, `tidy` keeps
+    // the moved game instead of deleting it. The game must not run. Not on
+    // the main thread.
     static void setOpen(Context context, String id, boolean open, Progress progress) throws IOException {
-        File app = appFolder(context);
-        File media = mediaFolder(context);
-        File data = context.getFilesDir();
+        setOpen(appFolder(context), mediaFolder(context), context.getFilesDir(), id, open, progress);
+    }
+
+    static void setOpen(File app, File media, File data, String id, boolean open, Progress progress) throws IOException {
         if (open && media == null) {
             throw new IOException("no media folder");
         }
-        File[] trash = { null };
+        Set<File> trash = new LinkedHashSet<>();
         try {
             synchronized (Games.class) {
                 try (RandomAccessFile lockFile = new RandomAccessFile(new File(data, LOCK), "rw");
@@ -514,43 +541,116 @@ final class Games {
                         }
                     }
                     // A copy of a move cut short: away, deleted in the background.
+                    // Never discard an installed game at [target] when [source]
+                    // does not hold an installed copy (e.g. process killed right
+                    // after renameTo and before registry write).
+                    boolean alreadyMoved = false;
                     if (target.exists()) {
-                        if (!moveToTrash(target)) {
-                            throw new IOException("old copy stays: " + id);
+                        if (!GameImport.isInstalled(source) && GameImport.isInstalled(target)) {
+                            if (isMissingOrEmpty(source)) {
+                                if (source.isDirectory()) {
+                                    //noinspection ResultOfMethodCallIgnored
+                                    source.delete();
+                                }
+                                alreadyMoved = true;
+                            } else {
+                                throw new IOException("target holds installed game: " + id);
+                            }
+                        } else {
+                            if (!moveToTrash(target)) {
+                                throw new IOException("old copy stays: " + id);
+                            }
+                            trash.add(target.getParentFile());
                         }
-                        trash[0] = target.getParentFile();
                     }
 
+                    boolean renamed = false;
                     boolean copied = false;
-                    if (source.exists() && !source.renameTo(target)) {
-                        long total = size(source);
-                        long needed = total + 64L * 1024 * 1024;
-                        if (target.getParentFile().getUsableSpace() < needed) {
-                            throw new NoSpaceException(needed - target.getParentFile().getUsableSpace());
+                    if (!alreadyMoved && source.exists()) {
+                        if (source.renameTo(target)) {
+                            renamed = true;
+                        } else {
+                            long total = size(source);
+                            long needed = total + 64L * 1024 * 1024;
+                            if (target.getParentFile().getUsableSpace() < needed) {
+                                throw new NoSpaceException(needed - target.getParentFile().getUsableSpace());
+                            }
+                            try {
+                                FileTree.copy(source, target, copiedNow -> {
+                                    if (progress != null) {
+                                        progress.update(copiedNow, total);
+                                    }
+                                });
+                            } catch (IOException | RuntimeException | Error e) {
+                                // As it was: the copy away, deleted in the background.
+                                moveToTrash(target);
+                                trash.add(target.getParentFile());
+                                throw e;
+                            }
+                            copied = true;
+                            if (progress != null) {
+                                try {
+                                    progress.update(total, total);
+                                } catch (RuntimeException | Error e) {
+                                    moveToTrash(target);
+                                    trash.add(target.getParentFile());
+                                    throw e;
+                                }
+                            }
                         }
-                        try {
-                            FileTree.copy(source, target, copiedNow -> progress.update(copiedNow, total));
-                        } catch (IOException | RuntimeException e) {
-                            // As it was: the copy away, deleted in the background.
-                            moveToTrash(target);
-                            trash[0] = target.getParentFile();
-                            throw e;
-                        }
-                        copied = true;
-                        progress.update(total, total);
                     }
 
-                    registry.setProperty(key(id, KEY_LOCATION), open ? OPEN : HIDDEN);
-                    write(registry, new File(data, REGISTRY));
+                    try {
+                        registry.setProperty(key(id, KEY_LOCATION), open ? OPEN : HIDDEN);
+                        write(registry, new File(data, REGISTRY));
+                    } catch (IOException | RuntimeException | Error e) {
+                        if (renamed) {
+                            try {
+                                if (!target.renameTo(source)) {
+                                    warn("rollback rename failed: " + id);
+                                }
+                            } catch (RuntimeException ignoredRollback) {
+                                // Never mask the original failure.
+                            }
+                        } else if (copied) {
+                            try {
+                                if (moveToTrash(target)) {
+                                    trash.add(target.getParentFile());
+                                }
+                            } catch (RuntimeException ignoredRollback) {
+                                // Never mask the original failure.
+                            }
+                        }
+                        throw e;
+                    }
                     if (copied && moveToTrash(source)) {
-                        trash[0] = source.getParentFile();
+                        trash.add(source.getParentFile());
                     }
                 }
             }
         } finally {
-            if (trash[0] != null) {
-                emptyTrash(trash[0]);
+            if (!trash.isEmpty()) {
+                emptyTrash(trash.toArray(new File[0]));
             }
+        }
+    }
+
+    private static boolean isMissingOrEmpty(File folder) {
+        if (!folder.exists()) {
+            return true;
+        }
+        if (!folder.isDirectory()) {
+            return false;
+        }
+        String[] children = folder.list();
+        return children != null && children.length == 0;
+    }
+
+    private static void warn(String message) {
+        try {
+            Log.w(TAG, message);
+        } catch (RuntimeException ignored) {
+            // Android's Log is a stub in plain JVM unit tests.
         }
     }
 
@@ -638,24 +738,26 @@ final class Games {
     // The folders moved away (`TRASH`) deleted, in the background: a game is
     // a few thousand files.
     private static void emptyTrash(File... folders) {
-        new Thread(() -> {
-            for (File folder : folders) {
-                File[] entries = folder.listFiles();
-                if (entries == null) {
-                    continue;
-                }
-                for (File entry : entries) {
-                    if (entry.getName().startsWith(TRASH)) {
-                        deleteTree(entry);
-                    }
+        new Thread(() -> emptyTrashNow(folders), "games-trash").start();
+    }
+
+    static void emptyTrashNow(File... folders) {
+        for (File folder : folders) {
+            File[] entries = folder.listFiles();
+            if (entries == null) {
+                continue;
+            }
+            for (File entry : entries) {
+                if (entry.getName().startsWith(TRASH)) {
+                    deleteTree(entry);
                 }
             }
-        }, "games-trash").start();
+        }
     }
 
     private static void deleteTree(File file) {
         if (!FileTree.delete(file)) {
-            Log.w(TAG, "not all deleted: " + file.getName());
+            warn("not all deleted: " + file.getName());
         }
     }
 
@@ -740,9 +842,7 @@ final class Games {
             writer.flush();
             out.getFD().sync();
         }
-        if (!temporary.renameTo(file)) {
-            throw new IOException("not written: " + file.getName());
-        }
+        replaceFile(temporary, file);
     }
 
     private static void writeAtomically(File file, String text) throws IOException {
@@ -751,8 +851,29 @@ final class Games {
             out.write(text.getBytes(StandardCharsets.UTF_8));
             out.getFD().sync();
         }
-        if (!temporary.renameTo(file)) {
-            throw new IOException("not written: " + file.getName());
+        replaceFile(temporary, file);
+    }
+
+    private static void replaceFile(File temporary, File file) throws IOException {
+        if (temporary.renameTo(file)) {
+            return;
         }
+        // POSIX replaces atomically above; Windows does not overwrite an
+        // existing target with File.renameTo (relevant to JVM unit tests).
+        if (file.isFile()) {
+            File backup = new File(file.getPath() + ".bak");
+            //noinspection ResultOfMethodCallIgnored
+            backup.delete();
+            if (file.renameTo(backup)) {
+                if (temporary.renameTo(file)) {
+                    //noinspection ResultOfMethodCallIgnored
+                    backup.delete();
+                    return;
+                }
+                //noinspection ResultOfMethodCallIgnored
+                backup.renameTo(file);
+            }
+        }
+        throw new IOException("not written: " + file.getName());
     }
 }
