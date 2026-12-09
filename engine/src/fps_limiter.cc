@@ -15,11 +15,19 @@ namespace {
     constexpr unsigned int kIdlePowerSaveThresholdMs = 3000;
     constexpr unsigned int kIdlePowerSaveFps = 30;
     unsigned int gLastInputActivityMs = 0;
+    bool gHasInputActivity = false;
 } // namespace
 
 void fpsLimiterNotifyInput()
 {
     gLastInputActivityMs = SDL_GetTicks();
+    gHasInputActivity = true;
+}
+
+void fpsLimiterNotifyActivity()
+{
+    gLastInputActivityMs = SDL_GetTicks();
+    gHasInputActivity = true;
 }
 
 FpsLimiter::FpsLimiter(unsigned int fps)
@@ -31,8 +39,9 @@ FpsLimiter::FpsLimiter(unsigned int fps)
 void FpsLimiter::mark()
 {
     _ticks = SDL_GetTicks();
-    if (gLastInputActivityMs == 0) {
+    if (!gHasInputActivity) {
         gLastInputActivityMs = _ticks;
+        gHasInputActivity = true;
     }
 }
 
@@ -42,7 +51,7 @@ void FpsLimiter::throttle() const
     unsigned int now = SDL_GetTicks();
     if (settings.handheld.idle_power_saver
         && targetFps > kIdlePowerSaveFps
-        && now >= gLastInputActivityMs
+        && gHasInputActivity
         && (now - gLastInputActivityMs) >= kIdlePowerSaveThresholdMs) {
         targetFps = kIdlePowerSaveFps;
     }

@@ -142,7 +142,7 @@ namespace {
         int snapList = -1;
         Object* focusedItem = nullptr;
 
-        MessageList messageList;
+        MessageList messageList = { 0, nullptr };
         bool messageListLoaded = false;
 
         BarterScreen()
@@ -423,6 +423,7 @@ namespace {
                     BarterAction action;
                     action.type = BarterActionType::MoveAllJunk;
                     action.playerSide = true;
+                    action.item = nullptr;
                     barterQueueAction(action);
                 }
                 curX = junkRect.right() + btnGap;
@@ -438,6 +439,8 @@ namespace {
             if (balTapped || (ui.interactive() && muiFocusPollUiButton(MuiFocusAction::Select))) {
                 BarterAction action;
                 action.type = BarterActionType::AutoBalanceCaps;
+                action.playerSide = false;
+                action.item = nullptr;
                 barterQueueAction(action);
             }
 
@@ -802,9 +805,8 @@ void muiBarterExit()
     }
 
     muiRemove(gBarterScreen);
-    if (gBarterScreen->messageListLoaded) {
-        messageListFree(&(gBarterScreen->messageList));
-    }
+    messageListFree(&(gBarterScreen->messageList));
+    gBarterScreen->messageListLoaded = false;
     delete gBarterScreen;
     gBarterScreen = nullptr;
 }

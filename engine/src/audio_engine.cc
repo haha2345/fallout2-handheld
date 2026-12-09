@@ -105,7 +105,21 @@ static void audioEngineMixWebBuffer(AudioEngineSoundBuffer* soundBuffer, Uint8* 
         }
         unsigned int count = soundBuffer->size - soundBuffer->pos;
         if (count > 256 * frameSize) count = 256 * frameSize;
-        if (SDL_AudioStreamPut(soundBuffer->stream, static_cast<Uint8*>(soundBuffer->data) + soundBuffer->pos, count) < 0) break;
+        int putResult;
+        if (soundBuffer->bitsPerSample == 8 && soundBuffer->channels > 0 && soundBuffer->channels <= 2) {
+            // Widen S8 to S16 before SDL_AudioStreamPut: bit-exact
+            // ((Sint16)(x * 256) / 32768.0f == x / 128.0f) and avoids SDL 2.30.0's
+            // SDL_Convert_S8_to_F32_SSE2 16-byte heap underflow bug on >= 16-sample blocks.
+            Sint16 widened[256 * 2];
+            const Sint8* src = static_cast<const Sint8*>(soundBuffer->data) + soundBuffer->pos;
+            for (unsigned int i = 0; i < count; i++) {
+                widened[i] = static_cast<Sint16>(static_cast<int>(src[i]) * 256);
+            }
+            putResult = SDL_AudioStreamPut(soundBuffer->stream, widened, static_cast<int>(count * sizeof(Sint16)));
+        } else {
+            putResult = SDL_AudioStreamPut(soundBuffer->stream, static_cast<Uint8*>(soundBuffer->data) + soundBuffer->pos, count);
+        }
+        if (putResult < 0) break;
         soundBuffer->pos += count;
         if (soundBuffer->looping && soundBuffer->pos == soundBuffer->size) soundBuffer->pos = 0;
     }
@@ -139,7 +153,16 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length)
                 }
 
                 // TODO: Make something better than frame-by-frame convertion.
-                SDL_AudioStreamPut(soundBuffer->stream, (unsigned char*)soundBuffer->data + soundBuffer->pos, srcFrameSize);
+                if (soundBuffer->bitsPerSample == 8 && soundBuffer->channels > 0 && soundBuffer->channels <= 2) {
+                    Sint16 widened[2];
+                    const Sint8* src = reinterpret_cast<const Sint8*>(soundBuffer->data) + soundBuffer->pos;
+                    for (int ch = 0; ch < soundBuffer->channels; ch++) {
+                        widened[ch] = static_cast<Sint16>(static_cast<int>(src[ch]) * 256);
+                    }
+                    SDL_AudioStreamPut(soundBuffer->stream, widened, soundBuffer->channels * static_cast<int>(sizeof(Sint16)));
+                } else {
+                    SDL_AudioStreamPut(soundBuffer->stream, (unsigned char*)soundBuffer->data + soundBuffer->pos, srcFrameSize);
+                }
                 soundBuffer->pos += srcFrameSize;
 
                 int bytesRead = SDL_AudioStreamGet(soundBuffer->stream, buffer, remaining);
@@ -255,7 +278,10 @@ int audioEngineCreateSoundBuffer(unsigned int size, int bitsPerSample, int chann
                 return -1;
             }
 
-            SDL_AudioStream* stream = SDL_NewAudioStream(bitsPerSample == 16 ? AUDIO_S16 : AUDIO_S8, channels, rate, gAudioEngineSpec.format, gAudioEngineSpec.channels, gAudioEngineSpec.freq);
+            SDL_AudioFormat streamFormat = (bitsPerSample == 16 || (bitsPerSample == 8 && channels > 0 && channels <= 2))
+                ? AUDIO_S16
+                : AUDIO_S8;
+            SDL_AudioStream* stream = SDL_NewAudioStream(streamFormat, channels, rate, gAudioEngineSpec.format, gAudioEngineSpec.channels, gAudioEngineSpec.freq);
             if (stream == nullptr) {
                 free(data);
                 return -1;

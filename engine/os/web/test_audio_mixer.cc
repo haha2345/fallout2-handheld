@@ -47,15 +47,27 @@ static void setup(int bits, int channels, int rate, const std::vector<Uint8>& da
 }
 static std::vector<float> reference(const std::vector<Uint8>& data, int bits, int channels, int rate)
 {
-    SDL_AudioStream* converter = SDL_NewAudioStream(bits == 16 ? AUDIO_S16 : AUDIO_S8, channels, rate,
+    // Widen 8-bit signed PCM to S16 (bit-exact: (x * 256) / 32768.0f == x / 128.0f)
+    // so SDL 2.30.0's SDL_Convert_S8_to_F32_SSE2 16-sample underflow/shift bug
+    // does not corrupt the reference oracle either.
+    SDL_AudioStream* converter = SDL_NewAudioStream(AUDIO_S16, channels, rate,
         AUDIO_F32SYS, 2, 48000);
     assert(converter);
     // Frame by frame: SDL2's resampler (2.30; 2.32, the web build's) drops
     // part of a big Put, while small ones convert exactly, whatever their
     // size up to the mixer's 256 frames.
     const size_t frameSize = bits / 8 * channels;
-    for (size_t pos = 0; pos < data.size(); pos += frameSize)
-        assert(SDL_AudioStreamPut(converter, data.data() + pos, frameSize) == 0);
+    for (size_t pos = 0; pos < data.size(); pos += frameSize) {
+        if (bits == 8) {
+            Sint16 widened[2];
+            const Sint8* src = reinterpret_cast<const Sint8*>(data.data() + pos);
+            for (int ch = 0; ch < channels; ch++)
+                widened[ch] = static_cast<Sint16>(static_cast<int>(src[ch]) * 256);
+            assert(SDL_AudioStreamPut(converter, widened, channels * static_cast<int>(sizeof(Sint16))) == 0);
+        } else {
+            assert(SDL_AudioStreamPut(converter, data.data() + pos, frameSize) == 0);
+        }
+    }
     assert(SDL_AudioStreamFlush(converter) == 0);
     const int available = SDL_AudioStreamAvailable(converter);
     assert(available >= 0);

@@ -11,6 +11,21 @@ int screenGetWidth() { return 960; }
 int screenGetHeight() { return 480; }
 float hudGetPixelsPerDp() { return 1; }
 void touchLogUiStaleDrop(int) {}
+SDL_Renderer* muiDrawGetRenderer() { return nullptr; }
+bool muiRadialIsOpen() { return false; }
+void muiFocusRegisterWidget(const std::string&, const MuiRect&, const std::string&) {}
+bool muiFocusIsFocused(const std::string&) { return false; }
+bool muiFocusConsumeAction(const std::string&, bool* outTriggeredTap, bool* outTriggeredLongPress)
+{
+    if (outTriggeredTap != nullptr) {
+        *outTriggeredTap = false;
+    }
+    if (outTriggeredLongPress != nullptr) {
+        *outTriggeredLongPress = false;
+    }
+    return false;
+}
+bool gamepadPressed(GamepadButton) { return false; }
 }
 using namespace fallout;
 

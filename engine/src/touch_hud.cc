@@ -2056,10 +2056,8 @@ void touchHudFree()
 
     muiRemove(&gHudScreen);
 
-    if (gMessageListLoaded) {
-        messageListFree(&gMessageList);
-        gMessageListLoaded = false;
-    }
+    messageListFree(&gMessageList);
+    gMessageListLoaded = false;
 
     gMessages.clear();
     gLogOpen = false;

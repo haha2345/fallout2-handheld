@@ -10,8 +10,11 @@
 #include <string>
 #include <unordered_map>
 
+#include "chs_font_manager.h"
+#include "cjk_charset.h"
 #include "content_config.h"
 #include "debug.h"
+#include "game_language.h"
 #include "memory.h"
 #include "platform_compat.h"
 #include "proto_types.h"
@@ -43,10 +46,180 @@ struct MessageListRepositoryState {
     int nextTemporaryMessageListId = kFirstTemporaryMessageListId;
 };
 
+enum class MessageDbcsMode {
+    None,
+    Gbk,
+    Big5,
+};
+
+struct MessageStream {
+    File* file = nullptr;
+    int pushback[4] = {};
+    int pushbackCount = 0;
+
+    int readByte()
+    {
+        if (pushbackCount > 0) {
+            return pushback[--pushbackCount];
+        }
+        int ch = fileReadChar(file);
+        return ch == -1 ? -1 : (ch & 0xFF);
+    }
+
+    void unreadByte(int ch)
+    {
+        if (ch != -1 && pushbackCount < static_cast<int>(sizeof(pushback) / sizeof(pushback[0]))) {
+            pushback[pushbackCount++] = ch & 0xFF;
+        }
+    }
+};
+
 static bool _message_find(MessageList* msg, int num, int* out_index);
 static bool _message_add(MessageList* msg, MessageListItem* new_entry);
 static bool _message_parse_number(int* out_num, const char* str);
-static int _message_load_field(File* file, char* str);
+static int _message_load_field(MessageStream* stream, char* str, MessageDbcsMode dbcsMode);
+static bool messageListLoadFromFileWithMode(MessageList* messageList, File* stream, const char* name, MessageDbcsMode dbcsMode);
+
+static bool isPathSeparator(char ch)
+{
+    return ch == '/' || ch == '\\';
+}
+
+static bool extractLanguageFromTextPath(const char* path, std::string* outLanguage)
+{
+    if (path == nullptr || outLanguage == nullptr) {
+        return false;
+    }
+
+    bool found = false;
+    const char* cursor = path;
+    while (*cursor != '\0') {
+        bool atSegmentStart = (cursor == path) || isPathSeparator(cursor[-1]);
+        if (atSegmentStart
+            && tolower(static_cast<unsigned char>(cursor[0])) == 't'
+            && tolower(static_cast<unsigned char>(cursor[1])) == 'e'
+            && tolower(static_cast<unsigned char>(cursor[2])) == 'x'
+            && tolower(static_cast<unsigned char>(cursor[3])) == 't'
+            && isPathSeparator(cursor[4])) {
+            const char* langStart = cursor + 5;
+            while (isPathSeparator(*langStart)) {
+                langStart++;
+            }
+            const char* langEnd = langStart;
+            while (*langEnd != '\0' && !isPathSeparator(*langEnd)) {
+                langEnd++;
+            }
+            if (langEnd > langStart && isPathSeparator(*langEnd)) {
+                outLanguage->assign(langStart, static_cast<size_t>(langEnd - langStart));
+                found = true;
+            }
+        }
+        cursor++;
+    }
+
+    return found;
+}
+
+static MessageDbcsMode messageDbcsModeFromActiveFont()
+{
+    if (!chsFontsActive()) {
+        return MessageDbcsMode::None;
+    }
+
+    switch (cjkEncodingFromName(chsFontEncodingName())) {
+    case CjkEncoding::Big5:
+        return MessageDbcsMode::Big5;
+    case CjkEncoding::Gbk:
+        return MessageDbcsMode::Gbk;
+    case CjkEncoding::Utf8:
+        return MessageDbcsMode::None;
+    }
+
+    return MessageDbcsMode::None;
+}
+
+static MessageDbcsMode messageDbcsModeForLanguage(const char* language)
+{
+    if (language == nullptr || language[0] == '\0') {
+        return MessageDbcsMode::None;
+    }
+
+    if (chsFontsActive() && cjkEncodingFromName(chsFontEncodingName()) == CjkEncoding::Utf8) {
+        return MessageDbcsMode::None;
+    }
+
+    if (gameLanguageIsTraditionalChinese(language)) {
+        return MessageDbcsMode::Big5;
+    }
+
+    if (gameLanguageIsChinese(language)) {
+        return MessageDbcsMode::Gbk;
+    }
+
+    return MessageDbcsMode::None;
+}
+
+static MessageDbcsMode messageDbcsModeForPath(const char* name)
+{
+    std::string language;
+    if (extractLanguageFromTextPath(name, &language)) {
+        return messageDbcsModeForLanguage(language.c_str());
+    }
+
+    if (chsFontsActive()) {
+        return messageDbcsModeFromActiveFont();
+    }
+
+    return messageDbcsModeForLanguage(settings.system.language.c_str());
+}
+
+static bool isMessageDbcsLeadByte(int ch, MessageDbcsMode dbcsMode)
+{
+    return dbcsMode != MessageDbcsMode::None && ch >= 0x81 && ch <= 0xFE;
+}
+
+static bool isMessageDbcsTrailByte(int ch, MessageDbcsMode dbcsMode)
+{
+    if (ch < 0) {
+        return false;
+    }
+
+    if (dbcsMode == MessageDbcsMode::Big5) {
+        return (ch >= 0x40 && ch <= 0x7E) || (ch >= 0xA1 && ch <= 0xFE);
+    }
+
+    if (dbcsMode == MessageDbcsMode::Gbk) {
+        return ch >= 0x40 && ch <= 0xFE && ch != 0x7F;
+    }
+
+    return false;
+}
+
+static bool consumeUtf8Bom(MessageStream* stream)
+{
+    int b0 = stream->readByte();
+    if (b0 != 0xEF) {
+        stream->unreadByte(b0);
+        return false;
+    }
+
+    int b1 = stream->readByte();
+    if (b1 != 0xBB) {
+        stream->unreadByte(b1);
+        stream->unreadByte(b0);
+        return false;
+    }
+
+    int b2 = stream->readByte();
+    if (b2 != 0xBF) {
+        stream->unreadByte(b2);
+        stream->unreadByte(b1);
+        stream->unreadByte(b0);
+        return false;
+    }
+
+    return true;
+}
 
 static MessageList* messageListRepositoryLoad(const char* path);
 
@@ -224,7 +397,7 @@ bool messageListLoadInLanguage(MessageList* messageList, const char* path, const
         return false;
     }
 
-    if (path == nullptr) {
+    if (path == nullptr || language == nullptr) {
         return false;
     }
 
@@ -247,7 +420,8 @@ bool messageListLoadInLanguage(MessageList* messageList, const char* path, const
         return false;
     }
 
-    if (!messageListLoadFromFile(messageList, file_ptr, localized_path)) {
+    MessageDbcsMode primaryMode = isEnglish ? MessageDbcsMode::None : messageDbcsModeForLanguage(language);
+    if (!messageListLoadFromFileWithMode(messageList, file_ptr, localized_path, primaryMode)) {
         return false;
     }
 
@@ -260,7 +434,7 @@ bool messageListLoadInLanguage(MessageList* messageList, const char* path, const
             MessageList fallback;
             messageListInit(&fallback);
             bool success = true;
-            if (messageListLoadFromFile(&fallback, file_ptr, localized_path)) {
+            if (messageListLoadFromFileWithMode(&fallback, file_ptr, localized_path, MessageDbcsMode::None)) {
                 for (int index = 0; index < fallback.entries_num; index++) {
                     MessageListItem* entry = &fallback.entries[index];
                     int localizedIndex;
@@ -283,6 +457,11 @@ bool messageListLoadInLanguage(MessageList* messageList, const char* path, const
 // in the errors.
 bool messageListLoadFromFile(MessageList* messageList, File* stream, const char* name)
 {
+    return messageListLoadFromFileWithMode(messageList, stream, name, messageDbcsModeForPath(name));
+}
+
+static bool messageListLoadFromFileWithMode(MessageList* messageList, File* stream, const char* name, MessageDbcsMode dbcsMode)
+{
     File* file_ptr = stream;
     const char* localized_path = name;
     char num[MESSAGE_LIST_ITEM_FIELD_MAX_SIZE];
@@ -299,22 +478,28 @@ bool messageListLoadFromFile(MessageList* messageList, File* stream, const char*
         return false;
     }
 
+    MessageStream messageStream;
+    messageStream.file = file_ptr;
+    if (consumeUtf8Bom(&messageStream)) {
+        dbcsMode = MessageDbcsMode::None;
+    }
+
     entry.num = 0;
     entry.audio = audio;
     entry.text = text;
 
     while (1) {
-        rc = _message_load_field(file_ptr, num);
+        rc = _message_load_field(&messageStream, num, dbcsMode);
         if (rc != 0) {
             break;
         }
 
-        if (_message_load_field(file_ptr, audio) != 0) {
+        if (_message_load_field(&messageStream, audio, dbcsMode) != 0) {
             debugPrint("\nError loading audio field.\n", localized_path);
             goto err;
         }
 
-        if (_message_load_field(file_ptr, text) != 0) {
+        if (_message_load_field(&messageStream, text, dbcsMode) != 0) {
             debugPrint("\nError loading text field.\n", localized_path);
             goto err;
         }
@@ -531,7 +716,7 @@ static bool _message_parse_number(int* out_num, const char* str)
 // 4 - limit exceeded (> `MESSAGE_LIST_ITEM_FIELD_MAX_SIZE`)
 //
 // 0x484FB4 message_load_field
-static int _message_load_field(File* file, char* str)
+static int _message_load_field(MessageStream* stream, char* str, MessageDbcsMode dbcsMode)
 {
     int ch;
     int len;
@@ -539,9 +724,21 @@ static int _message_load_field(File* file, char* str)
     len = 0;
 
     while (1) {
-        ch = fileReadChar(file);
+        ch = stream->readByte();
         if (ch == -1) {
             return 1;
+        }
+
+        if (isMessageDbcsLeadByte(ch, dbcsMode)) {
+            int trail = stream->readByte();
+            if (trail == -1) {
+                return 1;
+            }
+            if (isMessageDbcsTrailByte(trail, dbcsMode)) {
+                continue;
+            }
+            stream->unreadByte(trail);
+            continue;
         }
 
         if (ch == '}') {
@@ -555,11 +752,37 @@ static int _message_load_field(File* file, char* str)
     }
 
     while (1) {
-        ch = fileReadChar(file);
+        ch = stream->readByte();
 
         if (ch == -1) {
             debugPrint("\nError reading message file - EOF reached.\n");
             return 3;
+        }
+
+        if (isMessageDbcsLeadByte(ch, dbcsMode)) {
+            int trail = stream->readByte();
+            if (trail == -1) {
+                debugPrint("\nError reading message file - EOF reached.\n");
+                return 3;
+            }
+            if (isMessageDbcsTrailByte(trail, dbcsMode)) {
+                if (len + 2 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
+                    debugPrint("\nError reading message file - text exceeds limit.\n");
+                    return 4;
+                }
+                *(str + len) = static_cast<char>(ch);
+                *(str + len + 1) = static_cast<char>(trail);
+                len += 2;
+                continue;
+            }
+            stream->unreadByte(trail);
+            if (len + 1 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
+                debugPrint("\nError reading message file - text exceeds limit.\n");
+                return 4;
+            }
+            *(str + len) = static_cast<char>(ch);
+            len++;
+            continue;
         }
 
         if (ch == '}') {
@@ -568,13 +791,12 @@ static int _message_load_field(File* file, char* str)
         }
 
         if (ch != '\n') {
-            *(str + len) = ch;
-            len++;
-
-            if (len >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
+            if (len + 1 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
                 debugPrint("\nError reading message file - text exceeds limit.\n");
                 return 4;
             }
+            *(str + len) = static_cast<char>(ch);
+            len++;
         }
     }
 
@@ -854,6 +1076,7 @@ static MessageList* messageListRepositoryLoad(const char* path)
     }
 
     if (!messageListLoad(messageList, path)) {
+        messageListFree(messageList);
         delete messageList;
         return nullptr;
     }

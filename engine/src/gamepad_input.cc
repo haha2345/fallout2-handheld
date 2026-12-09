@@ -48,6 +48,7 @@ namespace {
 
     std::array<bool, kButtonCount> gRawPhysDown {};
     std::array<bool, kButtonCount> gPrevRawPhysDown {};
+    std::array<bool, kButtonCount> gSuppressedPhysUntilRelease {};
     bool gListeningForRebind = false;
     GamepadButton gCapturedRebindButton = GamepadButton::Count;
 
@@ -141,6 +142,41 @@ namespace {
     {
         int idx = btnIndex(btn);
         return idx >= 0 && idx < kButtonCount;
+    }
+
+    bool isDpadButton(GamepadButton btn)
+    {
+        return btn == GamepadButton::DPadUp
+            || btn == GamepadButton::DPadDown
+            || btn == GamepadButton::DPadLeft
+            || btn == GamepadButton::DPadRight;
+    }
+
+    bool isRebindableButton(GamepadButton btn)
+    {
+        return isValidButton(btn) && !isDpadButton(btn);
+    }
+
+    GamepadButton mapSdlButton(Uint8 sdlButton);
+
+    void suppressCurrentlyHeldPhysicalButtons()
+    {
+        for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
+            if (gSdlButtonDown[b]) {
+                GamepadButton mapped = mapSdlButton(static_cast<Uint8>(b));
+                if (isValidButton(mapped)) {
+                    gSuppressedPhysUntilRelease[btnIndex(mapped)] = true;
+                }
+            }
+        }
+        for (int phys = 0; phys < kButtonCount; phys++) {
+            if (gKeyButtonDown[phys] || gLatchedPress[phys]) {
+                gSuppressedPhysUntilRelease[phys] = true;
+            }
+        }
+        if (gAcBackButtonDown) {
+            gSuppressedPhysUntilRelease[btnIndex(GamepadButton::B)] = true;
+        }
     }
 
     GamepadButton mapSdlButton(Uint8 sdlButton)
@@ -350,6 +386,7 @@ namespace {
         gNextRepeatMs.fill(0);
         gRawPhysDown.fill(false);
         gPrevRawPhysDown.fill(false);
+        gSuppressedPhysUntilRelease.fill(false);
     }
 
     void resetAllStates()
@@ -433,6 +470,11 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
             if (isValidButton(mapped)) {
                 gLatchedPress[btnIndex(mapped)] = true;
             }
+        } else {
+            GamepadButton mapped = mapSdlButton(event->cbutton.button);
+            if (isValidButton(mapped)) {
+                gSuppressedPhysUntilRelease[btnIndex(mapped)] = false;
+            }
         }
         return true;
     }
@@ -503,6 +545,7 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
                     return false;
                 }
                 gAcBackButtonDown = false;
+                gSuppressedPhysUntilRelease[btnIndex(GamepadButton::B)] = false;
                 return true;
             }
         }
@@ -513,6 +556,8 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
             if (event->key.repeat == 0) {
                 gLatchedPress[btnIndex(mapped)] = true;
             }
+        } else {
+            gSuppressedPhysUntilRelease[btnIndex(mapped)] = false;
         }
         return true;
     }
@@ -548,9 +593,18 @@ void gamepadUpdateFrame(unsigned int nowMs)
     for (int phys = 0; phys < kButtonCount; phys++) {
         bool downNow = physDown[phys] || gLatchedPress[phys];
         gLatchedPress[phys] = false;
-        if (gListeningForRebind && downNow && !gPrevRawPhysDown[phys]) {
-            // Allow rebinding non-DPad buttons (or any button except DPad navigation if desired; allow all buttons!).
-            gCapturedRebindButton = static_cast<GamepadButton>(phys);
+        if (!downNow) {
+            gSuppressedPhysUntilRelease[phys] = false;
+        }
+        GamepadButton physBtn = static_cast<GamepadButton>(phys);
+        if (gListeningForRebind
+            && !isValidButton(gCapturedRebindButton)
+            && downNow
+            && !gPrevRawPhysDown[phys]
+            && isRebindableButton(physBtn)) {
+            // Ignore D-Pad directions so UI navigation cannot be accidentally
+            // rebound onto invisible/unlisted rows.
+            gCapturedRebindButton = physBtn;
         }
         gRawPhysDown[phys] = downNow;
         gPrevRawPhysDown[phys] = downNow;
@@ -569,7 +623,9 @@ void gamepadUpdateFrame(unsigned int nowMs)
 
     for (int i = 0; i < kButtonCount; i++) {
         int phys = gPhysForAction[i];
-        bool effectiveDown = (phys >= 0 && phys < kButtonCount) ? gRawPhysDown[phys] : false;
+        bool effectiveDown = (phys >= 0 && phys < kButtonCount)
+            ? (gRawPhysDown[phys] && !gSuppressedPhysUntilRelease[phys])
+            : false;
 
         gCurrentDown[i] = effectiveDown;
         gJustPressed[i] = effectiveDown && !gPrevDown[i];
@@ -753,7 +809,7 @@ GamepadButton gamepadGetBoundPhysical(GamepadButton logicalAction)
 void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton physicalBtn)
 {
     syncCustomRemapTable();
-    if (!isValidButton(logicalAction) || !isValidButton(physicalBtn)) {
+    if (!isRebindableButton(logicalAction) || !isRebindableButton(physicalBtn)) {
         return;
     }
     int targetAction = btnIndex(logicalAction);
@@ -801,6 +857,9 @@ bool gamepadRawPhysicalPressed(GamepadButton physicalBtn)
 
 void gamepadSetListeningForRebind(bool listening)
 {
+    if (gListeningForRebind && !listening) {
+        suppressCurrentlyHeldPhysicalButtons();
+    }
     gListeningForRebind = listening;
     gCapturedRebindButton = GamepadButton::Count;
 }
@@ -814,6 +873,7 @@ GamepadButton gamepadPollRebindCapturedButton()
 {
     GamepadButton captured = gCapturedRebindButton;
     if (isValidButton(captured)) {
+        suppressCurrentlyHeldPhysicalButtons();
         gCapturedRebindButton = GamepadButton::Count;
         gListeningForRebind = false;
     }

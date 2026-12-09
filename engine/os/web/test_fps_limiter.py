@@ -18,11 +18,16 @@ class FrameYieldTest(unittest.TestCase):
             (directory / 'SDL.h').write_text('''#pragma once
 #include <cstdint>
 using Uint64 = uint64_t;
+struct SDL_Window;
+struct SDL_Surface;
+struct SDL_Renderer;
+struct SDL_Texture;
 unsigned int SDL_GetTicks();
 void SDL_Delay(unsigned int);
 ''')
             (directory / 'emscripten.h').write_text('void emscripten_sleep(unsigned int);\n')
             (directory / 'check.cc').write_text('''#include "fps_limiter.h"
+#include "settings.h"
 #include <initializer_list>
 static unsigned int ticks;
 static int delays, yields;
@@ -30,11 +35,15 @@ static unsigned int slept;
 unsigned int SDL_GetTicks() { return ticks; }
 void SDL_Delay(unsigned int ms) { ++delays; slept = ms; }
 void emscripten_sleep(unsigned int ms) { ++yields; slept = ms; }
-namespace fallout { void perfMonitorSleep(unsigned int) {} }
+namespace fallout {
+Settings settings;
+void perfMonitorSleep(unsigned int) {}
+}
 int main() {
     fallout::FpsLimiter limiter(60);
     for (unsigned int duration : {5u, 16u, 25u, 100u}) {
         ticks = 0; delays = yields = 0; slept = 999;
+        fallout::fpsLimiterNotifyInput();
         limiter.mark();
         ticks = duration;
         limiter.throttle();
@@ -48,6 +57,20 @@ int main() {
 #endif
         }
     }
+    // Idle power-saving drops to 30 FPS (33ms) after 3s without activity,
+    // and fpsLimiterNotifyActivity() restores full 60 FPS (16ms).
+    fallout::settings.handheld.idle_power_saver = true;
+    ticks = 4000; delays = yields = 0; slept = 999;
+    limiter.mark();
+    ticks = 4010;
+    limiter.throttle();
+    if (delays != 1 || yields != 0 || slept != 23) return 4;
+    fallout::fpsLimiterNotifyActivity();
+    delays = yields = 0; slept = 999;
+    limiter.mark();
+    ticks = 4020;
+    limiter.throttle();
+    if (delays != 1 || yields != 0 || slept != 6) return 5;
     return 0;
 }
 ''')

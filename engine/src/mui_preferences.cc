@@ -715,6 +715,7 @@ namespace {
         // Choice: labels (OPTIONS.MSG, or ce.msg with `optionsFromCe`, or `customOptions`).
         std::vector<int> options;
         bool optionsFromCe = false;
+        std::vector<const char*> optionFallbacks = {};
         std::vector<const char*> customOptions;
         // Slider range and its value as text.
         float minValue = 0.0f;
@@ -957,6 +958,7 @@ namespace {
             Row row { Section::Display, RowKind::Choice, kTextMapFilter, "Map smoothing", Origin::Port };
             row.options = { kTextFilterNearest, kTextFilterLinear, kTextFilterSharp };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Pixels", "Smooth", "Sharp" };
             row.get = [](const Values& values) { return static_cast<float>(values.mapFilter); };
             row.set = [](Values& values, float value) { values.mapFilter = static_cast<int>(value); };
             rows.push_back(row);
@@ -967,6 +969,7 @@ namespace {
             Row row { Section::Display, RowKind::Choice, kTextFont, "Font", Origin::Port, kTextFontNote, "Classic: the game's dialog font redrawn" };
             row.options = { kTextFontClassic, kTextFontModern };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Classic", "Modern" };
             row.get = [](const Values& values) { return static_cast<float>(values.font); };
             row.set = [](Values& values, float value) { values.font = static_cast<int>(value); };
             rows.push_back(row);
@@ -1003,6 +1006,7 @@ namespace {
             Row row { Section::Display, RowKind::Choice, kTextWindows, "Game screens", Origin::Port, kTextWindowsNote, "Auto: windows where there is room to spare" };
             row.options = { kTextWindowsAuto, kTextWindowsNever, kTextWindowsAlways };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Auto", "Full screen", "Windows" };
             row.get = [](const Values& values) { return static_cast<float>(values.windows); };
             row.set = [](Values& values, float value) { values.windows = static_cast<int>(value); };
             rows.push_back(row);
@@ -1024,6 +1028,7 @@ namespace {
             Row row { Section::Display, RowKind::Choice, kTextLayout, "Screen layouts", Origin::Port, kTextLayoutNote, "Auto: by the screen's room and shape" };
             row.options = { kTextWindowsAuto, kTextLayoutPhone, kTextLayoutTablet };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Auto", "Phone", "Tablet" };
             row.get = [](const Values& values) { return static_cast<float>(values.layout); };
             row.set = [](Values& values, float value) { values.layout = static_cast<int>(value); };
             rows.push_back(row);
@@ -1041,6 +1046,7 @@ namespace {
             Row row { Section::HandheldControls, RowKind::Choice, 1445, "Button Prompt Icons", Origin::Port };
             row.options = { 1454, 1455 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Xbox Style", "Switch Style" };
             row.get = [](const Values& values) { return static_cast<float>(values.buttonStyle); };
             row.set = [](Values& values, float value) { values.buttonStyle = static_cast<int>(value); };
             rows.push_back(row);
@@ -1049,6 +1055,7 @@ namespace {
             Row row { Section::HandheldControls, RowKind::Choice, 1446, "Exploration Steer Mode", Origin::Port };
             row.options = { 1318, 1319 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Direct Move", "Hex Cursor" };
             row.get = [](const Values& values) { return static_cast<float>(values.steerMode); };
             row.set = [](Values& values, float value) { values.steerMode = static_cast<int>(value); };
             rows.push_back(row);
@@ -1119,6 +1126,7 @@ namespace {
             Row row { Section::HandheldDisplay, RowKind::Choice, kTextFont, "Font", Origin::Port, kTextFontNote, "Classic: the game's dialog font redrawn" };
             row.options = { kTextFontClassic, kTextFontModern };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Classic", "Modern" };
             row.get = [](const Values& values) { return static_cast<float>(values.font); };
             row.set = [](Values& values, float value) { values.font = static_cast<int>(value); };
             rows.push_back(row);
@@ -1128,6 +1136,7 @@ namespace {
             Row row { Section::HandheldDisplay, RowKind::Choice, 1530, "Dialog Font Tier", Origin::Port };
             row.options = { 1531, 1532, 1533 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Standard", "Large", "Extra Large" };
             row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.dialogFontTier, 0, 2)); };
             row.set = [](Values& values, float value) { values.dialogFontTier = static_cast<int>(value); };
             rows.push_back(row);
@@ -1138,6 +1147,7 @@ namespace {
             Row row { Section::HandheldDisplay, RowKind::Choice, 1537, "Minimap Size", Origin::Port };
             row.options = { 1538, 1539, 1540 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Small", "Medium", "Large" };
             row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.hudMinimapSize, 0, 2)); };
             row.set = [](Values& values, float value) { values.hudMinimapSize = static_cast<int>(value); };
             rows.push_back(row);
@@ -1158,6 +1168,7 @@ namespace {
             Row row { Section::HandheldCombat, RowKind::Choice, 1342, "Health Bars", Origin::Port };
             row.options = { 1456, 1457, 1458 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Off", "Bars Only", "Bars + Numbers" };
             row.get = [](const Values& values) { return static_cast<float>(values.healthBars); };
             row.set = [](Values& values, float value) { values.healthBars = static_cast<int>(value); };
             rows.push_back(row);
@@ -1169,6 +1180,7 @@ namespace {
             Row row { Section::HandheldCombat, RowKind::Choice, 1518, "Auto-Combat Style", Origin::Port };
             row.options = { 1519, 1520, 1521, 1522 };
             row.optionsFromCe = true;
+            row.optionFallbacks = { "Balanced", "Aggressive", "Ranged", "Auto-Heal" };
             row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.combatAutoStyle, 0, 3)); };
             row.set = [](Values& values, float value) { values.combatAutoStyle = static_cast<int>(value); };
             rows.push_back(row);
@@ -1292,10 +1304,16 @@ namespace {
             return U"?";
         }
 
+        if (index < 0 || index >= static_cast<int>(row.options.size())) {
+            return U"?";
+        }
+
         int id = row.options[index];
         if (row.optionsFromCe) {
-            static const char* const kFallbacks[] = { "Pixels", "Smooth", "Sharp" };
-            return muiDecodeGameText(muiText(id, kFallbacks[std::min(index, 2)]));
+            const char* fallback = (index < static_cast<int>(row.optionFallbacks.size()) && row.optionFallbacks[index] != nullptr)
+                ? row.optionFallbacks[index]
+                : "?";
+            return muiDecodeGameText(muiText(id, fallback));
         }
 
         MessageListItem item;

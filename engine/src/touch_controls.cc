@@ -161,6 +161,7 @@ static Object* touchControlsFindItemNear(int x, int y);
 static Object* touchControlsFindEnemyNear(int x, int y, int tile);
 static bool touchControlsObjectExists(Object* object);
 static void touchControlsPerform(TouchAction action, int tile, Object* target);
+static void touchControlsSetPendingSelection(TouchAction action, Object* target, int tile, bool inCombat);
 static void touchControlsClearSelection();
 static bool radialMenuOpen(int x, int y);
 static bool radialMenuOpenItems(const GameMouseActionMenuItem* items, int itemsLength, int x, int y);
@@ -203,10 +204,13 @@ static int gPanPrevY = 0;
 // Long press gesture over the map (its further events belong to us).
 static bool gLongPressActive = false;
 
-// Combat selection waiting for confirmation (second tap).
+// Combat selection (or non-combat walk confirm) waiting for confirmation (second tap).
 static TouchAction gPendingAction = TOUCH_ACTION_NONE;
 static Object* gPendingTarget = nullptr;
 static int gPendingTile = -1;
+static Map gPendingMap = MAP_INVALID;
+static MapElevation gPendingElevation = ELEVATION_INVALID;
+static bool gPendingInCombat = false;
 
 static RadialMenu gRadialMenu;
 
@@ -647,11 +651,24 @@ static void touchControlsSetGameMouseMode(GameMouseMode mode)
     }
 }
 
+static void touchControlsSetPendingSelection(TouchAction action, Object* target, int tile, bool inCombat)
+{
+    gPendingAction = action;
+    gPendingTarget = target;
+    gPendingTile = tile;
+    gPendingMap = mapGetCurrentMap();
+    gPendingElevation = gElevation;
+    gPendingInCombat = inCombat;
+}
+
 static void touchControlsClearSelection()
 {
     gPendingAction = TOUCH_ACTION_NONE;
     gPendingTarget = nullptr;
     gPendingTile = -1;
+    gPendingMap = MAP_INVALID;
+    gPendingElevation = ELEVATION_INVALID;
+    gPendingInCombat = false;
     mapHintsClearSelection();
 }
 
@@ -779,7 +796,10 @@ static void touchControlsHandleTap(int x, int y)
 
     if (!isInCombat()) {
         if (settings.handheld.touch_walk_confirm && action == TOUCH_ACTION_MOVE) {
-            bool confirmed = gPendingAction == TOUCH_ACTION_MOVE
+            bool confirmed = !gPendingInCombat
+                && gPendingAction == TOUCH_ACTION_MOVE
+                && gPendingMap == mapGetCurrentMap()
+                && gPendingElevation == gElevation
                 && tileIsValid(gPendingTile)
                 && tileDistanceBetween(tile, gPendingTile) <= 1;
             if (confirmed) {
@@ -788,9 +808,11 @@ static void touchControlsHandleTap(int x, int y)
                 touchControlsPerform(TOUCH_ACTION_MOVE, targetTile, nullptr);
                 return;
             }
-            gPendingAction = TOUCH_ACTION_MOVE;
-            gPendingTarget = nullptr;
-            gPendingTile = tile;
+            if (!tileIsValid(tile)) {
+                touchControlsClearSelection();
+                return;
+            }
+            touchControlsSetPendingSelection(TOUCH_ACTION_MOVE, nullptr, tile, false);
             touchControlsSetGameMouseMode(GAME_MOUSE_MODE_MOVE);
             mapHintsSetMoveTile(tile);
             return;
@@ -802,7 +824,10 @@ static void touchControlsHandleTap(int x, int y)
 
     // In combat actions cost action points, so the first tap only selects
     // (hit chance or move cost shows up) and the second one confirms.
-    bool confirmed = action != TOUCH_ACTION_NONE
+    bool confirmed = gPendingInCombat
+        && gPendingMap == mapGetCurrentMap()
+        && gPendingElevation == gElevation
+        && action != TOUCH_ACTION_NONE
         && action == gPendingAction
         && (action == TOUCH_ACTION_MOVE ? tile == gPendingTile : target == gPendingTarget);
 
@@ -817,9 +842,7 @@ static void touchControlsHandleTap(int x, int y)
         return;
     }
 
-    gPendingAction = action;
-    gPendingTarget = target;
-    gPendingTile = tile;
+    touchControlsSetPendingSelection(action, target, tile, true);
 
     // Game mouse mode stays the game's targeting state (combat outlines of
     // critters in sight, cursor mode for scripts); nothing is drawn for it.
@@ -2055,9 +2078,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
                     gGamepadCursorTile = hinted->tile;
                     gGamepadCursorInitialized = true;
                 }
-                gPendingAction = TOUCH_ACTION_ATTACK;
-                gPendingTarget = hinted;
-                gPendingTile = hinted->tile;
+                touchControlsSetPendingSelection(TOUCH_ACTION_ATTACK, hinted, hinted->tile, true);
             }
         }
     } else {
@@ -2262,6 +2283,9 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
     if (!combatMode && settings.handheld.steer_mode == 0) {
         // Mode A: Smooth Step-Chain Direct Mode.
         if (stickMag >= kGamepadDirectThreshold) {
+            if (gPendingAction != TOUCH_ACTION_NONE) {
+                touchControlsClearSelection();
+            }
             // Take over immediately if dude was on a touch-initiated long walk.
             if (!gSteerMoveActive && animationIsBusy(gDude) != 0) {
                 reg_anim_clear(gDude);
@@ -2350,9 +2374,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
                 if (gGamepadSnappedTarget != nullptr) {
                     Object* targetPtr = nullptr;
                     TouchAction action = touchControlsGetActionFor(gGamepadSnappedTarget, &targetPtr);
-                    gPendingAction = action;
-                    gPendingTarget = targetPtr;
-                    gPendingTile = gGamepadSnappedTarget->tile;
+                    touchControlsSetPendingSelection(action, targetPtr, gGamepadSnappedTarget->tile, true);
                     if (action == TOUCH_ACTION_ATTACK) {
                         touchControlsSetGameMouseMode(GAME_MOUSE_MODE_CROSSHAIR);
                         mapHintsSetAttackTarget(targetPtr);
@@ -2361,9 +2383,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
                         mapHintsSetUseTarget(targetPtr);
                     }
                 } else if (tileIsValid(newTile)) {
-                    gPendingAction = TOUCH_ACTION_MOVE;
-                    gPendingTarget = nullptr;
-                    gPendingTile = newTile;
+                    touchControlsSetPendingSelection(TOUCH_ACTION_MOVE, nullptr, newTile, true);
                     touchControlsSetGameMouseMode(GAME_MOUSE_MODE_MOVE);
                     mapHintsSetMoveTile(newTile);
                 }

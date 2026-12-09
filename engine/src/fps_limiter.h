@@ -14,8 +14,10 @@ private:
     unsigned int _ticks;
 };
 
-// Marks recent user input activity so smart idle power-saving keeps full 60 FPS.
+// Marks recent user input or active gameplay/animation progress so smart idle
+// power-saving keeps full 60 FPS during active travel or transitions.
 void fpsLimiterNotifyInput();
+void fpsLimiterNotifyActivity();
 
 } // namespace fallout
 

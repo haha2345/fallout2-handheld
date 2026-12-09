@@ -589,7 +589,7 @@ static bool wmGameTimeIncrement(int ticksToAdd);
 static int wmGrabTileWalkMask(int tileIdx);
 static bool wmWorldPosInvalid(int x, int y);
 static void wmPartyInitWalking(int x, int y);
-static bool wmTravelTickDue(unsigned int now);
+static unsigned int wmTravelTicksDue(unsigned int now);
 static void wmPartyWalkingStep();
 static void wmInterfaceScrollTabsStart(int delta);
 static void wmInterfaceScrollTabsStop();
@@ -3476,7 +3476,16 @@ static unsigned int wmHandheldSpeedDivisor()
 // encounter's map loads, the game quits).
 static bool wmTravelUpdate(unsigned int now, int stopX, int stopY, unsigned int* partyHealTimePtr)
 {
-    if (wmGenData.isWalking && wmTravelTickDue(now)) {
+    if (!wmGenData.isWalking) {
+        return false;
+    }
+
+    // Keep full 60 FPS during active worldmap travel so idle power saving
+    // never halves travel pace after 3 seconds without touch/gamepad input.
+    fpsLimiterNotifyActivity();
+
+    unsigned int ticksDue = wmTravelTicksDue(now);
+    for (unsigned int tick = 0; tick < ticksDue && wmGenData.isWalking; tick++) {
         wmPartyWalkingStep();
 
         if (wmGenData.isInCar) {
@@ -5043,25 +5052,29 @@ static void wmPartyInitWalking(int x, int y)
     }
 }
 
-static bool wmTravelTickDue(unsigned int now)
+static unsigned int wmTravelTicksDue(unsigned int now)
 {
+    unsigned int speed = wmHandheldSpeedDivisor();
     if (worldmapTravelDelay == 0) {
-        return true;
+        return speed;
     }
 
-    unsigned int effectiveDelay = std::max<unsigned int>(1, worldmapTravelDelay / wmHandheldSpeedDivisor());
-
-    if (getTicksBetween(now, wmLastTravelTick) < effectiveDelay) {
-        return false;
+    unsigned int effectiveDelay = std::max<unsigned int>(1, static_cast<unsigned int>(worldmapTravelDelay) / speed);
+    unsigned int elapsed = getTicksBetween(now, wmLastTravelTick);
+    if (elapsed < effectiveDelay) {
+        return 0;
     }
 
-    wmLastTravelTick += effectiveDelay;
-    if (getTicksBetween(now, wmLastTravelTick) >= effectiveDelay) {
-        // Drop accumulated ticks after a stall instead of advancing in bursts.
+    unsigned int maxCatchup = speed * 4;
+    unsigned int due = elapsed / effectiveDelay;
+    if (due > maxCatchup) {
+        // After a long stall, cap catch-up bursts and resync the tick baseline.
         wmLastTravelTick = now;
+        return maxCatchup;
     }
 
-    return true;
+    wmLastTravelTick += due * effectiveDelay;
+    return due;
 }
 
 // 0x4C1F90 wmPartyWalkingStep
@@ -7882,6 +7895,7 @@ void wmBlinkRndEncounterIcon(bool special)
             return;
         }
 
+        fpsLimiterNotifyActivity();
         renderPresent();
         inputBlockForTocks(std::max<unsigned int>(60, 200 / wmHandheldSpeedDivisor()));
     }

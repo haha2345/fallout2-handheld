@@ -24,6 +24,7 @@
 #include "mui_skin.h"
 #include "object.h"
 #include "player_commands.h"
+#include "settings.h"
 #include "svga.h"
 #include "tactical_view.h"
 #include "tile.h"
@@ -45,6 +46,9 @@ namespace {
     Object* gAttackTarget = nullptr;
     Object* gUseTarget = nullptr;
     int gMoveTile = -1;
+    Map gMoveTileMap = MAP_INVALID;
+    MapElevation gMoveTileElevation = ELEVATION_INVALID;
+    bool gMoveTileCombatOnly = false;
     int gDestination = -1;
 
     // Object dude interacts with, outlined green (the game's outline) until
@@ -398,9 +402,28 @@ namespace {
             return;
         }
 
-        // Selection is for combat only.
+        // Attack/use selection is for combat only; non-combat touch walk
+        // confirmation keeps `gMoveTile` until confirmed, cancelled, reached,
+        // or the map/elevation/setting changes.
         if (!isInCombat()) {
-            mapHintsClearSelection();
+            setAttackTarget(nullptr);
+            gUseTarget = nullptr;
+            if (!settings.handheld.touch_walk_confirm
+                || gMoveTileCombatOnly
+                || (gMoveTile != -1
+                    && (!tileIsValid(gMoveTile)
+                        || gMoveTile == gDude->tile
+                        || gMoveTileMap != mapGetCurrentMap()
+                        || gMoveTileElevation != gElevation))) {
+                gMoveTile = -1;
+                gMoveTileMap = MAP_INVALID;
+                gMoveTileElevation = ELEVATION_INVALID;
+                gMoveTileCombatOnly = false;
+            }
+        } else if (gMoveTile != -1 && !gMoveTileCombatOnly) {
+            gMoveTile = -1;
+            gMoveTileMap = MAP_INVALID;
+            gMoveTileElevation = ELEVATION_INVALID;
         }
 
         if (gAttackTarget != nullptr && (!objectExists(gAttackTarget) || critterIsDead(gAttackTarget))) {
@@ -427,13 +450,21 @@ namespace {
         const MuiTheme& theme = muiTheme();
         float scale = ui.screenRect().w / screenGetWidth();
 
+        const bool inCombat = isInCombat();
         bool reachable = false;
         if (gMoveTile != -1) {
-            int actionPoints = gDude->data.critter.combat.ap;
-            if (gMoveCost.tile != gMoveTile || gMoveCost.from != gDude->tile || gMoveCost.actionPoints != actionPoints) {
-                gMoveCost = { gMoveTile, gDude->tile, actionPoints, playerGetMoveCost(gMoveTile) };
+            if (inCombat) {
+                int actionPoints = gDude->data.critter.combat.ap;
+                if (gMoveCost.tile != gMoveTile || gMoveCost.from != gDude->tile || gMoveCost.actionPoints != actionPoints) {
+                    gMoveCost = { gMoveTile, gDude->tile, actionPoints, playerGetMoveCost(gMoveTile) };
+                }
+                reachable = gMoveCost.cost != -1 && gMoveCost.cost <= actionPoints;
+            } else {
+                if (gMoveCost.tile != gMoveTile || gMoveCost.from != gDude->tile || gMoveCost.actionPoints != -1) {
+                    gMoveCost = { gMoveTile, gDude->tile, -1, playerGetMoveCost(gMoveTile) };
+                }
+                reachable = gMoveCost.cost != -1;
             }
-            reachable = gMoveCost.cost != -1 && gMoveCost.cost <= actionPoints;
         }
 
         // On the ground, in one draw: the tactical view, the tiles dude
@@ -454,11 +485,12 @@ namespace {
 
         if (gMoveTile != -1) {
             // Cost inside the tile, over what stands there, rendered as a high-contrast capsule.
+            // Outside combat (`touch_walk_confirm`), only show blocked marker and never stale AP.
             SDL_FPoint center;
             if (tileCenter(gMoveTile, scale, &center)) {
                 if (gMoveCost.cost == -1) {
                     muiDrawIcon(MuiIcon::Cancel, center.x, center.y, ui.dp(12.0f), kDanger);
-                } else {
+                } else if (inCombat) {
                     std::u32string text = toText(std::to_string(gMoveCost.cost) + " AP");
                     float size = ui.dp(12.5f);
                     MuiColor textColor = reachable ? kSkinCrtGreenBright : kSkinDangerRed;
@@ -550,6 +582,9 @@ void mapHintsSetMoveTile(int tile)
 {
     clearInteraction();
     gMoveTile = tile;
+    gMoveTileMap = tile != -1 ? mapGetCurrentMap() : MAP_INVALID;
+    gMoveTileElevation = gElevation;
+    gMoveTileCombatOnly = isInCombat();
     setAttackTarget(nullptr);
     gUseTarget = nullptr;
 }
@@ -574,6 +609,9 @@ void mapHintsClearSelection()
     setAttackTarget(nullptr);
     gUseTarget = nullptr;
     gMoveTile = -1;
+    gMoveTileMap = MAP_INVALID;
+    gMoveTileElevation = ELEVATION_INVALID;
+    gMoveTileCombatOnly = false;
 }
 
 } // namespace fallout

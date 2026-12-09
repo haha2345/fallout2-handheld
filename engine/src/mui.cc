@@ -185,6 +185,18 @@ namespace {
     SDL_Rect gFrameFocusedClip = {};
     bool gModalLoopHandledBack = false;
 
+    MuiRect intersectMuiRect(const MuiRect& a, const MuiRect& b)
+    {
+        float x0 = std::max(a.x, b.x);
+        float y0 = std::max(a.y, b.y);
+        float x1 = std::min(a.right(), b.right());
+        float y1 = std::min(a.bottom(), b.bottom());
+        if (x1 <= x0 || y1 <= y0) {
+            return { x0, y0, 0.0f, 0.0f };
+        }
+        return { x0, y0, x1 - x0, y1 - y0 };
+    }
+
     // Applies queued pointer events up to one down/up transition, so a quick
     // tap (down and up between two frames) is seen as press in one frame and
     // release in the next one.
@@ -469,9 +481,6 @@ void MuiContext::region(const MuiRect& rect)
 
 bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pressed, bool* longPressed)
 {
-    region(rect);
-    gFrameWidgets[id] = rect;
-
     if (pressed != nullptr) {
         *pressed = false;
     }
@@ -479,6 +488,24 @@ bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pre
     if (longPressed != nullptr) {
         *longPressed = false;
     }
+
+    MuiRect hitRect = rect;
+    if (SDL_Renderer* r = muiDrawGetRenderer(); r != nullptr && SDL_RenderIsClipEnabled(r)) {
+        SDL_Rect clip;
+        SDL_RenderGetClipRect(r, &clip);
+        hitRect = intersectMuiRect(rect, {
+            static_cast<float>(clip.x),
+            static_cast<float>(clip.y),
+            static_cast<float>(clip.w),
+            static_cast<float>(clip.h),
+        });
+        if (hitRect.w <= 0.0f || hitRect.h <= 0.0f) {
+            return false;
+        }
+    }
+
+    region(hitRect);
+    gFrameWidgets[id] = hitRect;
 
     if (!isInteractive) {
         return false;
@@ -515,7 +542,7 @@ bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pre
 
     // Not a touch begun before the screen showed (waiting in the queue while
     // it faded in, or held since the previous screen).
-    if (gPointer.pressed && gActiveId.empty() && rect.contains(gPointer.startX, gPointer.startY)
+    if (gPointer.pressed && gActiveId.empty() && hitRect.contains(gPointer.startX, gPointer.startY)
         && !(current != nullptr && static_cast<int>(gPointer.downTime - current->openTime) < 0)) {
         gActiveId = id;
         gActiveLongPressed = false;
@@ -527,7 +554,7 @@ bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pre
 
     // Finger may wander a bit outside while pressing.
     float slop = dp(kTheme.touchSlop);
-    bool inside = rect.inset(-slop).contains(gPointer.x, gPointer.y);
+    bool inside = hitRect.inset(-slop).contains(gPointer.x, gPointer.y);
 
     if (pressed != nullptr) {
         *pressed = *pressed || (gPointer.down && inside);

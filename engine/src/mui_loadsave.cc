@@ -74,6 +74,26 @@ namespace {
     // Description in SAVE.DAT, bytes without the terminator.
     constexpr size_t kDescriptionLength = 29;
 
+    // Encodes a UTF-32 description into the active game charset, stopping
+    // before any character whose encoded bytes would exceed [maxBytes] so a
+    // multi-byte UTF-8 or DBCS (GBK/Big5) character is never split in half.
+    std::string encodeDescriptionWithinLimit(const std::u32string& text, size_t maxBytes)
+    {
+        std::string encoded;
+        encoded.reserve(std::min(maxBytes, text.size() * 3));
+        for (char32_t ch : text) {
+            std::string piece = muiEncodeGameText(std::u32string(1, ch));
+            if (piece.empty()) {
+                continue;
+            }
+            if (encoded.size() + piece.size() > maxBytes) {
+                break;
+            }
+            encoded += piece;
+        }
+        return encoded;
+    }
+
     std::u32string text(int id, const char* fallback)
     {
         return muiDecodeGameText(muiText(id, fallback));
@@ -816,12 +836,17 @@ namespace {
 #ifdef __EMSCRIPTEN__
         if (webTakeTextInput(typed)) description.clear();
 #endif
+        size_t encodedSize = muiEncodeGameText(description).size();
         for (char32_t ch : typed) {
-            // Only what the game's text can hold, as long as SAVE.DAT's field.
-            if (ch >= 0x20
-                && !muiEncodeGameText(std::u32string(1, ch)).empty()
-                && muiEncodeGameText(description).size() < kDescriptionLength) {
+            // Only what the game's text can hold, fitting complete encoded
+            // characters inside SAVE.DAT's byte limit.
+            if (ch < 0x20) {
+                continue;
+            }
+            std::string encodedChar = muiEncodeGameText(std::u32string(1, ch));
+            if (!encodedChar.empty() && encodedSize + encodedChar.size() <= kDescriptionLength) {
                 description.push_back(ch);
+                encodedSize += encodedChar.size();
             }
         }
 
@@ -922,8 +947,7 @@ namespace {
             return;
         }
 
-        std::string encoded = muiEncodeGameText(description);
-        encoded.resize(std::min(encoded.size(), kDescriptionLength));
+        std::string encoded = encodeDescriptionWithinLimit(description, kDescriptionLength);
 
         // The game's error shows on failure.
         if (lsgMobileSaveGame(slot, encoded.c_str()) == 0) {
