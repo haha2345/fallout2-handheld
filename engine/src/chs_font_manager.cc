@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include <algorithm>
+#include <limits>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -124,11 +126,14 @@ namespace {
         int baseline = 0;
         CjkEncoding encoding = CjkEncoding::Gbk;
         stbtt_fontinfo fontInfo = {};
-        std::vector<unsigned char> fileBuffer;
+        std::shared_ptr<const std::vector<unsigned char>> fileBuffer;
         std::unordered_map<char32_t, ChsGlyph> glyphs;
     };
 
+    constexpr size_t kMaxCachedGlyphsPerFont = 4096;
+
     ChsFontDescriptor gChsFonts[kChsFontCount];
+    std::unordered_map<std::string, std::shared_ptr<const std::vector<unsigned char>>> gChsFontFileCache;
     ChsFontDescriptor* gChsCurrentFont = nullptr;
     int gChsCurrentFontIndex = -1;
     bool gChsActive = false;
@@ -153,7 +158,11 @@ namespace {
         if (value == 0) {
             return 0;
         }
-        return std::max(1, (value * percent + 50) / 100);
+        int safePercent = std::max(1, percent);
+        if (value < 0) {
+            return -std::max(1, (-value * safePercent + 50) / 100);
+        }
+        return std::max(1, (value * safePercent + 50) / 100);
     }
 
     // --- Forward declarations --------------------------------------------
@@ -260,6 +269,9 @@ namespace {
             }
         }
 
+        if (gChsCurrentFont->glyphs.size() >= kMaxCachedGlyphsPerFont) {
+            gChsCurrentFont->glyphs.clear();
+        }
         auto inserted = gChsCurrentFont->glyphs.emplace(codepoint, std::move(glyph));
         return &(inserted.first->second);
     }
@@ -283,8 +295,38 @@ namespace {
 
     // --- Loading ----------------------------------------------------------
 
-    bool loadFontData(const char* fileName, std::vector<unsigned char>* out)
+    std::string normalizeFontCacheKey(const char* path)
     {
+        std::string key;
+        if (path == nullptr) {
+            return key;
+        }
+        key.reserve(strlen(path));
+        bool prevSlash = false;
+        for (const unsigned char* p = reinterpret_cast<const unsigned char*>(path); *p != '\0'; p++) {
+            char ch = static_cast<char>(*p);
+            if (ch == '\\' || ch == '/') {
+                if (!prevSlash) {
+                    key.push_back('/');
+                    prevSlash = true;
+                }
+                continue;
+            }
+            prevSlash = false;
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+            key.push_back(ch);
+        }
+        return key;
+    }
+
+    std::shared_ptr<const std::vector<unsigned char>> loadFontData(const char* fileName)
+    {
+        if (fileName == nullptr || fileName[0] == '\0') {
+            return nullptr;
+        }
+
         char path[COMPAT_MAX_PATH];
 
         // Try the directory of the pack that was loaded first, then the other
@@ -303,38 +345,53 @@ namespace {
         // fileOpen() goes through the VFS (master.dat / critter.dat / data dir
         // / ce.dat), so a font dropped next to the game files just works.
         File* stream = nullptr;
+        std::string resolvedKey;
         for (int index = 0; index < directoryCount && stream == nullptr; index++) {
-            snprintf(path, sizeof(path), "%s%s", directories[index], fileName);
+            int written = snprintf(path, sizeof(path), "%s%s", directories[index], fileName);
+            if (written <= 0 || static_cast<size_t>(written) >= sizeof(path)) {
+                continue;
+            }
+            std::string key = normalizeFontCacheKey(path);
+            auto cached = gChsFontFileCache.find(key);
+            if (cached != gChsFontFileCache.end() && cached->second && !cached->second->empty()) {
+                return cached->second;
+            }
             stream = fileOpen(path, "rb");
+            if (stream != nullptr) {
+                resolvedKey = std::move(key);
+            }
         }
 
         if (stream == nullptr) {
             snprintf(path, sizeof(path), "%s%s", kChsFontDir, fileName);
             debugPrint("CHS: cannot open font %s\n", path);
-            return false;
+            return nullptr;
         }
 
         int size = fileGetSize(stream);
         if (size <= 0) {
             fileClose(stream);
-            return false;
+            return nullptr;
         }
 
-        out->resize(static_cast<size_t>(size));
-        size_t read = fileRead(out->data(), 1, static_cast<size_t>(size), stream);
+        auto buffer = std::make_shared<std::vector<unsigned char>>(static_cast<size_t>(size));
+        size_t read = fileRead(buffer->data(), 1, static_cast<size_t>(size), stream);
         fileClose(stream);
 
         if (static_cast<int>(read) != size) {
-            out->clear();
-            return false;
+            return nullptr;
         }
-        return true;
+
+        std::shared_ptr<const std::vector<unsigned char>> shared = std::move(buffer);
+        gChsFontFileCache.emplace(std::move(resolvedKey), shared);
+        return shared;
     }
 
     bool loadFont(int index, Config* config)
     {
         ChsFontDescriptor* desc = &(gChsFonts[index]);
         desc->loaded = false;
+        desc->fileBuffer.reset();
 
         char section[32];
         snprintf(section, sizeof(section), "font%d", index);
@@ -363,11 +420,15 @@ namespace {
             desc->letterSpacing = scaledMetric(desc->letterSpacing, percent);
             desc->heightOffset = scaledMetric(desc->heightOffset, percent);
         }
+        desc->maxHeight = std::max(1, desc->maxHeight);
         if (desc->maxWidth <= 0) {
             desc->maxWidth = desc->maxHeight;
         }
         if (desc->wordSpacing <= 0) {
-            desc->wordSpacing = desc->maxHeight / 2;
+            desc->wordSpacing = std::max(1, desc->maxHeight / 2);
+        }
+        if (desc->lineSpacing + desc->maxHeight + desc->heightOffset < 1) {
+            desc->heightOffset = 1 - desc->maxHeight - desc->lineSpacing;
         }
 
         char* encodingName = nullptr;
@@ -386,12 +447,16 @@ namespace {
             selectedFile = kFallbackFontFile;
         }
 
-        if (!loadFontData(selectedFile, &(desc->fileBuffer)) || desc->fileBuffer.empty()) {
-            if (compat_stricmp(selectedFile, kFallbackFontFile) != 0
-                && loadFontData(kFallbackFontFile, &(desc->fileBuffer))
-                && !desc->fileBuffer.empty()) {
-                debugPrint("CHS: font '%s' unavailable, falling back to %s\n", selectedFile, kFallbackFontFile);
-                selectedFile = kFallbackFontFile;
+        desc->fileBuffer = loadFontData(selectedFile);
+        if (!desc->fileBuffer || desc->fileBuffer->empty()) {
+            if (compat_stricmp(selectedFile, kFallbackFontFile) != 0) {
+                desc->fileBuffer = loadFontData(kFallbackFontFile);
+                if (desc->fileBuffer && !desc->fileBuffer->empty()) {
+                    debugPrint("CHS: font '%s' unavailable, falling back to %s\n", selectedFile, kFallbackFontFile);
+                    selectedFile = kFallbackFontFile;
+                } else {
+                    return false;
+                }
             } else {
                 return false;
             }
@@ -400,9 +465,12 @@ namespace {
             snprintf(gChsActiveFontFile, sizeof(gChsActiveFontFile), "%s", selectedFile);
         }
 
-        if (!stbtt_InitFont(&(desc->fontInfo), desc->fileBuffer.data(), stbtt_GetFontOffsetForIndex(desc->fileBuffer.data(), 0))) {
+        int fontOffset = desc->fileBuffer->size() >= 12
+            ? stbtt_GetFontOffsetForIndex(desc->fileBuffer->data(), 0)
+            : -1;
+        if (fontOffset < 0 || !stbtt_InitFont(&(desc->fontInfo), desc->fileBuffer->data(), fontOffset)) {
             debugPrint("CHS: font%d is not a usable TrueType font\n", index);
-            desc->fileBuffer.clear();
+            desc->fileBuffer.reset();
             return false;
         }
 
@@ -421,10 +489,11 @@ namespace {
     {
         for (int index = 0; index < kChsFontCount; index++) {
             gChsFonts[index].glyphs.clear();
-            gChsFonts[index].fileBuffer.clear();
+            gChsFonts[index].fileBuffer.reset();
             gChsFonts[index].loaded = false;
             gChsFonts[index].fontInfo = {};
         }
+        gChsFontFileCache.clear();
         gChsCurrentFont = nullptr;
         gChsCurrentFontIndex = -1;
     }
@@ -491,7 +560,7 @@ namespace {
         if (gChsCurrentFont == nullptr) {
             return 0;
         }
-        return gChsCurrentFont->lineSpacing + gChsCurrentFont->maxHeight + gChsCurrentFont->heightOffset;
+        return std::max(1, gChsCurrentFont->lineSpacing + gChsCurrentFont->maxHeight + gChsCurrentFont->heightOffset);
     }
 
     int chsGetCharacterWidthImpl(int ch)
@@ -529,7 +598,7 @@ namespace {
         if (gChsCurrentFont == nullptr) {
             return 0;
         }
-        return gChsCurrentFont->lineSpacing + gChsCurrentFont->maxHeight;
+        return std::max(1, gChsCurrentFont->lineSpacing + gChsCurrentFont->maxHeight);
     }
 
     void chsDrawImpl(unsigned char* buf, const char* string, int length, int pitch, ColorWithFlags color)
@@ -604,9 +673,12 @@ namespace {
 
         if ((color & DRAW_TEXT_FLAG_UNDERLINED) != 0) {
             int underlineY = std::min(lineHeight - 1, gChsCurrentFont->maxHeight - 1);
-            unsigned char* underlinePtr = buf + static_cast<size_t>(underlineY) * pitch;
-            for (int index = 0; index < x; index++) {
-                *underlinePtr++ = static_cast<unsigned char>(static_cast<int>(color) & 0xFF);
+            int underlineWidth = std::clamp(x, 0, length);
+            if (underlineY >= 0 && lineHeight > 0 && underlineWidth > 0) {
+                unsigned char* underlinePtr = buf + static_cast<size_t>(underlineY) * pitch;
+                for (int index = 0; index < underlineWidth; index++) {
+                    *underlinePtr++ = static_cast<unsigned char>(static_cast<int>(color) & 0xFF);
+                }
             }
         }
 
@@ -817,12 +889,16 @@ static bool loadBuiltinFallbackFontPack()
     desc->warpMode = 0;
     desc->encoding = languageUsesTraditionalChinese() ? CjkEncoding::Big5 : CjkEncoding::Gbk;
 
-    if (!loadFontData(kFallbackFontFile, &(desc->fileBuffer)) || desc->fileBuffer.empty()) {
+    desc->fileBuffer = loadFontData(kFallbackFontFile);
+    if (!desc->fileBuffer || desc->fileBuffer->empty()) {
         releaseFonts();
         return false;
     }
 
-    if (stbtt_InitFont(&(desc->fontInfo), desc->fileBuffer.data(), stbtt_GetFontOffsetForIndex(desc->fileBuffer.data(), 0)) == 0) {
+    int fontOffset = desc->fileBuffer->size() >= 12
+        ? stbtt_GetFontOffsetForIndex(desc->fileBuffer->data(), 0)
+        : -1;
+    if (fontOffset < 0 || stbtt_InitFont(&(desc->fontInfo), desc->fileBuffer->data(), fontOffset) == 0) {
         releaseFonts();
         return false;
     }
@@ -1045,6 +1121,10 @@ size_t chsBuildLine(const char* text, int maxWidth, char* out, size_t outSize)
 
 int chsWordWrap(const char* string, int width, short* breakpoints, short* breakpointsLengthPtr)
 {
+    if (breakpoints == nullptr || breakpointsLengthPtr == nullptr) {
+        return -1;
+    }
+
     breakpoints[0] = 0;
     *breakpointsLengthPtr = 1;
     for (int index = 1; index < WORD_WRAP_MAX_COUNT; index++) {
@@ -1058,8 +1138,27 @@ int chsWordWrap(const char* string, int width, short* breakpoints, short* breakp
     }
 
     CjkEncoding encoding = effectiveStringEncoding(string);
-    int length = static_cast<int>(strlen(string));
-    if (chsGetStringWidthImpl(string) <= width) {
+    constexpr int kMaxBreakpointOffset = std::numeric_limits<short>::max();
+    size_t rawLength = strlen(string);
+    bool truncated = false;
+    int length = 0;
+    if (rawLength > static_cast<size_t>(kMaxBreakpointOffset)) {
+        truncated = true;
+        int scan = 0;
+        while (scan < kMaxBreakpointOffset) {
+            char32_t cp = 0;
+            int charLen = decodeNextWithEncoding(string + scan, encoding, &cp);
+            if (charLen <= 0 || scan + charLen > kMaxBreakpointOffset) {
+                break;
+            }
+            scan += charLen;
+        }
+        length = scan;
+    } else {
+        length = static_cast<int>(rawLength);
+    }
+
+    if (!truncated && chsGetStringWidthImpl(string) <= width) {
         breakpoints[1] = static_cast<short>(length);
         *breakpointsLengthPtr = 2;
         return 0;
@@ -1072,7 +1171,7 @@ int chsWordWrap(const char* string, int width, short* breakpoints, short* breakp
     while (position < length) {
         char32_t cp;
         int charLength = decodeNextWithEncoding(string + position, encoding, &cp);
-        if (charLength <= 0) {
+        if (charLength <= 0 || position + charLength > length) {
             break;
         }
 
@@ -1117,7 +1216,7 @@ int chsWordWrap(const char* string, int width, short* breakpoints, short* breakp
 
     breakpoints[*breakpointsLengthPtr] = static_cast<short>(length);
     *breakpointsLengthPtr += 1;
-    return 0;
+    return truncated ? -1 : 0;
 }
 
 bool chsIsNoStartChar(char32_t codepoint)
@@ -1132,16 +1231,16 @@ bool chsIsNoEndChar(char32_t codepoint)
 
 const unsigned char* chsFontData(int* size)
 {
-    if (!gChsActive || gChsCurrentFont == nullptr || gChsCurrentFont->fileBuffer.empty()) {
+    if (!gChsActive || gChsCurrentFont == nullptr || !gChsCurrentFont->fileBuffer || gChsCurrentFont->fileBuffer->empty()) {
         if (size != nullptr) {
             *size = 0;
         }
         return nullptr;
     }
     if (size != nullptr) {
-        *size = static_cast<int>(gChsCurrentFont->fileBuffer.size());
+        *size = static_cast<int>(gChsCurrentFont->fileBuffer->size());
     }
-    return gChsCurrentFont->fileBuffer.data();
+    return gChsCurrentFont->fileBuffer->data();
 }
 
 } // namespace fallout

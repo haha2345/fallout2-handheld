@@ -279,12 +279,18 @@ namespace {
     // Cached read-only preview state to avoid re-running A*/BFS every frame when nothing moved.
     struct ApproachPreviewCache {
         Object* target = nullptr;
+        int mapId = -1;
+        int elevation = -1;
         int dudeTile = -1;
         int targetTile = -1;
         int ap = -1;
         int freeMove = -1;
         HitMode hitMode = HIT_MODE_INVALID;
         bool aiming = false;
+        Object* weapon = nullptr;
+        int weaponPid = -1;
+        AttackType attackType = ATTACK_TYPE_INVALID;
+        int weaponRange = -1;
         bool valid = false;
         ApproachPreview preview;
         std::vector<int> pathTiles;
@@ -378,29 +384,47 @@ namespace {
     {
         HitMode hitMode = HIT_MODE_INVALID;
         bool aiming = false;
-        interfaceGetCurrentHitMode(&hitMode, &aiming);
+        bool hasHitMode = (interfaceGetCurrentHitMode(&hitMode, &aiming) != -1);
+        int mapId = mapGetCurrentMap();
+        int elevation = gElevation;
         int ap = gDude != nullptr ? gDude->data.critter.combat.ap : -1;
         int dudeTile = gDude != nullptr ? gDude->tile : -1;
         int targetTile = target != nullptr ? target->tile : -1;
+        Object* weapon = (gDude != nullptr && hasHitMode) ? critterGetWeaponForHitMode(gDude, hitMode) : nullptr;
+        int weaponPid = weapon != nullptr ? weapon->pid : -1;
+        AttackType attackType = hasHitMode ? weaponGetAttackTypeForHitMode(weapon, hitMode) : ATTACK_TYPE_INVALID;
+        int weaponRange = (gDude != nullptr && hasHitMode) ? weaponGetRange(gDude, hitMode) : -1;
 
         if (gApproachPreviewCache.target == target
+            && gApproachPreviewCache.mapId == mapId
+            && gApproachPreviewCache.elevation == elevation
             && gApproachPreviewCache.dudeTile == dudeTile
             && gApproachPreviewCache.targetTile == targetTile
             && gApproachPreviewCache.ap == ap
             && gApproachPreviewCache.freeMove == _combat_free_move
             && gApproachPreviewCache.hitMode == hitMode
-            && gApproachPreviewCache.aiming == aiming) {
+            && gApproachPreviewCache.aiming == aiming
+            && gApproachPreviewCache.weapon == weapon
+            && gApproachPreviewCache.weaponPid == weaponPid
+            && gApproachPreviewCache.attackType == attackType
+            && gApproachPreviewCache.weaponRange == weaponRange) {
             return gApproachPreviewCache;
         }
 
         gApproachPreviewCache = ApproachPreviewCache {};
         gApproachPreviewCache.target = target;
+        gApproachPreviewCache.mapId = mapId;
+        gApproachPreviewCache.elevation = elevation;
         gApproachPreviewCache.dudeTile = dudeTile;
         gApproachPreviewCache.targetTile = targetTile;
         gApproachPreviewCache.ap = ap;
         gApproachPreviewCache.freeMove = _combat_free_move;
         gApproachPreviewCache.hitMode = hitMode;
         gApproachPreviewCache.aiming = aiming;
+        gApproachPreviewCache.weapon = weapon;
+        gApproachPreviewCache.weaponPid = weaponPid;
+        gApproachPreviewCache.attackType = attackType;
+        gApproachPreviewCache.weaponRange = weaponRange;
         gApproachPreviewCache.valid = computeApproachPlan(target, &gApproachPreviewCache.preview, &gApproachPreviewCache.pathTiles, nullptr);
         return gApproachPreviewCache;
     }
@@ -746,8 +770,15 @@ namespace {
 
     void addAreaPerimeterLoops(const std::unordered_set<int>& tiles, float width, MuiColor color)
     {
-        std::unordered_map<long long, SDL_Point> nextCorner;
-        std::unordered_map<long long, SDL_Point> fromCorner;
+        struct DirectedEdge {
+            SDL_Point from;
+            SDL_Point to;
+            long long toKey;
+            bool used = false;
+        };
+
+        std::vector<DirectedEdge> edges;
+        std::unordered_map<long long, std::vector<size_t>> outgoing;
         std::array<SDL_Point, ROTATION_COUNT> corners;
 
         for (int tile : tiles) {
@@ -759,27 +790,79 @@ namespace {
                 const SDL_Point& to = corners[r];
                 int neighbour = tileGetTileInDirection(tile, static_cast<Rotation>(r), 1);
                 if (tiles.count(neighbour) == 0) {
-                    nextCorner[cornerKey(from)] = to;
-                    fromCorner[cornerKey(from)] = from;
+                    long long fromKey = cornerKey(from);
+                    long long toKey = cornerKey(to);
+                    size_t edgeIdx = edges.size();
+                    edges.push_back({ from, to, toKey, false });
+                    outgoing[fromKey].push_back(edgeIdx);
                 }
             }
         }
 
-        while (!nextCorner.empty()) {
+        for (size_t startIdx = 0; startIdx < edges.size(); startIdx++) {
+            if (edges[startIdx].used) {
+                continue;
+            }
+
             std::vector<SDL_FPoint> loop;
-            SDL_Point cursor = fromCorner.begin()->second;
+            long long startKey = cornerKey(edges[startIdx].from);
+            size_t curEdgeIdx = startIdx;
+            bool closed = false;
+
             while (true) {
-                auto it = nextCorner.find(cornerKey(cursor));
-                if (it == nextCorner.end()) {
+                DirectedEdge& e = edges[curEdgeIdx];
+                e.used = true;
+                loop.push_back(cornerPoint(e.from));
+                if (e.toKey == startKey) {
+                    closed = true;
                     break;
                 }
-                loop.push_back(cornerPoint(cursor));
-                cursor = it->second;
-                fromCorner.erase(it->first);
-                nextCorner.erase(it);
+
+                auto it = outgoing.find(e.toKey);
+                if (it == outgoing.end()) {
+                    loop.push_back(cornerPoint(e.to));
+                    break;
+                }
+
+                size_t nextEdgeIdx = edges.size();
+                const auto& candidates = it->second;
+                if (candidates.size() == 1) {
+                    if (!edges[candidates[0]].used) {
+                        nextEdgeIdx = candidates[0];
+                    }
+                } else {
+                    // Pinched vertex with multiple outgoing edges: keep the sharpest clockwise
+                    // turn (largest atan2 in screen-space Y-down coords) to separate touching
+                    // loops without dropping edges or drawing spurious closing diagonals.
+                    int inDx = e.to.x - e.from.x;
+                    int inDy = e.to.y - e.from.y;
+                    double bestAngle = -1e9;
+                    for (size_t candIdx : candidates) {
+                        if (edges[candIdx].used) {
+                            continue;
+                        }
+                        const DirectedEdge& cand = edges[candIdx];
+                        int outDx = cand.to.x - cand.from.x;
+                        int outDy = cand.to.y - cand.from.y;
+                        double cross = static_cast<double>(inDx) * outDy - static_cast<double>(inDy) * outDx;
+                        double dot = static_cast<double>(inDx) * outDx + static_cast<double>(inDy) * outDy;
+                        double angle = std::atan2(cross, dot);
+                        if (angle > bestAngle) {
+                            bestAngle = angle;
+                            nextEdgeIdx = candIdx;
+                        }
+                    }
+                }
+
+                if (nextEdgeIdx == edges.size()) {
+                    loop.push_back(cornerPoint(e.to));
+                    break;
+                }
+                curEdgeIdx = nextEdgeIdx;
             }
-            if (loop.size() >= 3) {
-                groundLinesAddPath(loop, true, width, color);
+
+            if ((closed && loop.size() >= 3) || (!closed && loop.size() >= 2)) {
+                groundLinesAddPath(loop, closed, width, color);
             }
         }
     }
@@ -1265,6 +1348,7 @@ void combatTacticsUpdateInCombat()
         }
 
         Object* target = gApproach.target;
+        int destTile = gApproach.destTile;
         bool uncalled = gApproach.uncalled;
         gApproach.active = false;
         gApproach.target = nullptr;
@@ -1274,7 +1358,30 @@ void combatTacticsUpdateInCombat()
 
         HitMode hitMode = HIT_MODE_INVALID;
         bool aiming = false;
-        if (uncalled && interfaceGetCurrentHitMode(&hitMode, &aiming) != -1) {
+        if (interfaceGetCurrentHitMode(&hitMode, &aiming) == -1) {
+            return;
+        }
+
+        bool reachedDest = tileIsValid(destTile) && gDude->tile == destTile;
+        bool checkAiming = !uncalled && aiming;
+        CombatBadShot shotRc = _combat_check_bad_shot(gDude, target, hitMode, checkAiming);
+        if (shotRc != COMBAT_BAD_SHOT_OK) {
+            if (uncalled) {
+                ++gAutoConsecutiveAttackFailures;
+            }
+            return;
+        }
+        if (!reachedDest) {
+            int weaponRange = weaponGetRange(gDude, hitMode);
+            if (objectGetDistanceBetween(gDude, target) > weaponRange) {
+                if (uncalled) {
+                    ++gAutoConsecutiveAttackFailures;
+                }
+                return;
+            }
+        }
+
+        if (uncalled) {
             if (attackModeHasFriendlyFireRisk(gDude->tile, target, hitMode)) {
                 settings.handheld.combat_auto = false;
                 muiNotify(muiText(1347, "Friendly Fire Risk!"), MuiNoticeKind::Warning);

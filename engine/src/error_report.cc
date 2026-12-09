@@ -72,6 +72,8 @@ namespace {
     constexpr const char* kNativeCrashPendingFile = "native_crash_last.log";
     constexpr const char* kJavaCrashPendingFile = "java_crash_pending.txt";
     constexpr Uint32 kRunningWriteMs = 5000;
+    constexpr Uint32 kSessionLogFlushIntervalMs = 5000;
+    constexpr size_t kSessionLogFlushBatch = 16;
     constexpr size_t kMaxSessionLogBytes = 2 * 1024 * 1024;
     constexpr int kMaxCrashArchives = 10;
 
@@ -363,6 +365,9 @@ namespace {
     Uint32 gLastRunningWrite = 0;
 
     std::mutex gLogFileMutex;
+    std::vector<std::string> gPendingSessionLogLines;
+    std::atomic<size_t> gPendingSessionLogCount { 0 };
+    std::atomic<Uint32> gLastSessionLogFlushMs { 0 };
     char gSignalContextBuf[2][4096];
     std::atomic<int> gActiveContextIdx { 0 };
     char gCrashPrivatePendingPath[512] = { 0 };
@@ -419,6 +424,38 @@ namespace {
         }
         return result;
     }
+
+#ifdef __ANDROID__
+    // GetStringUTFChars returns Modified UTF-8 (CESU-8), which splits 4-byte
+    // supplementary characters into 6-byte surrogate pairs. Decode UTF-16
+    // jchars directly into standard UTF-8 instead.
+    std::string jstringToUtf8(JNIEnv* env, jstring value)
+    {
+        std::string result;
+        if (env == nullptr || value == nullptr) {
+            return result;
+        }
+        const jchar* chars = env->GetStringChars(value, nullptr);
+        if (chars == nullptr) {
+            return result;
+        }
+        jsize length = env->GetStringLength(value);
+        result.reserve(static_cast<size_t>(length));
+        for (jsize index = 0; index < length; index++) {
+            uint32_t cp = chars[index];
+            if (cp >= 0xD800u && cp <= 0xDBFFu
+                && index + 1 < length
+                && chars[index + 1] >= 0xDC00u && chars[index + 1] <= 0xDFFFu) {
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (chars[++index] - 0xDC00u);
+            } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+                cp = 0xFFFDu;
+            }
+            appendUtf8(result, static_cast<char32_t>(cp));
+        }
+        env->ReleaseStringChars(value, chars);
+        return result;
+    }
+#endif
 
     std::u32string text(int id, const char* fallback)
     {
@@ -564,15 +601,26 @@ namespace {
         JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
         if (env != nullptr) {
             jclass version = env->FindClass("android/os/Build$VERSION");
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                version = nullptr;
+            }
             if (version != nullptr) {
                 jfieldID field = env->GetStaticFieldID(version, "RELEASE", "Ljava/lang/String;");
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                    field = nullptr;
+                }
                 jstring release = field != nullptr ? static_cast<jstring>(env->GetStaticObjectField(version, field)) : nullptr;
+                if (env->ExceptionCheck()) {
+                    env->ExceptionClear();
+                    release = nullptr;
+                }
                 if (release != nullptr) {
-                    const char* chars = env->GetStringUTFChars(release, nullptr);
-                    if (chars != nullptr) {
+                    std::string releaseText = jstringToUtf8(env, release);
+                    if (!releaseText.empty()) {
                         result += " ";
-                        result += chars;
-                        env->ReleaseStringUTFChars(release, chars);
+                        result += releaseText;
                     }
                     env->DeleteLocalRef(release);
                 }
@@ -665,16 +713,15 @@ namespace {
 
     std::u32string mapPlace(const char* fileName)
     {
-        char name[16] = { 0 };
-        std::string base = baseName(fileName);
-        snprintf(name, sizeof(name), "%s", base.c_str());
-        char* dot = strrchr(name, '.');
-        if (dot != nullptr) {
-            *dot = '\0';
+        std::string name = baseName(fileName);
+        size_t dot = name.rfind('.');
+        if (dot != std::string::npos) {
+            name.resize(dot);
         }
-        int map = name[0] != '\0' ? static_cast<int>(wmMapMatchNameToIdx(name)) : -1;
+        std::string mutableName = name;
+        int map = !mutableName.empty() ? static_cast<int>(wmMapMatchNameToIdx(mutableName.data())) : -1;
         std::u32string place = map >= 0 ? muiPlaceText(map, 0) : std::u32string();
-        return place.empty() ? muiDecodeUtf8(name) : place;
+        return place.empty() ? muiDecodeUtf8(name.c_str()) : place;
     }
 
     // The window's lines saying what happened (game errors), or the action
@@ -1215,20 +1262,28 @@ namespace {
             return result;
         }
         jclass activityClass = env->GetObjectClass(activity);
-        jmethodID methodId = env->GetMethodID(activityClass, method, "(I)Ljava/lang/String;");
-        jstring value = methodId != nullptr ? static_cast<jstring>(env->CallObjectMethod(activity, methodId, static_cast<jint>(process))) : nullptr;
-        if (value != nullptr) {
-            const char* chars = env->GetStringUTFChars(value, nullptr);
-            if (chars != nullptr) {
-                result = chars;
-                env->ReleaseStringUTFChars(value, chars);
+        if (activityClass != nullptr) {
+            jmethodID methodId = env->GetMethodID(activityClass, method, "(I)Ljava/lang/String;");
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                methodId = nullptr;
             }
-            env->DeleteLocalRef(value);
+            jstring value = methodId != nullptr
+                ? static_cast<jstring>(env->CallObjectMethod(activity, methodId, static_cast<jint>(process)))
+                : nullptr;
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+                value = nullptr;
+            }
+            if (value != nullptr) {
+                result = jstringToUtf8(env, value);
+                env->DeleteLocalRef(value);
+            }
+            env->DeleteLocalRef(activityClass);
         }
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
         }
-        env->DeleteLocalRef(activityClass);
         env->DeleteLocalRef(activity);
 #endif
         return result;
@@ -1362,9 +1417,9 @@ namespace {
         gActiveContextIdx.store(nextIdx, std::memory_order_release);
     }
 
-    void appendLineToPath(const std::string& path, const std::string& line)
+    void appendLinesToPath(const std::string& path, const std::vector<std::string>& lines)
     {
-        if (path.empty()) {
+        if (path.empty() || lines.empty()) {
             return;
         }
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -1381,9 +1436,57 @@ namespace {
         if (stream == nullptr) {
             return;
         }
-        fprintf(stream, "%s\n", line.c_str());
+        for (const std::string& line : lines) {
+            fwrite(line.data(), 1, line.size(), stream);
+            fputc('\n', stream);
+        }
         fflush(stream);
         fclose(stream);
+    }
+
+    // Must be called with `gLogFileMutex` held.
+    void flushSessionLogLocked()
+    {
+        if (gPendingSessionLogLines.empty()) {
+            gPendingSessionLogCount.store(0, std::memory_order_release);
+            return;
+        }
+        std::vector<std::string> batch;
+        batch.swap(gPendingSessionLogLines);
+        gPendingSessionLogCount.store(0, std::memory_order_release);
+        gLastSessionLogFlushMs.store(SDL_GetTicks(), std::memory_order_release);
+
+        std::string privDir = privateLogsDir();
+        appendLinesToPath(joinPath(privDir, kSessionLatestFile), batch);
+        std::string pub = publicLogsDir();
+        if (!pub.empty() && pub != privDir) {
+            appendLinesToPath(joinPath(pub, kSessionLatestFile), batch);
+        }
+    }
+
+    void flushSessionLogs()
+    {
+        if (!usesLogs() || gPendingSessionLogCount.load(std::memory_order_acquire) == 0) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(gLogFileMutex);
+        flushSessionLogLocked();
+    }
+
+    bool isImportantSessionEvent(const char* kind, const char* msg)
+    {
+        if (kind == nullptr || strcmp(kind, "EVENT") != 0) {
+            return true;
+        }
+        if (msg == nullptr) {
+            return false;
+        }
+        return compat_strnicmp(msg, "map:", 4) == 0
+            || compat_strnicmp(msg, "map ", 4) == 0
+            || compat_strnicmp(msg, "save", 4) == 0
+            || compat_strnicmp(msg, "load", 4) == 0
+            || compat_strnicmp(msg, "crash", 5) == 0
+            || compat_strnicmp(msg, "error", 5) == 0;
     }
 
     void appendSessionLog(const char* kind, const char* msg)
@@ -1392,12 +1495,35 @@ namespace {
             return;
         }
         std::string line = "[" + formatTimestamp(false) + "] [" + (kind != nullptr ? kind : "EVENT") + "] " + cleanLine(msg);
+        Uint32 now = SDL_GetTicks();
+        bool immediate = isImportantSessionEvent(kind, msg);
+
         std::lock_guard<std::mutex> lock(gLogFileMutex);
-        appendLineToPath(joinPath(privateLogsDir(), kSessionLatestFile), line);
-        std::string pub = publicLogsDir();
-        if (!pub.empty() && pub != privateLogsDir()) {
-            appendLineToPath(joinPath(pub, kSessionLatestFile), line);
+        gPendingSessionLogLines.push_back(std::move(line));
+        gPendingSessionLogCount.store(gPendingSessionLogLines.size(), std::memory_order_release);
+
+        Uint32 lastFlush = gLastSessionLogFlushMs.load(std::memory_order_relaxed);
+        if (immediate
+            || gPendingSessionLogLines.size() >= kSessionLogFlushBatch
+            || now - lastFlush >= kSessionLogFlushIntervalMs) {
+            flushSessionLogLocked();
         }
+    }
+
+    void pruneAllCrashArchives()
+    {
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        if (!usesLogs()) {
+            return;
+        }
+        std::lock_guard<std::mutex> lock(gLogFileMutex);
+        std::string privDir = privateLogsDir();
+        pruneCrashArchivesInDir(privDir);
+        std::string pubDir = publicLogsDir();
+        if (!pubDir.empty() && pubDir != privDir) {
+            pruneCrashArchivesInDir(pubDir);
+        }
+#endif
     }
 
     void writeArchiveFile(const char* fileName, const std::string& content)
@@ -1440,6 +1566,9 @@ namespace {
             return;
         }
         std::lock_guard<std::mutex> lock(gLogFileMutex);
+        gPendingSessionLogLines.clear();
+        gPendingSessionLogCount.store(0, std::memory_order_release);
+        gLastSessionLogFlushMs.store(SDL_GetTicks(), std::memory_order_release);
         auto rotateIn = [](const std::string& dir) {
             if (dir.empty()) {
                 return;
@@ -1474,11 +1603,14 @@ namespace {
         char* data;
         size_t cap;
         size_t len;
+        bool truncated = false;
 
         void putChar(char c)
         {
             if (len < cap) {
                 data[len++] = c;
+            } else {
+                truncated = true;
             }
         }
 
@@ -1487,8 +1619,13 @@ namespace {
             if (s == nullptr) {
                 return;
             }
-            while (*s != '\0' && len < cap) {
-                data[len++] = *s++;
+            while (*s != '\0') {
+                if (len < cap) {
+                    data[len++] = *s++;
+                } else {
+                    truncated = true;
+                    break;
+                }
             }
         }
 
@@ -1497,8 +1634,13 @@ namespace {
             if (s == nullptr) {
                 return;
             }
-            for (size_t i = 0; i < maxLen && s[i] != '\0' && len < cap; i++) {
-                data[len++] = s[i];
+            for (size_t i = 0; i < maxLen && s[i] != '\0'; i++) {
+                if (len < cap) {
+                    data[len++] = s[i];
+                } else {
+                    truncated = true;
+                    break;
+                }
             }
         }
 
@@ -1686,12 +1828,15 @@ namespace {
             if (dir == nullptr || dir[0] == '\0') {
                 return;
             }
-            SignalBuf pb { archivePath, sizeof(archivePath) - 1, 0 };
+            SignalBuf pb { archivePath, sizeof(archivePath) - 1, 0, false };
             pb.putStrN(dir, sizeof(gCrashPrivateDir) - 1);
             pb.putStr("/native_crash_");
             pb.putU64Dec(epochSec);
             pb.putStr(".log");
             pb.data[pb.len] = '\0';
+            if (pb.truncated) {
+                return;
+            }
             writeFdAll(archivePath, data, len);
         };
         writeArchivePath(gCrashPrivateDir);
@@ -1819,7 +1964,12 @@ namespace {
             copyBoundedPath(gCrashPublicDir, sizeof(gCrashPublicDir), pubDir);
             copyBoundedPath(gCrashPublicLatestPath, sizeof(gCrashPublicLatestPath), joinPath(pubDir, kCrashLatestFile));
         }
-        snprintf(gCrashBuildLine, sizeof(gCrashBuildLine), "%s", buildLine().c_str());
+        int buildLen = snprintf(gCrashBuildLine, sizeof(gCrashBuildLine), "%s", buildLine().c_str());
+        if (buildLen < 0) {
+            gCrashBuildLine[0] = '\0';
+        } else {
+            gCrashBuildLine[sizeof(gCrashBuildLine) - 1] = '\0';
+        }
         gCrashPid = runningProcess();
 
         stack_t ss {};
@@ -1907,14 +2057,18 @@ void errorReportMapLoad(const char* fileName, const char* error)
 
 void errorReportSaveLoad(ErrorReason reason, int slot, int part)
 {
-    char msg[96];
-    snprintf(msg, sizeof(msg), "Save load error slot=%d reason=%s part=%d", slot + 1, reasonInfo(reason).code, part);
-    appendSessionLog("SAVE_ERR", msg);
+    char msg[160];
+    int msgLen = snprintf(msg, sizeof(msg), "Save load error slot=%d reason=%s part=%d", slot + 1, reasonInfo(reason).code, part);
+    if (msgLen > 0) {
+        appendSessionLog("SAVE_ERR", msg);
+    }
     Problem problem;
     problem.reason = reason;
     char folder[16];
-    snprintf(folder, sizeof(folder), "SLOT%.2d", slot + 1);
-    problem.file = folder;
+    int folderLen = snprintf(folder, sizeof(folder), "SLOT%.2d", slot + 1);
+    if (folderLen > 0 && static_cast<size_t>(folderLen) < sizeof(folder)) {
+        problem.file = folder;
+    }
     if (part >= 0 && part < static_cast<int>(sizeof(kSaveParts) / sizeof(kSaveParts[0]))) {
         problem.detail = kSaveParts[part];
     }
@@ -1960,6 +2114,7 @@ void errorReportExportLogs(const char* reportText)
         devAutotestNote("report: share logs\n");
         return;
     }
+    flushSessionLogs();
     std::string text;
     if (reportText != nullptr && reportText[0] != '\0') {
         text = reportText;
@@ -2043,6 +2198,7 @@ void errorReportEvent(const char* text)
 
 void errorReportFlush()
 {
+    flushSessionLogs();
     if (gStarted && gRunningMarked) {
         writeRunning();
     }
@@ -2078,31 +2234,32 @@ void errorReportStart()
     int process = 0;
     std::string reason;
     if ((usesRunningFile() || devAutotestIsEnabled()) && readRunning(&previous, &process) && (reason = exitReason(process)) != "none") {
-        problem.reason = reason == "low-memory" ? ErrorReason::LowMemory : ErrorReason::Crash;
+        bool realCrashCaptured = hasPendingCrash && !pendingCrash.stack.empty();
+        problem.reason = (reason == "low-memory" && !realCrashCaptured) ? ErrorReason::LowMemory : ErrorReason::Crash;
         problem.detail = reason;
+        if (realCrashCaptured && !pendingCrash.detail.empty() && reason != pendingCrash.detail) {
+            problem.detail = reason.empty() ? pendingCrash.detail : (reason + "+" + pendingCrash.detail);
+        }
         problem.previous = !previous.empty() ? previous : pendingCrash.previous;
-        if (problem.reason == ErrorReason::Crash) {
-            problem.stack = !pendingCrash.stack.empty() ? pendingCrash.stack : exitStack(process);
+        if (!pendingCrash.stack.empty()) {
+            problem.stack = pendingCrash.stack;
+        } else if (problem.reason == ErrorReason::Crash) {
+            problem.stack = exitStack(process);
         }
         if (usesLogs()) {
             std::string reportArchive = buildReport(problem).text;
-            writeArchiveFile(("crash_report_" + formatTimestamp(true) + ".log").c_str(), reportArchive);
-            if (pendingCrash.stack.empty()) {
-                writeArchiveFile(kCrashLatestFile, reportArchive);
+            if (!reportArchive.empty()) {
+                writeArchiveFile(("crash_report_" + formatTimestamp(true) + ".log").c_str(), reportArchive);
+                if (pendingCrash.stack.empty()) {
+                    writeArchiveFile(kCrashLatestFile, reportArchive);
+                }
+            } else {
+                pruneAllCrashArchives();
             }
         }
         raise(problem);
     } else if (hasPendingCrash) {
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-        if (usesLogs()) {
-            std::lock_guard<std::mutex> lock(gLogFileMutex);
-            pruneCrashArchivesInDir(privateLogsDir());
-            std::string pubDir = publicLogsDir();
-            if (!pubDir.empty() && pubDir != privateLogsDir()) {
-                pruneCrashArchivesInDir(pubDir);
-            }
-        }
-#endif
+        pruneAllCrashArchives();
         raise(pendingCrash);
     } else if (readPlatformProblem(&problem) || readPreviousPage(&problem)) {
         raise(problem);
@@ -2154,6 +2311,10 @@ void errorReportFrame()
 #endif
     if (changed && gRunningMarked && now - gLastRunningWrite >= kRunningWriteMs) {
         writeRunning();
+    }
+    if (gPendingSessionLogCount.load(std::memory_order_relaxed) > 0
+        && now - gLastSessionLogFlushMs.load(std::memory_order_relaxed) >= kSessionLogFlushIntervalMs) {
+        flushSessionLogs();
     }
 }
 
