@@ -1,0 +1,59 @@
+<resources>
+    <string name="import_choose_game">这里有 Fallout 2，以及位于其文件夹 %s 中、使用其文件的模组。要安装哪一个？</string>
+    <string name="import_fallout2" translatable="false">Fallout 2</string>
+    <string name="import_no_space_left">复制时手机空间已用完。请释放空间后重试。</string>
+    <string name="import_unofficial">这是非官方的 Fallout 2 Community Edition 触屏移植版，与 Microsoft、Bethesda Softworks、ZeniMax 或 Interplay 无关，也未获其背书。</string>
+
+    <string name="games_add">添加游戏</string>
+    <string name="games_add_text">选择游戏所在的文件夹或压缩包（.zip、.7z、.rar）：Fallout 2、其模组，或使用同一引擎的独立游戏，例如 Sonora 或 Nevada。其存档会一并加入。</string>
+    <string name="games_add_note">你需要自行拥有游戏。每款游戏会使用设备上的独立文件夹。</string>
+    <string name="games_back">返回</string>
+    <string name="games_cancel">取消</string>
+    <string name="games_delete">删除</string>
+    <string name="games_delete_note">你可以先将存档导出为一个压缩包。</string>
+    <string name="games_delete_text">游戏文件（%1$s）和 %2$s 将从设备删除，且无法恢复。</string>
+    <string name="games_delete_title">要删除“%s”吗？</string>
+    <string name="games_details">详细信息</string>
+    <string name="games_export_saves">导出存档</string>
+    <string name="games_failed_action">发生问题，请重试。</string>
+    <string name="games_failed_text">上次游戏在进入主菜单前停止。请选择游戏，或点击“开始游戏”重试。</string>
+    <string name="games_failed_title">“%s”未能启动</string>
+    <string name="games_folder_hidden">当前：隐藏在应用中。只有应用能访问游戏文件，读写速度最快。\n\n开放文件夹（Android/media）可让文件管理器、Syncthing 等同步工具，以及通过 USB 连接的电脑查看和修改游戏文件；但加载及跨区域移动会变慢，在慢速存储设备上可能慢好几倍。</string>
+    <string name="games_folder_hidden_short">隐藏</string>
+    <string name="games_folder_make_hidden">在应用中隐藏</string>
+    <string name="games_folder_make_open">设为开放文件夹</string>
+    <string name="games_folder_moving">正在移动游戏…</string>
+    <string name="games_folder_no_space">空间不足：还需要 %s。</string>
+    <string name="games_folder_note">两个文件夹都会在卸载应用时删除；如果开放文件夹被外部删除，游戏也会消失。移动游戏会复制文件，因此需要与游戏大小相同的可用空间。</string>
+    <string name="games_folder_open">当前：开放，%s。文件管理器、Syncthing 等同步工具和通过 USB 连接的电脑可查看及修改游戏文件（存档位于 data/SAVEGAME）；但加载及跨区域移动会变慢，在慢速存储设备上可能慢好几倍。\n\n若隐藏在应用中，只有应用能访问文件，读写速度最快。</string>
+    <string name="games_folder_open_short">开放</string>
+    <string name="games_folder_progress">%1$s／%2$s</string>
+    <string name="games_folder_title">游戏文件夹</string>
+    <string name="games_label_added">添加日期</string>
+    <string name="games_label_folder">文件夹</string>
+    <string name="games_label_language">语言</string>
+    <string name="games_label_played">开始时间</string>
+    <string name="games_label_saves">存档</string>
+    <string name="games_label_size">大小</string>
+    <string name="games_last_save">最后存档：%s</string>
+    <string name="games_mods_more">模组：%1$s，另有 %2$d 个</string>
+    <string name="games_mods_none">模组：无</string>
+    <string name="games_mods_one">模组：%s</string>
+    <string name="games_mods_title">模组 · %d</string>
+    <string name="games_never_played">尚未开始</string>
+    <string name="games_no_saves">暂无存档</string>
+    <string name="games_ok">确定</string>
+    <string name="games_picture_later">首次启动后会显示图片</string>
+    <string name="games_play">开始游戏</string>
+    <string name="games_played_today">今天，%s</string>
+    <string name="games_played_yesterday">昨天，%s</string>
+    <string name="games_rename">重命名</string>
+    <string name="games_rename_title">游戏名称</string>
+    <string name="games_replace">替换文件</string>
+    <string name="games_running">运行中</string>
+    <string name="games_save">保存</string>
+    <string name="games_unnamed">游戏 %s</string>
+    <plurals name="games_saves">
+        <item quantity="other">%d 个存档</item>
+    </plurals>
+</resources>

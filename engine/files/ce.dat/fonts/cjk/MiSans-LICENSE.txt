@@ -1,0 +1,6 @@
+MiSans & MiSans Latin Font License Notice
+
+MiSans and MiSans Latin are copyright Xiaomi Corporation.
+Permitted for free personal and commercial embedding and distribution under the
+Xiaomi MiSans Font Intellectual Property License (unaltered font software redistribution
+with attribution).

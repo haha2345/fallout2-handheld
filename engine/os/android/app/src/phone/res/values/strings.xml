@@ -1,0 +1,4 @@
+<resources>
+    <!-- The build installed for testing (app id .debug), not the release. -->
+    <string name="app_name">F2 Touch (dev)</string>
+</resources>

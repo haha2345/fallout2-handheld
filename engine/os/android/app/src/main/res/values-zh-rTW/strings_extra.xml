@@ -1,0 +1,59 @@
+<resources>
+    <string name="import_choose_game">這裡有 Fallout 2，以及位於其資料夾 %s 中、使用其檔案的模組。要安裝哪一個？</string>
+    <string name="import_fallout2" translatable="false">Fallout 2</string>
+    <string name="import_no_space_left">複製時手機空間已用完。請釋放空間後再試一次。</string>
+    <string name="import_unofficial">這是非官方的 Fallout 2 Community Edition 觸控移植版，與 Microsoft、Bethesda Softworks、ZeniMax 或 Interplay 無關，也未獲其背書。</string>
+
+    <string name="games_add">新增遊戲</string>
+    <string name="games_add_text">選擇遊戲所在的資料夾或壓縮檔（.zip、.7z、.rar）：Fallout 2、其模組，或使用同一引擎的獨立遊戲，例如 Sonora 或 Nevada。其存檔會一併加入。</string>
+    <string name="games_add_note">你需要自行擁有遊戲。每款遊戲會使用裝置上的獨立資料夾。</string>
+    <string name="games_back">返回</string>
+    <string name="games_cancel">取消</string>
+    <string name="games_delete">刪除</string>
+    <string name="games_delete_note">你可以先將存檔匯出成一個壓縮檔。</string>
+    <string name="games_delete_text">遊戲檔案（%1$s）和 %2$s 將從裝置刪除，且無法復原。</string>
+    <string name="games_delete_title">要刪除「%s」嗎？</string>
+    <string name="games_details">詳細資料</string>
+    <string name="games_export_saves">匯出存檔</string>
+    <string name="games_failed_action">發生問題，請再試一次。</string>
+    <string name="games_failed_text">上次遊戲在進入主選單前停止。請選擇遊戲，或按「開始遊戲」再試一次。</string>
+    <string name="games_failed_title">「%s」未能啟動</string>
+    <string name="games_folder_hidden">目前：隱藏在應用程式中。只有應用程式能看見遊戲檔案，讀寫速度最快。\n\n開放資料夾（Android/media）可讓檔案管理員、Syncthing 等同步工具，以及透過 USB 連接的電腦查看和修改遊戲檔案；但載入及跨區域移動會變慢，在慢速儲存裝置上可能慢上好幾倍。</string>
+    <string name="games_folder_hidden_short">隱藏</string>
+    <string name="games_folder_make_hidden">在應用程式中隱藏</string>
+    <string name="games_folder_make_open">設為開放資料夾</string>
+    <string name="games_folder_moving">正在移動遊戲…</string>
+    <string name="games_folder_no_space">空間不足：還需要 %s。</string>
+    <string name="games_folder_note">兩種資料夾都會在解除安裝應用程式時刪除；若開放資料夾被外部刪除，遊戲也會消失。移動遊戲會複製檔案，因此需要與遊戲大小相同的可用空間。</string>
+    <string name="games_folder_open">目前：開放，%s。檔案管理員、Syncthing 等同步工具和透過 USB 連接的電腦可查看及修改遊戲檔案（存檔位於 data/SAVEGAME）；但載入及跨區域移動會變慢，在慢速儲存裝置上可能慢上好幾倍。\n\n若隱藏在應用程式中，只有應用程式能看見檔案，讀寫速度最快。</string>
+    <string name="games_folder_open_short">開放</string>
+    <string name="games_folder_progress">%1$s／%2$s</string>
+    <string name="games_folder_title">遊戲資料夾</string>
+    <string name="games_label_added">加入日期</string>
+    <string name="games_label_folder">資料夾</string>
+    <string name="games_label_language">語言</string>
+    <string name="games_label_played">開始時間</string>
+    <string name="games_label_saves">存檔</string>
+    <string name="games_label_size">大小</string>
+    <string name="games_last_save">最後存檔：%s</string>
+    <string name="games_mods_more">模組：%1$s，另有 %2$d 個</string>
+    <string name="games_mods_none">模組：無</string>
+    <string name="games_mods_one">模組：%s</string>
+    <string name="games_mods_title">模組 · %d</string>
+    <string name="games_never_played">尚未開始</string>
+    <string name="games_no_saves">尚無存檔</string>
+    <string name="games_ok">確定</string>
+    <string name="games_picture_later">第一次啟動後會顯示圖片</string>
+    <string name="games_play">開始遊戲</string>
+    <string name="games_played_today">今天，%s</string>
+    <string name="games_played_yesterday">昨天，%s</string>
+    <string name="games_rename">重新命名</string>
+    <string name="games_rename_title">遊戲名稱</string>
+    <string name="games_replace">取代檔案</string>
+    <string name="games_running">執行中</string>
+    <string name="games_save">儲存</string>
+    <string name="games_unnamed">遊戲 %s</string>
+    <plurals name="games_saves">
+        <item quantity="other">%d 個存檔</item>
+    </plurals>
+</resources>

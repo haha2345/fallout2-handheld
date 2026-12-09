@@ -1,0 +1,2483 @@
+#include "touch_hud.h"
+
+#include <string.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <deque>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "actions.h"
+#include "animation.h"
+#include "art.h"
+#include "combat.h"
+#include "combat_tactics.h"
+#include "combat_tactics_logic.h"
+#include "critter.h"
+#include "dbox.h"
+#include "display_monitor.h"
+#include "exploration_ux.h"
+#include "game.h"
+#include "game_charset.h"
+#include "game_commands.h"
+#include "game_mouse.h"
+#include "game_sound.h"
+#include "gamepad_input.h"
+#include "input.h"
+#include "interface.h"
+#include "inventory.h"
+#include "item.h"
+#include "kb.h"
+#include "map.h"
+#include "map_defs.h"
+#include "message.h"
+#include "mui.h"
+#include "mui_focus.h"
+#include "mui_icons.h"
+#include "mui_notify.h"
+#include "mui_radial.h"
+#include "mui_screens.h"
+#include "mui_skin.h"
+#include "object.h"
+#include "party_member.h"
+#include "pipboy.h"
+#include "preferences.h"
+#include "proto.h"
+#include "proto_instance.h"
+#include "proto_types.h"
+#include "settings.h"
+#include "sfall_ini.h"
+#include "sfall_kb_helpers.h"
+#include "skill.h"
+#include "stat.h"
+#include "svga.h"
+#include "tactical_view.h"
+#include "tile.h"
+#include "window_manager.h"
+
+namespace fallout {
+
+namespace {
+
+    // HUD's own actions (`GameCommandType::Hud`; other buttons post the
+    // game's commands, the same as the original bar buttons). Taps become
+    // commands, so actions run in the game loop, not while drawing.
+    constexpr int kEventQuickLoad = 1;
+    constexpr int kEventHighlight = 2;
+    constexpr int kEventCancelTarget = 3;
+    constexpr int kEventTacticalView = 4;
+    constexpr int kEventControlCenter = 5;
+    constexpr int kEventQuickMeds = 6;
+    constexpr int kEventAreaInfo = 7;
+    constexpr int kEventOpenSystemRadial = 8;
+    constexpr int kEventOpenTacticalRadial = 9;
+    constexpr int kEventSearchPulse = 10;
+    constexpr int kEventSwitchLoadout = 11;
+    // Attack mode chip `index` - `kEventModeBase + index`.
+    constexpr int kEventModeBase = 100;
+    // Custom pinned wheel slot `index` - `kEventPinnedWheelBase + index`.
+    constexpr int kEventPinnedWheelBase = 200;
+
+    // Highlight follows dude's line of sight (the mod updates every 10
+    // frames while its key is held).
+    constexpr unsigned int kHighlightRefreshMs = 250;
+    constexpr size_t kMessagesCapacity = 100;
+
+    // Game modes of screens covering the map, HUD hides under them. "Use
+    // item on" is a small panel next to the target in the mobile UI, the
+    // map stays visible (like with the skills list).
+    constexpr int kScreenGameModes = ~(GameMode::kCombat | GameMode::kPlayerTurn | GameMode::kSpecial | GameMode::kUseOn);
+
+    // Texts in `game\ce.msg` (localized with game data), with English
+    // fallbacks for data without them.
+    struct HudText {
+        int id;
+        const char* fallback;
+    };
+
+    constexpr HudText kTextQuickLoadConfirm = { 116, "Load current session save?" };
+    constexpr HudText kTextStartCombat = { 390, "Start combat" };
+    constexpr HudText kTextReload = { 391, "Reload" };
+    constexpr HudText kTextUse = { 392, "Use" };
+
+    struct ElementInfo {
+        GameCommand command;
+        MuiIcon icon;
+        // Shown on long press, and next to the icon on wide buttons.
+        HudText name;
+    };
+
+    constexpr HudText kNoText = { -1, "" };
+
+    // Indexed by `HudElementId`.
+    const ElementInfo kElementInfos[static_cast<int>(HudElementId::Count)] = {
+        { { GameCommandType::Menu }, MuiIcon::Menu, { 100, "Menu" } }, // Menu
+        { { GameCommandType::QuickSave }, MuiIcon::QuickSave, { 101, "Quick save" } }, // QuickSave (game's quick save)
+        { { GameCommandType::Hud, kEventQuickLoad }, MuiIcon::QuickLoad, { 102, "Quick load" } }, // QuickLoad
+        { { GameCommandType::Inventory }, MuiIcon::Inventory, { 103, "Inventory" } }, // Inventory
+        { { GameCommandType::Character }, MuiIcon::Character, { 104, "Character" } }, // Character
+        { { GameCommandType::Pipboy }, MuiIcon::Pipboy, { 105, "Pip-Boy" } }, // Pipboy
+        { { GameCommandType::Automap }, MuiIcon::Map, { 106, "Map" } }, // Map
+        { { GameCommandType::Skilldex }, MuiIcon::Skills, { 107, "Skills" } }, // Skills
+        { { GameCommandType::Hud, kEventHighlight }, MuiIcon::Highlight, { 108, "Highlight items" } }, // Highlight
+        { { GameCommandType::Sneak }, MuiIcon::Sneak, { 109, "Sneak" } }, // Sneak
+        { {}, MuiIcon::Log, { 110, "Messages" } }, // Log (HUD state only)
+        { { GameCommandType::EndTurn }, MuiIcon::EndTurn, { 111, "END TURN" } }, // EndTurn
+        { { GameCommandType::EndCombat }, MuiIcon::EndCombat, { 112, "END COMBAT" } }, // EndCombat
+        { {}, MuiIcon::Count, kNoText }, // Status
+        { {}, MuiIcon::Count, kNoText }, // Modes
+        { {}, MuiIcon::Count, kNoText }, // HandLeft
+        { {}, MuiIcon::Count, kNoText }, // HandRight
+        { {}, MuiIcon::Count, kNoText }, // Indicators
+        { {}, MuiIcon::PartyOrders, { 160, "Party orders" } }, // PartyOrders (HUD state only)
+        { { GameCommandType::Hud, kEventTacticalView }, MuiIcon::TacticalView, { 373, "Tactical view" } }, // TacticalView
+        { {}, MuiIcon::Count, kNoText }, // StatusCapsule
+        { { GameCommandType::Hud, kEventOpenSystemRadial }, MuiIcon::Menu, { 1305, "System Wheel" } }, // RadialSystem
+        { { GameCommandType::Hud, kEventOpenTacticalRadial }, MuiIcon::Target, { 1306, "Tactics Wheel" } }, // RadialTactical
+        { {}, MuiIcon::Count, kNoText }, // GamepadHints
+    };
+    static_assert(sizeof(kElementInfos) / sizeof(kElementInfos[0]) == static_cast<size_t>(HudElementId::Count), "kElementInfos count mismatch");
+
+    // Orders of the Party Orders mod: the button presses the mod's hotkeys
+    // from its ini (DirectInput codes, "35" or "48+29").
+    struct PartyOrder {
+        const char* iniKey;
+        MuiIcon icon;
+        HudText name;
+    };
+
+    const PartyOrder kPartyOrders[] = {
+        { "SETTINGS|HolsterOrderKey", MuiIcon::Holster, { 161, "Holster weapons" } },
+        { "SETTINGS|HealingOrderKey", MuiIcon::Stimpak, { 162, "Heal yourselves" } },
+        { "SETTINGS|LootingOrderKey", MuiIcon::Inventory, { 163, "Loot bodies" } },
+        { "SETTINGS|RegroupOrderKey", MuiIcon::Regroup, { 164, "Regroup" } },
+        { "SETTINGS|SpreadOrderKey", MuiIcon::Spread, { 165, "Spread out" } },
+        { "SETTINGS|PickUpKey", MuiIcon::Use, { 166, "Pick up items" } },
+        { "SETTINGS|SwitchKey", MuiIcon::AutoLoot, { 167, "Auto loot by you" } },
+        { "BURST_CONTROL|burst_key", MuiIcon::Burst, { 168, "Burst fire" } },
+        { "SETTINGS|AmmoTypeOrderKey", MuiIcon::Reload, { 169, "Switch ammo type" } },
+    };
+
+    struct AvailableOrder {
+        const PartyOrder* order;
+        std::vector<int> keys;
+    };
+
+    // Names of item actions, the same as the text art of the item button.
+    struct ActionName {
+        InterfaceFrameId frameId;
+        HudText text;
+    };
+
+    const ActionName kActionNames[] = {
+        { InterfaceFrameId::SingleText, { 124, "SINGLE" } },
+        { InterfaceFrameId::BurstText, { 125, "BURST" } },
+        { InterfaceFrameId::ThrustText, { 126, "THRUST" } },
+        { InterfaceFrameId::SwingText, { 127, "SWING" } },
+        { InterfaceFrameId::ThrowText, { 128, "THROW" } },
+        { InterfaceFrameId::PunchText, { 129, "PUNCH" } },
+        { InterfaceFrameId::KickText, { 130, "KICK" } },
+        { InterfaceFrameId::ReloadText, { 131, "RELOAD" } },
+        { InterfaceFrameId::UseText, { 132, "USE" } },
+        { InterfaceFrameId::UseOnText, { 133, "USE ON" } },
+        // Unarmed specials without "punch" / "kick": the hand tells it.
+        { InterfaceFrameId::StrongPunch, { 134, "STRONG" } },
+        { InterfaceFrameId::HammerPunch, { 135, "HAMMER" } },
+        { InterfaceFrameId::LightningPunch, { 136, "HAYMAKER" } },
+        { InterfaceFrameId::ChopPunch, { 137, "JAB" } },
+        { InterfaceFrameId::DragonPunch, { 138, "PALM STRIKE" } },
+        { InterfaceFrameId::ForcePunch, { 139, "PIERCING" } },
+        { InterfaceFrameId::StrongKick, { 140, "STRONG" } },
+        { InterfaceFrameId::SnapKick, { 141, "SNAP" } },
+        { InterfaceFrameId::RoundhouseKick, { 142, "POWER" } },
+        { InterfaceFrameId::HipKick, { 143, "HIP" } },
+        { InterfaceFrameId::JumpKick, { 144, "HOOK" } },
+        { InterfaceFrameId::DeathBlossomKick, { 145, "PIERCING" } },
+    };
+
+    // HUD colors on top of the mobile UI theme.
+    const MuiColor kPanelColor = muiRgb(0x0B120D, 200);
+    const MuiColor kHpRed = muiRgb(0xFF4A3A);
+    const MuiColor kWarning = muiRgb(0xFFB000);
+    // Active hand's slot.
+    const MuiColor kActiveHand = muiRgb(0x1C3A22);
+
+    enum class ButtonLook {
+        Normal,
+        Active,
+        Disabled,
+    };
+
+    struct ModeChip {
+        InterfaceItemAction action;
+        MuiRect rect;
+    };
+
+    class HudScreen : public MuiScreen {
+    public:
+        HudScreen()
+        {
+            modal = false;
+        }
+
+        void build(MuiContext& ui) override;
+        bool isActive() override;
+        void back() override;
+    };
+
+    HudScreen gHudScreen;
+
+    bool gInitialized = false;
+    bool gVisible = false;
+    bool gEnabled = true;
+    bool gTickerAdded = false;
+
+    bool gCombatButtonsVisible = false;
+    // What ending combat would do, as of the player's turn (kept while the
+    // others act, the buttons dimmed): which of End Turn and End Combat
+    // show (`[enhancements] combat_end_buttons_by_situation`).
+    CombatEndOutlook gCombatEndOutlook = CombatEndOutlook::Refused;
+    bool gCombatButtonsEnabled = false;
+
+    int gActionPoints = 0;
+    int gBonusActionPoints = 0;
+    int gMaxActionPoints = 10;
+
+    bool gHighlightActive = false;
+    unsigned int gHighlightTime = 0;
+
+    // Name of the button held down (long press), drawn over everything.
+    std::string gTooltipWidget;
+    MuiRect gTooltipAnchor;
+    std::u32string gTooltipText;
+    bool gTooltipVisible = false;
+
+    std::vector<InterfaceIndicator> gIndicators;
+
+    std::deque<std::string> gMessages;
+    bool gLogOpen = false;
+    bool gLogScrollToEnd = false;
+
+    std::vector<ModeChip> gModeChips;
+    // Selected mode and how many there are when last brought into view.
+    int gModeShownKey = -1;
+
+    MessageList gMessageList;
+    bool gMessageListLoaded = false;
+
+    // Orders with keys, empty without the mod.
+    std::vector<AvailableOrder> gPartyOrders;
+
+    // Element rects of the last frame (output pixels) and output width, for
+    // tests.
+    std::unordered_map<int, MuiRect> gElementRects;
+    float gOutputWidth = 1.0f;
+
+    // Smooth opacity for touch-only corner buttons when switching between
+    // gamepad and touch input.
+    float gTouchButtonsAlpha = 1.0f;
+    unsigned int gTouchAlphaLastMs = 0;
+    EndTurnConfirmState gEndTurnConfirm;
+
+    enum RadialSysId {
+        kRadialSysInventory = 1,
+        kRadialSysCharacter,
+        kRadialSysPipboy,
+        kRadialSysMap,
+        kRadialSysSkills,
+        kRadialSysAreaInfo,
+        kRadialSysMenu,
+        kRadialSysControlCenter,
+    };
+
+    enum RadialTacId {
+        kRadialTacQuickSave = 10,
+        kRadialTacQuickLoad,
+        kRadialTacEnemySpeed,
+        kRadialTacHealthBars,
+        kRadialTacApproachAttack,
+        kRadialTacRangePreview,
+        kRadialTacAutoCombat,
+        kRadialTacQuickMeds,
+        kRadialTacTacticalView,
+        kRadialTacStartCombat,
+        kRadialTacAutoCombatStyle,
+        kRadialTacMinimap,
+        kRadialTacSearchPulse,
+        kRadialTacSwitchLoadout,
+        kRadialTacPinnedBase = 1000,
+    };
+
+    const char* text(const HudText& text)
+    {
+        if (gMessageListLoaded && text.id != -1) {
+            MessageListItem item;
+            item.num = text.id;
+            if (messageListGetItem(&gMessageList, &item)) {
+                return item.text;
+            }
+        }
+
+        return text.fallback;
+    }
+
+    std::u32string actionName(const InterfaceFrmId& frmId)
+    {
+        for (const ActionName& name : kActionNames) {
+            if (frmId == InterfaceFrmId(name.frameId)) {
+                return muiDecodeGameText(text(name.text));
+            }
+        }
+        return std::u32string();
+    }
+
+    // MARK: Fallback: the game's label art
+
+    // A FALLBACK only, not the way modes are named: kActionNames names every
+    // label the engine has (`interfaceGetItemActionFrmId`, the same for any
+    // mod's weapons). Should the engine get a label kActionNames doesn't
+    // know, its chip shows the game's own label art (the text the PC shows
+    // on the item button) instead of no name. Remove with its two callers
+    // and `Chip::fallbackArt` once not wanted.
+
+    // The art's width at the chip's label height, 0 without the art.
+    float fallbackArtWidth(const InterfaceFrmId& frmId, float height)
+    {
+        int width;
+        int artHeight;
+        if (muiArtTexture(frmId, 0, &width, &artHeight) == nullptr || artHeight <= 0) {
+            return 0.0f;
+        }
+        return width * height / artHeight;
+    }
+
+    void drawFallbackArt(const InterfaceFrmId& frmId, float x, float centerY, float height)
+    {
+        int width;
+        int artHeight;
+        SDL_Texture* texture = muiArtTexture(frmId, 0, &width, &artHeight);
+        if (texture != nullptr && artHeight > 0) {
+            muiDrawTexture(texture, { x, centerY - height / 2.0f, width * height / artHeight, height });
+        }
+    }
+
+    void sendCommand(const GameCommand& command)
+    {
+        if (command.type == GameCommandType::None) {
+            return;
+        }
+
+        _gsound_med_butt_press(-1, 0);
+        gameCommandPost(command.type, command.value);
+    }
+
+    bool hudVisible()
+    {
+        return gVisible
+            && (GameMode::getCurrentGameMode() & kScreenGameModes) == 0
+            && !windowIsModalShown()
+            && !muiHidesHud()
+            && !mapIsLoading();
+    }
+
+    // MARK: Drawing
+
+    void drawPanel(MuiContext& ui, const MuiRect& rect, MuiColor fill, MuiColor border)
+    {
+        float radius = ui.dp(6.0f);
+        muiFillRoundRect(rect, radius, fill);
+        muiStrokeRoundRect(rect, radius, ui.dp(1.0f), border);
+    }
+
+    // Skill the game waits for a target of (chosen in the skills list),
+    // SKILL_INVALID otherwise.
+    Skill targetingSkill()
+    {
+        return gameMouseGetModeSkill(gameMouseGetMode());
+    }
+
+    ButtonLook buttonLook(HudElementId id)
+    {
+        switch (id) {
+        case HudElementId::Skills:
+            return targetingSkill() != SKILL_INVALID ? ButtonLook::Active : ButtonLook::Normal;
+        case HudElementId::Highlight:
+            return gHighlightActive ? ButtonLook::Active : ButtonLook::Normal;
+        case HudElementId::Sneak:
+            return gDude != nullptr && dudeHasState(DUDE_STATE_SNEAKING) ? ButtonLook::Active : ButtonLook::Normal;
+        case HudElementId::Log:
+            return gLogOpen ? ButtonLook::Active : ButtonLook::Normal;
+        case HudElementId::EndTurn:
+        case HudElementId::EndCombat:
+            return gCombatButtonsEnabled ? ButtonLook::Normal : ButtonLook::Disabled;
+        case HudElementId::TacticalView:
+            return tacticalViewIsOn() ? ButtonLook::Active : ButtonLook::Normal;
+        default:
+            return ButtonLook::Normal;
+        }
+    }
+
+    std::string elementWidgetId(HudElementId id)
+    {
+        return "hud." + std::to_string(static_cast<int>(id));
+    }
+
+    // Text with a dark shadow, readable over item art.
+    void drawShadowedText(MuiContext& ui, const std::u32string& label, const MuiRect& rect, float size, MuiColor color, MuiAlign horizontal, MuiAlign vertical)
+    {
+        float offset = ui.dp(1.0f);
+        MuiRect shadowRect = { rect.x + offset, rect.y + offset, rect.w, rect.h };
+        muiDrawTextAligned(label, shadowRect, size, muiRgb(0x000000, static_cast<Uint8>(color.a * 0.8f)), horizontal, vertical);
+        muiDrawTextAligned(label, rect, size, color, horizontal, vertical);
+    }
+
+    // Keys of an order ("35" or "48+29"), empty when the mod or the key is
+    // missing.
+    std::vector<int> partyOrderKeys(const char* iniKey)
+    {
+        std::string triplet = std::string("mods\\party_orders.ini|") + iniKey;
+        char value[64];
+        std::vector<int> keys;
+        if (!sfall_ini_get_string(triplet.c_str(), value, sizeof(value))) {
+            return keys;
+        }
+
+        const char* cursor = value;
+        while (*cursor != '\0') {
+            char* end;
+            long key = strtol(cursor, &end, 10);
+            if (end == cursor) {
+                break;
+            }
+            if (key > 0 && key < 256) {
+                keys.push_back(static_cast<int>(key));
+            }
+            cursor = *end == '+' ? end + 1 : end;
+        }
+        return keys;
+    }
+
+    void loadPartyOrders()
+    {
+        gPartyOrders.clear();
+        for (const PartyOrder& order : kPartyOrders) {
+            std::vector<int> keys = partyOrderKeys(order.iniKey);
+            if (!keys.empty()) {
+                gPartyOrders.push_back({ &order, keys });
+            }
+        }
+    }
+
+    // The Party Orders mod is installed and there is someone to order (a
+    // living party member on the map).
+    bool partyOrdersAvailable()
+    {
+        if (gPartyOrders.empty() || gDude == nullptr) {
+            return false;
+        }
+
+        for (Object* member : get_all_party_members_objects(false)) {
+            if (member != gDude) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // List of orders next to the button; choosing one presses its hotkey.
+    void openPartyOrders(const MuiRect& button)
+    {
+        if (muiIsActionListOpen("hud.orders")) {
+            muiCloseActionList();
+            return;
+        }
+
+        std::vector<MuiActionItem> items;
+        for (const AvailableOrder& order : gPartyOrders) {
+            items.push_back({ order.order->icon, muiDecodeGameText(text(order.order->name)) });
+        }
+
+        muiShowActionList(
+            "hud.orders", items, button, button,
+            [](int index) {
+                if (index >= 0 && index < static_cast<int>(gPartyOrders.size())) {
+                    _gsound_med_butt_press(-1, 0);
+                    const std::vector<int>& keys = gPartyOrders[index].keys;
+                    sfall_kb_press_hotkey(keys.data(), static_cast<int>(keys.size()));
+                }
+            },
+            []() { return hudVisible(); });
+    }
+
+    // While the game waits for a skill's target: which skill, at the top.
+    void buildTargetHint(MuiContext& ui)
+    {
+        Skill skill = targetingSkill();
+        if (skill == SKILL_INVALID) {
+            return;
+        }
+
+        const MuiTheme& theme = muiTheme();
+        std::u32string name = muiDecodeGameText(skillGetName(skill));
+        float size = ui.dp(14.0f);
+        float iconSize = ui.dp(18.0f);
+        float padding = ui.dp(10.0f);
+        float width = padding + iconSize + ui.dp(8.0f) + muiTextWidth(name, size) + padding;
+        float height = ui.dp(30.0f);
+        MuiRect safe = ui.safeRect();
+        MuiRect hint = { safe.centerX() - width / 2.0f, safe.y + ui.dp(38.0f), width, height };
+        muiFillRoundRect(hint, ui.dp(6.0f), kPanelColor);
+        muiStrokeRoundRect(hint, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
+        muiDrawIcon(MuiIcon::Target, hint.x + padding + iconSize / 2.0f, hint.centerY(), iconSize, theme.accent);
+        muiDrawTextAligned(name, { hint.x + padding + iconSize + ui.dp(8.0f), hint.y, width, hint.h }, size, theme.text, MuiAlign::Start, MuiAlign::Center);
+    }
+
+    // Long press on a button shows its name instead of acting.
+    void updateTooltip(MuiContext& ui, const std::string& widget, const MuiRect& rect, bool pressed, bool longPressed, const std::u32string& name)
+    {
+        if (longPressed) {
+            gTooltipWidget = widget;
+        }
+
+        if (gTooltipWidget != widget) {
+            return;
+        }
+
+        if (!ui.pointerDown()) {
+            gTooltipWidget.clear();
+        } else if (pressed) {
+            gTooltipAnchor = rect;
+            gTooltipText = name;
+            gTooltipVisible = true;
+        }
+    }
+
+    void buildTooltip(MuiContext& ui)
+    {
+        if (!gTooltipVisible) {
+            return;
+        }
+
+        const MuiTheme& theme = muiTheme();
+        float size = ui.dp(14.0f);
+        float padding = ui.dp(10.0f);
+        float gap = ui.dp(8.0f);
+        MuiRect safe = ui.safeRect();
+        float width = std::min(muiTextWidth(gTooltipText, size) + padding * 2.0f, safe.w);
+        float height = muiLineHeight(size) + padding;
+
+        // Below buttons in the upper half, above in the lower one.
+        float y = gTooltipAnchor.centerY() < safe.centerY()
+            ? gTooltipAnchor.bottom() + gap
+            : gTooltipAnchor.y - gap - height;
+        float x = std::clamp(gTooltipAnchor.centerX() - width / 2.0f, safe.x, safe.right() - width);
+
+        MuiRect bubble = { x, y, width, height };
+        muiFillRoundRect(bubble, ui.dp(6.0f), theme.panel);
+        muiStrokeRoundRect(bubble, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
+        muiDrawTextAligned(gTooltipText, bubble, size, theme.text, MuiAlign::Center, MuiAlign::Center);
+    }
+
+    // Icon button; wide buttons (end turn, end combat) draw Fallout's red
+    // push-button; compact corner buttons draw 1998 cold-rolled steel plates.
+    void buildButton(MuiContext& ui, HudElementId id, const MuiRect& rect, bool framed)
+    {
+        const MuiTheme& theme = muiTheme();
+        const ElementInfo& info = kElementInfos[static_cast<int>(id)];
+        ButtonLook look = buttonLook(id);
+        std::string widget = elementWidgetId(id);
+
+        bool pressed = false;
+        bool longPressed = false;
+        bool tapped = ui.touchable(widget, rect, &pressed, &longPressed);
+        updateTooltip(ui, widget, rect, pressed, longPressed, muiDecodeGameText(text(info.name)));
+
+        std::u32string inventoryCost;
+        bool inventoryBlocked = false;
+        bool inventoryHasCost = id == HudElementId::Inventory && muiInventoryCost(&inventoryCost, &inventoryBlocked);
+        bool unavailable = (id == HudElementId::Pipboy && pipboyUnavailableReason() != PipboyUnavailable::None) || inventoryBlocked;
+        bool focused = muiFocusIsFocused(widget);
+
+        bool isConfirmableEndTurn = (id == HudElementId::EndTurn)
+            || (id == HudElementId::EndCombat && settings.enhancements.combat_end_buttons_by_situation && gCombatEndOutlook == CombatEndOutlook::EndsThisRound);
+        bool confirmArmed = isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive() && gEndTurnConfirm.isArmed(ui.now);
+
+        if (id == HudElementId::EndTurn || id == HudElementId::EndCombat) {
+            std::u32string label = muiDecodeGameText(text(id == HudElementId::EndTurn ? HudText { 1364, "End Turn" } : HudText { 1365, "End Combat" }));
+            bool activePress = pressed && look != ButtonLook::Disabled;
+            muiSkinDrawRedButton(rect, ui.pixelsPerDp, label, ui.dp(11.5f), activePress || confirmArmed, true, focused || confirmArmed);
+            if (confirmArmed) {
+                float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ui.now) * 0.015f);
+                muiStrokeRoundRect(rect.inset(-ui.dp(1.5f)), ui.dp(5.0f), ui.dp(2.0f), kSkinAmber.withAlpha(static_cast<Uint8>(140 + 115 * pulse)));
+            }
+            if (look == ButtonLook::Disabled) {
+                muiFillRect(rect, muiRgb(0x000000, 120));
+            }
+        } else {
+            MuiButtonStyle style = MuiButtonStyle::Normal;
+            if (look == ButtonLook::Active) {
+                style = MuiButtonStyle::AccentBorder;
+            } else if (id == HudElementId::RadialSystem || id == HudElementId::RadialTactical) {
+                style = MuiButtonStyle::Primary;
+            }
+            bool activePress = pressed && look != ButtonLook::Disabled;
+            muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, U"", ui.dp(11.0f), style, activePress, focused);
+
+            MuiColor iconColor = look == ButtonLook::Disabled
+                ? theme.textDim
+                : (activePress ? kSkinAmber
+                               : (look == ButtonLook::Active ? kSkinCrtGreenBright : muiRgb(0xD8DFC8)));
+            if (id == HudElementId::RadialSystem || id == HudElementId::RadialTactical) {
+                iconColor = activePress ? muiRgb(0xFFF6D0) : kSkinAmber;
+            }
+
+            float iconSize = std::min(rect.h * 0.52f, ui.dp(20.0f));
+            float sink = activePress ? ui.dp(1.0f) : 0.0f;
+            muiDrawIcon(info.icon, rect.centerX(), rect.centerY() + sink, iconSize, iconColor);
+
+            if (look == ButtonLook::Active) {
+                float dotR = ui.dp(2.6f);
+                muiFillCircle(rect.right() - ui.dp(6.0f), rect.y + ui.dp(6.0f), dotR, kSkinCrtGreen);
+            }
+        }
+
+        if (unavailable) {
+            muiDrawUnavailableOverlay(ui, rect, 4.0f);
+        }
+
+        // In combat: what opening the inventory costs (red: not enough).
+        if (inventoryHasCost) {
+            muiDrawCostBadge(ui, rect, inventoryCost, inventoryBlocked);
+        }
+
+        if (!tapped || !gEnabled || look == ButtonLook::Disabled) {
+            return;
+        }
+
+        if (isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive()) {
+            if (!gEndTurnConfirm.armOrConfirm(ui.now)) {
+                muiSkinPlayButtonSound(false);
+                muiNotify(text({ 1466, "Tap again to End Turn" }), MuiNoticeKind::Warning);
+                return;
+            }
+        } else {
+            gEndTurnConfirm.reset();
+        }
+
+        if (id == HudElementId::Log) {
+            muiSkinPlayButtonSound(false);
+            gLogOpen = !gLogOpen;
+            gLogScrollToEnd = true;
+            return;
+        }
+
+        if (id == HudElementId::RadialSystem) {
+            touchHudOpenSystemRadial();
+            return;
+        }
+
+        if (id == HudElementId::RadialTactical) {
+            touchHudOpenTacticalRadial();
+            return;
+        }
+
+        if (id == HudElementId::PartyOrders) {
+            muiSkinPlayButtonSound(false);
+            openPartyOrders(rect);
+            return;
+        }
+
+        // End Combat alone: refused (a bystander joins), it ends the turn.
+        if (id == HudElementId::EndCombat && settings.enhancements.combat_end_buttons_by_situation && gCombatEndOutlook == CombatEndOutlook::EndsThisRound) {
+            sendCommand({ GameCommandType::EndCombat, kGameCommandEndCombatOrTurn });
+            return;
+        }
+
+        // Skills again while choosing the skill's target: cancel it.
+        if (id == HudElementId::Skills && targetingSkill() != SKILL_INVALID) {
+            sendCommand({ GameCommandType::Hud, kEventCancelTarget });
+            return;
+        }
+
+        sendCommand(info.command);
+        (void)framed;
+    }
+
+    std::u32string numberText(int value)
+    {
+        return muiDecodeUtf8(std::to_string(value).c_str());
+    }
+
+    // Top-left compact wasteland steel status capsule: LED HP / AC + active
+    // status badges (SNEAK / POISON / RAD / LEVEL) tucked cleanly underneath.
+    void buildStatusCapsule(MuiContext& ui, const MuiRect& rect)
+    {
+        if (gDude == nullptr) {
+            return;
+        }
+
+        ui.mark(elementWidgetId(HudElementId::StatusCapsule), rect);
+        muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, false, false);
+
+        int hp = std::max(critterGetHitPoints(gDude), 0);
+        int maxHp = std::max(critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS), 1);
+        int ac = critterGetStat(gDude, STAT_ARMOR_CLASS);
+        bool lowHp = hp < static_cast<int>(maxHp * 0.25f);
+
+        MuiRect inner = rect.inset(ui.dp(6.0f), ui.dp(5.0f));
+        float labelW = ui.dp(17.0f);
+        float gap = ui.dp(3.0f);
+        float acSectionW = ui.dp(52.0f);
+        float hpSectionW = std::max(inner.w - acSectionW - ui.dp(6.0f), ui.dp(56.0f));
+
+        float labelSize = ui.dp(10.0f);
+        // HP label + LED number
+        muiDrawTextAligned(U"HP", { inner.x, inner.y, labelW, inner.h }, labelSize, kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        MuiRect hpLed = { inner.x + labelW + gap, inner.y, std::max(hpSectionW - labelW - gap, ui.dp(30.0f)), inner.h };
+        std::string hpStr = std::to_string(hp) + "/" + std::to_string(maxHp);
+        muiSkinDrawLedNumber(hpLed, ui.pixelsPerDp, hpStr, lowHp);
+
+        // Divider + AC label + LED number
+        float divX = inner.x + hpSectionW + ui.dp(2.0f);
+        muiDrawLine(divX, inner.y + ui.dp(2.0f), divX, inner.bottom() - ui.dp(2.0f), ui.dp(1.0f), kSkinSteelDark);
+        float acX = divX + ui.dp(4.0f);
+        muiDrawTextAligned(U"AC", { acX, inner.y, labelW, inner.h }, labelSize, kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        MuiRect acLed = { acX + labelW + gap, inner.y, std::max(inner.right() - (acX + labelW + gap), ui.dp(22.0f)), inner.h };
+        muiSkinDrawLedNumber(acLed, ui.pixelsPerDp, std::to_string(std::max(ac, 0)), false);
+
+        // Compact status pills directly underneath the capsule (Sneak / Poison / Rad / Indicators).
+        struct StatusPill {
+            std::u32string text;
+            MuiColor color;
+        };
+        std::vector<StatusPill> pills;
+
+        unsigned char* palette = directDrawGetPalette();
+        for (const InterfaceIndicator& indicator : gIndicators) {
+            Color pal = indicator.color;
+            MuiColor col = {
+                static_cast<Uint8>(palette[pal * 3] << 2),
+                static_cast<Uint8>(palette[pal * 3 + 1] << 2),
+                static_cast<Uint8>(palette[pal * 3 + 2] << 2),
+                255,
+            };
+            pills.push_back({ muiDecodeGameText(indicator.text), col });
+        }
+
+        if (pills.empty()) {
+            if (dudeHasState(DUDE_STATE_SNEAKING)) {
+                pills.push_back({ muiDecodeGameText(text({ 109, "Sneak" })), kSkinCrtGreen });
+            }
+            if (critterGetPoison(gDude) > 0) {
+                pills.push_back({ muiDecodeGameText(text({ 1359, "Poisoned" })), muiRgb(0xA45BFF) });
+            }
+            if (critterGetRadiation(gDude) >= RADATION_INDICATOR_THRESHOLD) {
+                pills.push_back({ muiDecodeGameText(text({ 1360, "Radiated" })), kSkinDangerRed });
+            }
+        }
+
+        if (!pills.empty()) {
+            float pillSize = ui.dp(9.5f);
+            float pillH = ui.dp(16.0f);
+            float pillGap = ui.dp(4.0f);
+            float px = rect.x;
+            float py = rect.bottom() + ui.dp(3.0f);
+            for (const StatusPill& pill : pills) {
+                float pw = muiTextWidth(pill.text, pillSize) + ui.dp(10.0f);
+                if (px + pw > ui.safeRect().right()) {
+                    break;
+                }
+                MuiRect chip = { px, py, pw, pillH };
+                muiFillRoundRect(chip, ui.dp(2.5f), kSkinCrtBg.withAlpha(230));
+                muiStrokeRoundRect(chip, ui.dp(2.5f), ui.dp(1.0f), pill.color.withAlpha(210));
+                muiDrawTextAligned(pill.text, chip, pillSize, pill.color, MuiAlign::Center, MuiAlign::Center);
+                px += pw + pillGap;
+            }
+        }
+    }
+
+    // MARK: Status (AP LED bulbs and AP readout on Weapon Console)
+
+    void buildStatus(MuiContext& ui, const MuiRect& rect)
+    {
+        if (gDude == nullptr) {
+            return;
+        }
+
+        bool showApNumber = isInCombat() && gActionPoints >= 0;
+        int bulbCount = std::clamp(gMaxActionPoints, 1, 16);
+
+        float rightBoxW = ui.dp(50.0f);
+        float gap = ui.dp(4.0f);
+        MuiRect ledRect = { rect.right() - ui.dp(30.0f), rect.y + ui.dp(1.0f), ui.dp(29.0f), rect.h - ui.dp(2.0f) };
+        MuiRect apLabelRect = { rect.right() - rightBoxW, rect.y, ui.dp(18.0f), rect.h };
+        muiDrawTextAligned(U"AP", apLabelRect, ui.dp(10.0f), kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        muiSkinDrawLedNumber(ledRect, ui.pixelsPerDp, showApNumber ? std::to_string(gActionPoints) : "--", gActionPoints == -1);
+
+        // Glowing circular green AP LED domes inside a dark CRT trough.
+        MuiRect trough = { rect.x, rect.y + ui.dp(2.0f), std::max(rect.w - rightBoxW - gap, ui.dp(40.0f)), rect.h - ui.dp(4.0f) };
+        muiFillRoundRect(trough, ui.dp(3.0f), kSkinCrtBg);
+        muiStrokeRoundRect(trough, ui.dp(3.0f), ui.dp(1.0f), kSkinSteelDark);
+
+        float pad = ui.dp(4.0f);
+        float avail = std::max(trough.w - pad * 2.0f, 4.0f);
+        float bulbGap = ui.dp(2.0f);
+        float diameter = std::clamp((avail + bulbGap) / bulbCount - bulbGap, ui.dp(4.0f), std::min(trough.h - ui.dp(4.0f), ui.dp(9.0f)));
+        if (bulbCount > 1) {
+            bulbGap = std::clamp((avail - diameter * bulbCount) / (bulbCount - 1), ui.dp(1.0f), ui.dp(4.0f));
+        }
+        float totalW = diameter * bulbCount + bulbGap * std::max(bulbCount - 1, 0);
+        float cx = trough.x + (trough.w - totalW) * 0.5f + diameter * 0.5f;
+        float cy = trough.centerY();
+        float r = diameter * 0.5f;
+
+        for (int index = 0; index < bulbCount; index++) {
+            MuiColor bulb = kSkinLedOff;
+            bool lit = false;
+            if (gActionPoints == -1) {
+                bulb = kSkinLedRed;
+                lit = true;
+            } else if (index < gActionPoints) {
+                bulb = kSkinCrtGreen;
+                lit = true;
+            } else if (index < gActionPoints + gBonusActionPoints) {
+                bulb = kSkinAmber;
+                lit = true;
+            }
+            muiFillCircle(cx, cy, r * 1.15f, kSkinSteelDark);
+            muiFillCircle(cx, cy, r, bulb);
+            if (lit) {
+                muiFillCircle(cx - r * 0.25f, cy - r * 0.25f, r * 0.35f, muiRgb(0xFFFFFF, 160));
+            }
+            cx += diameter + bulbGap;
+        }
+    }
+
+    // MARK: Weapon
+
+    // Hand slot (`HandLeft`, `HandRight`): the item's art and name (bare
+    // hands: the attack's icon and name), a weapon's rounds over the loaded
+    // ammo's art beside them, all centered as one. The active hand is
+    // framed, the other dimmed; a tap on the other one is the bar's swap
+    // (free), on the active one nothing; a long press shows the name and
+    // the ammo like the other buttons' names.
+    void buildHand(MuiContext& ui, const MuiRect& rect, Hand hand)
+    {
+        const MuiTheme& theme = muiTheme();
+        InterfaceHandInfo info;
+        if (!interfaceGetHandInfo(hand, &info)) {
+            return;
+        }
+
+        bool active = interfaceGetCurrentHand() == hand;
+        std::string widget = elementWidgetId(hand == HAND_LEFT ? HudElementId::HandLeft : HudElementId::HandRight);
+        bool pressed;
+        bool longPressed;
+        bool tapped = ui.touchable(widget, rect, &pressed, &longPressed);
+
+        // Bare hands: punch and kick (the attack modes' names are short,
+        // without them).
+        std::u32string name = info.item != nullptr
+            ? muiDecodeGameText(itemGetName(info.item))
+            : actionName(InterfaceFrmId(hand == HAND_LEFT ? InterfaceFrameId::PunchText : InterfaceFrameId::KickText));
+        bool ammo = info.ammoCapacity > 0;
+        std::u32string tooltip = name;
+        if (ammo) {
+            tooltip += U" — " + numberText(info.ammoQuantity) + U"/" + numberText(info.ammoCapacity);
+            if (info.ammoPid.valid()) {
+                tooltip += U", " + muiDecodeGameText(protoGetName(info.ammoPid));
+            }
+        }
+        updateTooltip(ui, widget, rect, pressed, longPressed, tooltip);
+
+        bool focused = muiFocusIsFocused(widget);
+        if (active) {
+            muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.5f), pressed ? kSkinFocusGold : kSkinAmber);
+        } else {
+            muiFillRoundRect(rect, ui.dp(2.5f), pressed ? muiRgb(0x2E312B) : muiRgb(0x1E201C, 235));
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), kSkinSteelLight.withAlpha(140));
+        }
+
+        Uint8 alpha = active && !info.disabled ? 255 : 135;
+        MuiRect inner = rect.inset(ui.dp(4.0f), ui.dp(3.0f));
+
+        // Compact single-line name at bottom.
+        float nameSize = ui.dp(9.5f);
+        float nameLine = muiLineHeight(nameSize);
+        float badgeH = active ? ui.dp(12.0f) : 0.0f;
+        float rowHeight = std::max(inner.h - nameLine - ui.dp(1.0f), ui.dp(16.0f));
+
+        // Ammo LED counter on the right when weapon uses ammo.
+        float ammoWidth = ammo ? ui.dp(34.0f) : 0.0f;
+        float gap = ammo ? ui.dp(3.0f) : 0.0f;
+        float artWidth = std::max(inner.w - ammoWidth - gap, ui.dp(20.0f));
+        MuiRect art = { inner.x, inner.y, artWidth, rowHeight };
+
+        if (info.itemFrmId.valid()) {
+            int width;
+            int height;
+            SDL_Texture* texture = muiArtTexture(info.itemFrmId, 0, &width, &height);
+            if (texture != nullptr) {
+                muiDrawTexture(texture, muiFitRect(art, static_cast<float>(width), static_cast<float>(height)), { 255, 255, 255, alpha });
+            }
+        } else {
+            float iconSize = std::min(art.h * 0.85f, ui.dp(22.0f));
+            muiDrawIcon(hand == HAND_LEFT ? MuiIcon::Fist : MuiIcon::Kick, art.centerX(), art.centerY(), iconSize, (active ? kSkinCrtGreenBright : kSkinBronze).withAlpha(alpha));
+        }
+
+        if (ammo) {
+            std::u32string count = numberText(info.ammoQuantity);
+            std::u32string size = U"/" + numberText(info.ammoCapacity);
+            float countSize = ui.dp(12.0f);
+            float sizeSize = ui.dp(8.5f);
+            MuiColor countColor = info.ammoQuantity == 0 ? kSkinDangerRed : kSkinCrtGreenBright;
+            MuiRect ammoCol = { art.right() + gap, inner.y + badgeH * 0.4f, ammoWidth, std::max(rowHeight - badgeH * 0.4f, ui.dp(12.0f)) };
+            float countH = muiLineHeight(countSize);
+            muiDrawTextAligned(count, { ammoCol.x, ammoCol.centerY() - countH * 0.7f, ammoCol.w, countH }, countSize, countColor.withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(size, { ammoCol.x, ammoCol.centerY() + ui.dp(1.5f), ammoCol.w, muiLineHeight(sizeSize) }, sizeSize, kSkinCrtGreenDim.withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
+        }
+
+        // Mode + AP corner badge on the active hand slot.
+        if (active) {
+            InterfaceItemAction currentAction = interfaceGetCurrentItemAction();
+            int cost = interfaceGetItemActionCost(currentAction);
+            std::u32string modeText;
+            if (currentAction == INTERFACE_ITEM_ACTION_RELOAD) {
+                modeText = muiDecodeGameText(text(kTextReload));
+            } else if (currentAction == INTERFACE_ITEM_ACTION_USE) {
+                modeText = muiDecodeGameText(text(kTextUse));
+            } else if (currentAction >= INTERFACE_ITEM_ACTION_PRIMARY && currentAction <= INTERFACE_ITEM_ACTION_SECONDARY_AIMING) {
+                bool aiming = false;
+                InterfaceFrmId actionFrm = interfaceGetItemActionFrmId(currentAction, &aiming);
+                modeText = actionName(actionFrm);
+                if (aiming && !modeText.empty()) {
+                    modeText += U"·" + muiDecodeGameText(text({ 1368, "Aim" }));
+                }
+            }
+            if (!modeText.empty()) {
+                if (cost >= 0) {
+                    modeText += U" " + numberText(cost) + U"AP";
+                }
+                float bSize = ui.dp(8.5f);
+                float bw = std::min(muiTextWidth(modeText, bSize) + ui.dp(6.0f), inner.w * 0.78f);
+                MuiRect badge = { inner.right() - bw, inner.y, bw, ui.dp(11.5f) };
+                muiFillRoundRect(badge, ui.dp(2.0f), kSkinSteelDark.withAlpha(225));
+                muiStrokeRoundRect(badge, ui.dp(2.0f), ui.dp(0.8f), kSkinBronze);
+                float fitB = muiFitTextSize(modeText, bw - ui.dp(3.0f), bSize, ui.dp(7.0f));
+                muiDrawTextAligned(modeText, badge, fitB, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            }
+        }
+
+        // Item / attack name along bottom edge.
+        float nameY = inner.bottom() - nameLine;
+        float fitN = muiFitTextSize(name, inner.w, nameSize, ui.dp(7.5f));
+        drawShadowedText(ui, name, { inner.x, nameY, inner.w, nameLine }, fitN, (active ? kSkinCrtGreenBright : muiRgb(0xB8C0AC)).withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
+
+        if (focused) {
+            muiSkinDrawFocusBrackets(rect, ui.pixelsPerDp, ui.now);
+        }
+
+        if (tapped && gEnabled && !active) {
+            sendCommand({ GameCommandType::SwapHands });
+        }
+    }
+
+    // Actions strip over the hands. In combat: the active weapon's attack
+    // modes (the game's names; aimed ones a crosshair) and its reload with
+    // their AP, an item's use. Out of combat, named: start combat (the A
+    // key) and the reload or use. Over the world above the panel: centered
+    // over the hands while they fit, else growing left up to the screen's
+    // middle, past it scrolling sideways with a position bar, the chosen
+    // mode (an empty weapon's reload) brought into view. Reload and use act
+    // at once (the bar reached them as modes of its one button).
+    void buildModes(MuiContext& ui, const MuiRect& rect)
+    {
+        const MuiTheme& theme = muiTheme();
+        gModeChips.clear();
+
+        enum class ChipKind {
+            Mode,
+            Reload,
+            Use,
+            StartCombat,
+        };
+
+        struct Chip {
+            ChipKind kind;
+            InterfaceItemAction action;
+            MuiIcon icon;
+            std::u32string label;
+            int cost;
+            bool selected;
+            bool warning;
+            // Index among the weapon's actions (`gModeChips`), -1.
+            int modeIndex;
+            float width;
+            // Fallback (`fallbackArtWidth`): the game's label art when the
+            // mode has no name, else empty.
+            InterfaceFrmId fallbackArt = InterfaceFrmId();
+        };
+
+        bool combat = isInCombat();
+        InterfaceItemAction actions[INTERFACE_ITEM_ACTION_COUNT];
+        int count = interfaceGetAvailableItemActions(actions, INTERFACE_ITEM_ACTION_COUNT);
+        InterfaceItemAction current = interfaceGetCurrentItemAction();
+        int quantity = 0;
+        int capacity = 0;
+        bool empty = interfaceGetCurrentItemAmmo(&quantity, &capacity) && quantity == 0;
+        bool canReload = std::find(actions, actions + count, INTERFACE_ITEM_ACTION_RELOAD) != actions + count;
+        InterfaceItemButtonInfo itemInfo;
+        bool usable = count == 0 && interfaceGetItemButtonInfo(&itemInfo) && !itemInfo.disabled && itemInfo.textFrmId.valid();
+
+        std::vector<Chip> chips;
+        if (combat) {
+            gModeChips.resize(count, { INTERFACE_ITEM_ACTION_DEFAULT, { 0, 0, 0, 0 } });
+            for (int index = 0; index < count; index++) {
+                gModeChips[index].action = actions[index];
+                int cost = interfaceGetItemActionCost(actions[index]);
+                if (actions[index] == INTERFACE_ITEM_ACTION_RELOAD) {
+                    chips.push_back({ ChipKind::Reload, actions[index], MuiIcon::Reload, std::u32string(), cost, false, empty, index, 0.0f });
+                    continue;
+                }
+                bool aiming;
+                InterfaceFrmId frmId = interfaceGetItemActionFrmId(actions[index], &aiming);
+                chips.push_back({ ChipKind::Mode, actions[index], aiming ? MuiIcon::Aim : MuiIcon::Count, aiming ? std::u32string() : actionName(frmId), cost, actions[index] == current, false, index, 0.0f });
+                // Fallback: a label kActionNames doesn't know.
+                if (!aiming && chips.back().label.empty()) {
+                    chips.back().fallbackArt = frmId;
+                }
+            }
+            if (usable) {
+                chips.push_back({ ChipKind::Use, INTERFACE_ITEM_ACTION_USE, MuiIcon::Use, std::u32string(), interfaceGetItemActionCost(INTERFACE_ITEM_ACTION_USE), false, false, -1, 0.0f });
+            }
+        } else {
+            chips.push_back({ ChipKind::StartCombat, INTERFACE_ITEM_ACTION_DEFAULT, MuiIcon::Aim, muiDecodeGameText(text(kTextStartCombat)), -1, false, false, -1, 0.0f });
+            if (canReload) {
+                chips.push_back({ ChipKind::Reload, INTERFACE_ITEM_ACTION_RELOAD, MuiIcon::Reload, muiDecodeGameText(text(kTextReload)), -1, false, empty, -1, 0.0f });
+            } else if (usable) {
+                chips.push_back({ ChipKind::Use, INTERFACE_ITEM_ACTION_USE, MuiIcon::Use, muiDecodeGameText(text(kTextUse)), -1, false, false, -1, 0.0f });
+            }
+        }
+
+        // Chips over the top, the position bar under them while they
+        // scroll; else they take its place.
+        float barHeight = ui.dp(4.0f);
+        float barGap = ui.dp(4.0f);
+        MuiRect strip = { rect.x, rect.y, rect.w, rect.h - barHeight - barGap };
+
+        // A long name smaller to fit, not below 10 dp (the chip wider then).
+        // The AP right after the name: the bolt at the top left, the number
+        // a bit lower on its right part.
+        float textSize = ui.dp(12.0f);
+        float minTextSize = ui.dp(10.0f);
+        float labelWidth = ui.dp(72.0f);
+        float costSize = ui.dp(13.0f);
+        float boltSize = ui.dp(12.0f);
+        float costIndent = ui.dp(5.0f);
+        float padding = ui.dp(7.0f);
+        float iconGap = ui.dp(3.0f);
+        float costGap = ui.dp(2.0f);
+        float iconSize = std::min(strip.h * 0.5f, ui.dp(16.0f));
+        std::vector<float> labelSizes;
+        for (Chip& chip : chips) {
+            float width = padding * 2.0f;
+            float labelSize = textSize;
+            if (chip.icon != MuiIcon::Count) {
+                width += iconSize;
+            }
+            if (!chip.label.empty()) {
+                labelSize = muiFitTextSize(chip.label, labelWidth, textSize, minTextSize);
+                width += (chip.icon != MuiIcon::Count ? iconGap : 0.0f) + muiTextWidth(chip.label, labelSize);
+            } else if (chip.fallbackArt != InterfaceFrmId()) {
+                width += fallbackArtWidth(chip.fallbackArt, textSize);
+            }
+            if (chip.cost >= 0) {
+                bool named = !chip.label.empty() || chip.fallbackArt != InterfaceFrmId();
+                width += (named ? costGap : (chip.icon != MuiIcon::Count ? iconGap : 0.0f));
+                width += costIndent + muiTextWidth(numberText(chip.cost), costSize);
+            }
+            chip.width = width;
+            labelSizes.push_back(labelSize);
+        }
+
+        // A mode and its aimed one (next to it) as a pair: 2 dp apart, their
+        // facing corners less round; 6 dp between the rest.
+        std::vector<bool> pairStarts;
+        for (size_t index = 0; index < chips.size(); index++) {
+            pairStarts.push_back(chips[index].kind == ChipKind::Mode
+                && chips[index].icon != MuiIcon::Aim
+                && index + 1 < chips.size()
+                && chips[index + 1].kind == ChipKind::Mode
+                && chips[index + 1].icon == MuiIcon::Aim);
+        }
+        float total = 0.0f;
+        std::vector<float> starts;
+        int shownIndex = 0;
+        for (size_t index = 0; index < chips.size(); index++) {
+            if (index > 0) {
+                total += pairStarts[index - 1] ? ui.dp(2.0f) : ui.dp(6.0f);
+            }
+            starts.push_back(total);
+            total += chips[index].width;
+            if (chips[index].selected || (chips[index].kind == ChipKind::Reload && chips[index].warning)) {
+                shownIndex = static_cast<int>(index);
+            }
+        }
+
+        // Centered over the hands while they fit; wider, their right edge
+        // stays at the hands' and they grow left over the world, up to the
+        // screen's middle - past it they scroll there.
+        MuiRect screen = ui.screenRect();
+        float widest = std::max(strip.right() - (screen.x + screen.w / 2.0f), strip.w);
+        float viewWidth = std::clamp(total, strip.w, widest);
+        MuiRect view = { strip.right() - viewWidth, strip.y, viewWidth, strip.h };
+        bool overflow = total > view.w;
+
+        // Without the bar they sit down on its place, nearer the panel.
+        if (!overflow) {
+            view.y = rect.bottom() - view.h;
+        }
+
+        // A finger moves them sideways; a mode chosen anew (the weapon
+        // switched, combat begun, the magazine emptied) is brought into view
+        // once.
+        float offset = ui.scrollHorizontal("hud.mode", view, total, false);
+        int shownKey = (((static_cast<int>(current) * 64 + static_cast<int>(chips.size())) * 2 + (combat ? 1 : 0)) * 2) + (empty ? 1 : 0);
+        if (shownKey != gModeShownKey && !chips.empty()) {
+            gModeShownKey = shownKey;
+            float maxOffset = std::max(total - view.w, 0.0f);
+            float start = starts[shownIndex];
+            float end = start + chips[shownIndex].width;
+            float wanted = offset;
+            if (start < offset) {
+                wanted = start;
+            } else if (end > offset + view.w) {
+                wanted = end - view.w;
+            }
+            if (wanted != offset) {
+                offset = std::clamp(wanted, 0.0f, maxOffset);
+                ui.setScroll("hud.mode", offset);
+            }
+        }
+
+        float left = overflow ? view.x - offset : view.x + (view.w - total) / 2.0f;
+
+        muiPushClip(view);
+        for (size_t index = 0; index < chips.size(); index++) {
+            const Chip& chip = chips[index];
+            MuiRect chipRect = { left + starts[index], view.y, chip.width, view.h };
+            if (chipRect.right() <= view.x || chipRect.x >= view.right()) {
+                continue;
+            }
+
+            // Only its visible part takes touches.
+            float touchLeft = std::max(chipRect.x, view.x);
+            float touchRight = std::min(chipRect.right(), view.right());
+            MuiRect touchRect = { touchLeft, chipRect.y, touchRight - touchLeft, chipRect.h };
+            if (chip.modeIndex >= 0) {
+                gModeChips[chip.modeIndex].rect = touchRect;
+            }
+
+            bool pressed;
+            bool tapped = ui.touchable("hud.mode." + std::to_string(index), touchRect, &pressed);
+
+            // The name and the lightning as the HUD's icons, the AP as the
+            // inventory's values. A mode whose aimed one is chosen is lit as
+            // the active hand: framed, its fill.
+            bool parent = pairStarts[index] && chips[index + 1].selected;
+            MuiColor fill = pressed ? theme.buttonPressed : (chip.selected ? theme.buttonPrimary : (parent ? kActiveHand : theme.button));
+            MuiColor border = chip.selected || pressed || parent ? theme.accent : (chip.warning ? kWarning : theme.buttonBorder);
+            MuiColor color = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? kWarning : theme.accent);
+            MuiColor costColor = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? kWarning : theme.text);
+            float round = ui.dp(6.0f);
+            float facing = ui.dp(3.0f);
+            float leftRound = index > 0 && pairStarts[index - 1] ? facing : round;
+            float rightRound = pairStarts[index] ? facing : round;
+            muiFillRoundRect(chipRect, leftRound, rightRound, fill);
+            muiStrokeRoundRect(chipRect, leftRound, rightRound, ui.dp(chip.warning || parent ? 2.0f : 1.0f), border);
+
+            float x = chipRect.x + padding;
+            if (chip.icon != MuiIcon::Count) {
+                muiDrawIcon(chip.icon, x + iconSize / 2.0f, chipRect.centerY(), iconSize, color);
+                x += iconSize;
+            }
+            if (!chip.label.empty()) {
+                x += chip.icon != MuiIcon::Count ? iconGap : 0.0f;
+                float width = muiTextWidth(chip.label, labelSizes[index]);
+                muiDrawTextAligned(chip.label, { x, chipRect.y, width, chipRect.h }, labelSizes[index], color, MuiAlign::Start, MuiAlign::Center);
+                x += width;
+            } else if (chip.fallbackArt != InterfaceFrmId()) {
+                drawFallbackArt(chip.fallbackArt, x, chipRect.centerY(), textSize);
+                x += fallbackArtWidth(chip.fallbackArt, textSize);
+            }
+            if (chip.cost >= 0) {
+                bool named = !chip.label.empty() || chip.fallbackArt != InterfaceFrmId();
+                x += named ? costGap : (chip.icon != MuiIcon::Count ? iconGap : 0.0f);
+                muiDrawIcon(MuiIcon::ActionPoints, x + boltSize / 2.0f - ui.dp(1.0f), chipRect.centerY() - ui.dp(4.0f), boltSize, color);
+
+                // The number over the bolt's lower right, cut out of it by
+                // the chip's fill.
+                std::u32string cost = numberText(chip.cost);
+                float costWidth = muiTextWidth(cost, costSize);
+                MuiRect costRect = { x + costIndent, chipRect.centerY() - costSize / 2.0f + ui.dp(2.5f), costWidth, costSize };
+                float edge = ui.dp(1.0f);
+                muiDrawTextAligned(cost, { costRect.x - edge, costRect.y, costRect.w, costRect.h }, costSize, fill, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(cost, { costRect.x, costRect.y - edge, costRect.w, costRect.h }, costSize, fill, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(cost, costRect, costSize, costColor, MuiAlign::Start, MuiAlign::Center);
+            }
+
+            if (tapped && gEnabled) {
+                switch (chip.kind) {
+                case ChipKind::Mode:
+                    sendCommand({ GameCommandType::Hud, kEventModeBase + chip.modeIndex });
+                    break;
+                case ChipKind::Reload:
+                    sendCommand({ GameCommandType::Reload });
+                    break;
+                case ChipKind::Use:
+                    sendCommand({ GameCommandType::UseItem });
+                    break;
+                case ChipKind::StartCombat:
+                    sendCommand({ GameCommandType::StartCombat });
+                    break;
+                }
+            }
+        }
+        muiPopClip();
+
+        // Where the visible part is in the whole list (not touchable), only
+        // while they scroll: the accent thumb on a dark track, seen over the
+        // world.
+        if (overflow) {
+            MuiRect track = { view.x, strip.bottom() + barGap, view.w, barHeight };
+            muiFillRoundRect(track, barHeight / 2.0f, kPanelColor);
+            float thumbWidth = std::max(track.w * view.w / total, ui.dp(16.0f));
+            float maxOffset = total - view.w;
+            float thumbX = track.x + (track.w - thumbWidth) * std::clamp(offset / maxOffset, 0.0f, 1.0f);
+            muiFillRoundRect({ thumbX, track.y, thumbWidth, track.h }, barHeight / 2.0f, theme.accent);
+        }
+    }
+
+    // MARK: Indicators
+
+    void buildIndicators(MuiContext& ui, const MuiRect& rect)
+    {
+        float size = ui.dp(12.0f);
+        float padding = ui.dp(8.0f);
+        float gap = ui.dp(6.0f);
+
+        std::vector<std::u32string> texts;
+        std::vector<float> widths;
+        float total = 0.0f;
+        for (const InterfaceIndicator& indicator : gIndicators) {
+            texts.push_back(muiDecodeGameText(indicator.text));
+            widths.push_back(muiTextWidth(texts.back(), size) + padding * 2.0f);
+            total += widths.back() + (total > 0.0f ? gap : 0.0f);
+        }
+
+        float x = rect.x + std::max((rect.w - total) / 2.0f, 0.0f);
+        unsigned char* palette = directDrawGetPalette();
+        for (size_t index = 0; index < gIndicators.size(); index++) {
+            if (x + widths[index] > rect.right()) {
+                break;
+            }
+
+            // Indicator color is a palette index (green - good, red - bad,
+            // custom for sfall tags).
+            Color paletteColor = gIndicators[index].color;
+            MuiColor color = {
+                static_cast<Uint8>(palette[paletteColor * 3] << 2),
+                static_cast<Uint8>(palette[paletteColor * 3 + 1] << 2),
+                static_cast<Uint8>(palette[paletteColor * 3 + 2] << 2),
+                255,
+            };
+
+            MuiRect chip = { x, rect.y, widths[index], rect.h };
+            drawPanel(ui, chip, kPanelColor, color);
+            muiDrawTextAligned(texts[index], chip, size, color, MuiAlign::Center, MuiAlign::Center);
+            x += widths[index] + gap;
+        }
+    }
+
+    // MARK: Messages
+
+    std::vector<std::u32string> wrapMessages(const std::vector<std::string>& messages, float width, float size, bool bullets)
+    {
+        std::vector<std::u32string> lines;
+        for (const std::string& message : messages) {
+            std::u32string text = muiDecodeGameText(message.c_str());
+            if (bullets) {
+                text = U"• " + text;
+            }
+            std::vector<std::u32string> wrapped = muiWrapText(text, width, size);
+            lines.insert(lines.end(), wrapped.begin(), wrapped.end());
+        }
+        return lines;
+    }
+
+    // New messages pop up next to the log button for a few seconds.
+    // Message log panel: scrolls with the finger, newest at the bottom.
+    void buildLog(MuiContext& ui, const MuiRect& rect)
+    {
+        const MuiTheme& theme = muiTheme();
+        float size = ui.dp(14.0f);
+        float padding = ui.dp(10.0f);
+
+        drawPanel(ui, rect, muiRgb(0x0B120D, 225), theme.panelBorder);
+
+        std::vector<std::string> messages(gMessages.begin(), gMessages.end());
+        MuiRect content = rect.inset(padding);
+        std::vector<std::u32string> lines = wrapMessages(messages, content.w, size, true);
+        float lineHeight = muiLineHeight(size);
+        float height = lines.size() * lineHeight;
+
+        if (gLogScrollToEnd) {
+            ui.setScroll("hud.log", std::max(height - content.h, 0.0f));
+            gLogScrollToEnd = false;
+        }
+
+        float offset = ui.scroll("hud.log", content, height, false);
+
+        muiPushClip(content);
+        float y = content.y - offset + std::max(content.h - height, 0.0f);
+        for (const std::u32string& line : lines) {
+            if (y + lineHeight >= content.y && y <= content.bottom()) {
+                muiDrawText(line, content.x, y, size, theme.text);
+            }
+            y += lineHeight;
+        }
+        muiPopClip();
+    }
+
+    // MARK: Highlight
+
+    // Highlight button: outlines what can be picked up or searched, by the
+    // options of sfall's highlighting mod (`[Highlighting]` of
+    // mods\sfall-mods.ini, gl_highlighting.ssl, which works while its key is
+    // held) with the same rules and colors, toggled instead of held. The
+    // port's settings decide containers, corpses and the things the game
+    // keeps out of highlighting (`EnhancementSettings`). Own option in the
+    // same section: ExcludePids=a,b,... - protos never outlined.
+    struct HighlightConfig {
+        bool containers = false;
+        bool corpses = false;
+        bool critters = false;
+        bool checkLineOfSight = false;
+        bool hiddenItems = false;
+        int itemColor = 16;
+        int containerColor = 32;
+        int containerEmptyColor = 4;
+        int corpseColor = 32;
+        int corpseEmptyColor = 4;
+        int motionScanner = 0;
+        std::vector<int> excludedPids;
+    };
+
+    constexpr HudText kTextNoMotionSensor = { 170, "You aren't carrying a motion sensor." };
+    constexpr HudText kTextMotionSensorEmpty = { 171, "Your motion sensor is out of charge." };
+
+    // Objects outlined by the highlight, with the outline they got. Keys are
+    // only compared with live objects, never dereferenced.
+    std::unordered_map<Object*, int> gHighlighted;
+
+    int highlightOption(const char* key, int fallback)
+    {
+        std::string triplet = std::string("mods\\sfall-mods.ini|Highlighting|") + key;
+        int value = fallback;
+        sfall_ini_get_int(triplet.c_str(), &value);
+        return value;
+    }
+
+    HighlightConfig readHighlightConfig()
+    {
+        HighlightConfig config;
+        // The port's settings, not the mod's Containers / Corpses (see
+        // `EnhancementSettings`).
+        config.containers = settings.enhancements.highlight_containers;
+        config.corpses = settings.enhancements.highlight_corpses;
+        config.hiddenItems = settings.enhancements.highlight_hidden_items;
+        config.critters = highlightOption("Critters", 0) != 0;
+        config.checkLineOfSight = highlightOption("CheckLOS", 0) != 0;
+        config.motionScanner = highlightOption("MotionScanner", 0);
+
+        // Fallbacks as in the mod.
+        config.itemColor = highlightOption("OutlineColor", 16);
+        if (config.itemColor < 1) config.itemColor = 64;
+        config.containerColor = highlightOption("OutlineColorContainers", 32);
+        if (config.containerColor < 1) config.containerColor = 64;
+        config.containerEmptyColor = highlightOption("OutlineColorContainersEmpty", 4);
+        if (config.containerEmptyColor < 0) config.containerEmptyColor = 64;
+        config.corpseColor = highlightOption("OutlineColorCorpses", 32);
+        if (config.corpseColor < 1) config.corpseColor = 64;
+        config.corpseEmptyColor = highlightOption("OutlineColorCorpsesEmpty", 4);
+        if (config.corpseEmptyColor < 0) config.corpseEmptyColor = 64;
+
+        char excluded[512] = "";
+        sfall_ini_get_string("mods\\sfall-mods.ini|Highlighting|ExcludePids", excluded, sizeof(excluded));
+        for (char* token = strtok(excluded, ", "); token != nullptr; token = strtok(nullptr, ", ")) {
+            config.excludedPids.push_back(atoi(token));
+        }
+        return config;
+    }
+
+    // Nothing blocks the sight from dude to the object. The mod checks the
+    // line of fire, where people and critter statues standing between hide
+    // things at dude's feet; CheckLOS is "only in the player's
+    // line-of-sight", so walls and opaque objects block, critters don't.
+    bool dudeCanSee(Object* object)
+    {
+        Object* obstacle = nullptr;
+        _make_straight_path_func(gDude, gDude->tile, object->tile, nullptr, &obstacle, 0, _obj_sight_blocking_at);
+        return obstacle == nullptr || obstacle == object || obstacle->tile == object->tile;
+    }
+
+    bool dudeCanHear(Object* object)
+    {
+        int distance = critterGetStat(gDude, STAT_PERCEPTION) * 5;
+        if ((object->flags & OBJECT_TRANS_GLASS) != 0) {
+            distance /= 2;
+        }
+        return objectGetDistanceBetween(gDude, object) <= distance;
+    }
+
+    // Outline the highlight wants for the object, 0 - none.
+    int highlightOutline(Object* object, const HighlightConfig& config)
+    {
+        if ((object->flags & OBJECT_HIDDEN) != 0) {
+            return 0;
+        }
+
+        int pid = object->pid & 0xFFFFFF;
+        if (std::find(config.excludedPids.begin(), config.excludedPids.end(), pid) != config.excludedPids.end()) {
+            return 0;
+        }
+
+        ObjectType type = FrmId(object).objectType();
+        if (type == OBJ_TYPE_ITEM) {
+            bool container = itemGetType(object) == ITEM_TYPE_CONTAINER;
+            if (container && !config.containers) {
+                return 0;
+            }
+            if (!container && !_proto_action_can_pickup(ProtoId(object))) {
+                return 0;
+            }
+            // The game's "no highlight" things: containers as the mod has
+            // them (furniture, graves), the rest that can be picked up by
+            // the port's setting.
+            if ((object->flags & OBJECT_NO_HIGHLIGHT) != 0 && !container && !(config.hiddenItems && _proto_action_can_pickup(ProtoId(object)))) {
+                return 0;
+            }
+            if (config.checkLineOfSight && !dudeCanSee(object)) {
+                return 0;
+            }
+            if (container) {
+                if (objectIsLocked(object)) {
+                    return OUTLINE_TYPE_SAME_TEAM;
+                }
+                return !explorationUxObjectHasVisibleLoot(object) ? config.containerEmptyColor : config.containerColor;
+            }
+            return config.itemColor;
+        }
+
+        if (type != OBJ_TYPE_CRITTER || object == gDude) {
+            return 0;
+        }
+
+        if (critterIsDead(object)) {
+            if (!config.corpses || critterFlagCheck(object, CRITTER_NO_STEAL)) {
+                return 0;
+            }
+            if (config.checkLineOfSight && !dudeCanSee(object)) {
+                return 0;
+            }
+            return !explorationUxObjectHasVisibleLoot(object) ? config.corpseEmptyColor : config.corpseColor;
+        }
+
+        // Living critters as combat highlights them; in combat the game
+        // outlines them itself.
+        if (!config.critters || isInCombat()) {
+            return 0;
+        }
+        if (object->data.critter.combat.team == gDude->data.critter.combat.team) {
+            return OUTLINE_TYPE_FRIENDLY;
+        }
+        if (!dudeCanSee(object)) {
+            return dudeCanHear(object) ? OUTLINE_TYPE_BLOCKED : 0;
+        }
+        return OUTLINE_TYPE_HOSTILE;
+    }
+
+    void setObjectOutline(Object* object, int outline)
+    {
+        // The rect of an outlined object covers its outline.
+        Rect before;
+        objectGetRect(object, &before);
+        object->outline = static_cast<OutlineType>(outline);
+        Rect after;
+        objectGetRect(object, &after);
+        rectUnion(&before, &after, &before);
+        tileWindowRefreshRect(&before, object->elevation);
+    }
+
+    // Outlines what should be outlined on the current elevation now (objects
+    // appear, disappear, come into sight) and takes the outline off what
+    // shouldn't. Objects outlined by others (combat, the object dude acts on)
+    // are left alone.
+    void applyHighlight()
+    {
+        // Entries of other elevations stay, so switching off clears them too.
+        HighlightConfig config = readHighlightConfig();
+        for (Object* object = objectFindFirstAtElevation(gElevation); object != nullptr; object = objectFindNextAtElevation()) {
+            auto it = gHighlighted.find(object);
+            bool ours = it != gHighlighted.end() && object->outline == it->second;
+            if (!ours) {
+                if (it != gHighlighted.end()) {
+                    gHighlighted.erase(it);
+                }
+                if (object->outline != OUTLINE_TYPE_NONE) {
+                    continue;
+                }
+            }
+
+            int outline = highlightOutline(object, config);
+            if (outline != 0) {
+                if (object->outline != outline) {
+                    setObjectOutline(object, outline);
+                }
+                gHighlighted[object] = outline;
+            } else if (ours) {
+                setObjectOutline(object, OUTLINE_TYPE_NONE);
+                gHighlighted.erase(object);
+            }
+        }
+    }
+
+    void clearHighlight()
+    {
+        for (MapElevation elevation = ELEVATION_FIRST; elevation < ELEVATION_COUNT; elevation++) {
+            for (Object* object = objectFindFirstAtElevation(elevation); object != nullptr; object = objectFindNextAtElevation()) {
+                auto it = gHighlighted.find(object);
+                if (it != gHighlighted.end() && object->outline == it->second) {
+                    setObjectOutline(object, OUTLINE_TYPE_NONE);
+                }
+            }
+        }
+        gHighlighted.clear();
+    }
+
+    // The mod's MotionScanner option: 1 - a motion sensor must be carried,
+    // 2 - and each switching on takes a charge.
+    bool highlightMotionScannerAllows()
+    {
+        int mode = highlightOption("MotionScanner", 0);
+        if (mode == 0) {
+            return true;
+        }
+
+        Object* scanner = objectGetCarriedObjectByProtoId(gDude, ItemProtoTypeId::MotionSensor);
+        if (scanner == nullptr) {
+            displayMonitorAddMessage(const_cast<char*>(text(kTextNoMotionSensor)));
+            return false;
+        }
+
+        if (mode >= 2) {
+            if (miscItemGetCharges(scanner) <= 0) {
+                displayMonitorAddMessage(const_cast<char*>(text(kTextMotionSensorEmpty)));
+                return false;
+            }
+            miscItemConsumeCharge(scanner);
+        }
+        return true;
+    }
+
+    void setHighlight(bool active)
+    {
+        if (gHighlightActive == active) {
+            return;
+        }
+
+        if (active && !highlightMotionScannerAllows()) {
+            return;
+        }
+
+        gHighlightActive = active;
+        gHighlightTime = getTicks();
+        if (active) {
+            applyHighlight();
+        } else {
+            clearHighlight();
+        }
+    }
+
+    void ticker()
+    {
+        if (!gInitialized) {
+            return;
+        }
+
+        // Items appear (dropped, map changed), keep them outlined.
+        unsigned int now = getTicks();
+        if (gHighlightActive && getTicksBetween(now, gHighlightTime) >= kHighlightRefreshMs) {
+            gHighlightTime = now;
+            if (gGameLoaded) {
+                applyHighlight();
+            }
+        }
+    }
+
+    // MARK: Bottom Gamepad Hint Bar (20dp black-gold strip)
+
+    void buildGamepadHints(MuiContext& ui, const MuiRect& safe)
+    {
+        float barH = ui.dp(20.0f);
+        MuiRect bar = { safe.x, safe.bottom() - barH, safe.w, barH };
+        ui.mark(elementWidgetId(HudElementId::GamepadHints), bar);
+        gElementRects[static_cast<int>(HudElementId::GamepadHints)] = bar;
+
+        muiFillRect(bar, muiRgb(0x070907, 215));
+        muiFillRect({ bar.x, bar.y, bar.w, ui.dp(1.0f) }, kSkinBronze.withAlpha(190));
+
+        struct HintEntry {
+            GamepadHintButton btn;
+            std::u32string label;
+        };
+
+        std::vector<HintEntry> entries;
+        if (muiRadialIsOpen()) {
+            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1308, "Target" })) });
+            entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1327, "Confirm" })) });
+            entries.push_back({ GamepadHintButton::B, muiDecodeGameText(text({ 1309, "Cancel" })) });
+        } else if (isInCombat()) {
+            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1300, "Move" })) });
+            entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1316, "Attack" })) });
+            entries.push_back({ GamepadHintButton::X, muiDecodeGameText(text({ 1367, "Attack Mode" })) });
+            entries.push_back({ GamepadHintButton::Y, muiDecodeGameText(text({ 1368, "Aim" })) });
+            entries.push_back({ GamepadHintButton::RB, muiDecodeGameText(text({ 1366, "Switch Target" })) });
+            entries.push_back({ GamepadHintButton::RT, muiDecodeGameText(text({ 1329, "Quick Meds" })) });
+            entries.push_back({ GamepadHintButton::LB, muiDecodeGameText(text({ 1322, "Hold LB+RB End Turn" })) });
+        } else {
+            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1300, "Move" })) });
+            entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1302, "Interact" })) });
+            entries.push_back({ GamepadHintButton::X, muiDecodeGameText(text({ 1303, "Action Menu" })) });
+            entries.push_back({ GamepadHintButton::Y, muiDecodeGameText(text({ 1304, "Nearby / Highlight" })) });
+            entries.push_back({ GamepadHintButton::LB, muiDecodeGameText(text({ 1305, "System Wheel" })) });
+            entries.push_back({ GamepadHintButton::RB, muiDecodeGameText(text({ 1306, "Tactics Wheel" })) });
+        }
+
+        float textSize = ui.dp(10.5f);
+        float keySize = ui.dp(9.5f);
+        float itemGap = ui.dp(10.0f);
+        float keyPad = ui.dp(4.0f);
+        float keyGap = ui.dp(3.0f);
+
+        std::vector<std::u32string> keyLabels;
+        std::vector<float> itemWidths;
+        float totalW = 0.0f;
+        for (size_t i = 0; i < entries.size(); i++) {
+            std::u32string k = gamepadHintLabel(entries[i].btn);
+            float kw = muiTextWidth(k, keySize) + keyPad * 2.0f;
+            float lw = muiTextWidth(entries[i].label, textSize);
+            float w = kw + keyGap + lw;
+            keyLabels.push_back(std::move(k));
+            itemWidths.push_back(w);
+            if (i > 0) {
+                totalW += itemGap;
+            }
+            totalW += w;
+        }
+
+        float scaleDown = totalW > bar.w - ui.dp(16.0f) ? std::max((bar.w - ui.dp(16.0f)) / totalW, 0.78f) : 1.0f;
+        textSize *= scaleDown;
+        keySize *= scaleDown;
+        itemGap *= scaleDown;
+
+        totalW = 0.0f;
+        for (size_t i = 0; i < entries.size(); i++) {
+            float kw = muiTextWidth(keyLabels[i], keySize) + keyPad * 2.0f;
+            float lw = muiTextWidth(entries[i].label, textSize);
+            itemWidths[i] = kw + keyGap + lw;
+            if (i > 0) {
+                totalW += itemGap;
+            }
+            totalW += itemWidths[i];
+        }
+
+        float x = bar.x + std::max((bar.w - totalW) * 0.5f, ui.dp(8.0f));
+        float pillH = bar.h - ui.dp(5.0f);
+        float pillY = bar.y + ui.dp(3.0f);
+        muiPushClip(bar);
+        for (size_t i = 0; i < entries.size(); i++) {
+            if (x + itemWidths[i] > bar.right() - ui.dp(4.0f)) {
+                break;
+            }
+            float kw = muiTextWidth(keyLabels[i], keySize) + keyPad * 2.0f;
+            MuiRect keyCap = { x, pillY, kw, pillH };
+            muiFillRoundRect(keyCap, ui.dp(2.5f), muiRgb(0x23251E));
+            muiStrokeRoundRect(keyCap, ui.dp(2.5f), ui.dp(0.9f), kSkinBronze);
+            muiDrawTextAligned(keyLabels[i], keyCap, keySize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+
+            float lx = keyCap.right() + keyGap;
+            float lw = muiTextWidth(entries[i].label, textSize);
+            muiDrawTextAligned(entries[i].label, { lx, bar.y + ui.dp(0.5f), lw, bar.h }, textSize, muiRgb(0xDCE3D0), MuiAlign::Start, MuiAlign::Center);
+            x += itemWidths[i] + itemGap;
+        }
+        muiPopClip();
+    }
+
+    // On the map: closes radial wheel, then log, then opens game's menu (Esc).
+    void HudScreen::back()
+    {
+        if (muiRadialIsOpen()) {
+            muiRadialClose();
+            return;
+        }
+
+        if (gLogOpen) {
+            gLogOpen = false;
+            return;
+        }
+
+        if (gEnabled) {
+            gameCommandPost(GameCommandType::Menu);
+        }
+    }
+
+    bool HudScreen::isActive()
+    {
+        // Leaving the game (Exit confirmed, death): the HUD doesn't come back
+        // for the frames before the main menu.
+        if (!hudVisible() || _game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE) {
+            if (muiRadialIsOpen()) {
+                muiRadialClose();
+            }
+            gElementRects.clear();
+            gModeChips.clear();
+            return false;
+        }
+        return true;
+    }
+
+    void HudScreen::build(MuiContext& ui)
+    {
+        gElementRects.clear();
+        gTooltipVisible = false;
+        gOutputWidth = ui.screenRect().w;
+
+        // Smooth touch chrome fade between gamepad and touch modes, scaled by user HUD opacity.
+        bool gamepadActive = gamepadIsActive();
+        float hudOpacity = std::clamp(settings.handheld.touch_hud_opacity, 30, 100) / 100.0f;
+        float targetAlpha = gamepadActive ? 0.0f : hudOpacity;
+        if (muiReduceMotion() || gTouchAlphaLastMs == 0) {
+            gTouchButtonsAlpha = targetAlpha;
+        } else {
+            unsigned int dt = ui.now - gTouchAlphaLastMs;
+            float step = static_cast<float>(std::min(dt, 100u)) / 160.0f;
+            if (gTouchButtonsAlpha < targetAlpha) {
+                gTouchButtonsAlpha = std::min(gTouchButtonsAlpha + step, targetAlpha);
+            } else if (gTouchButtonsAlpha > targetAlpha) {
+                gTouchButtonsAlpha = std::max(gTouchButtonsAlpha - step, targetAlpha);
+            }
+        }
+        gTouchAlphaLastMs = ui.now;
+        bool showTouchChrome = gTouchButtonsAlpha > 0.02f;
+
+        // Layout in output pixels, safe area from the mobile UI.
+        MuiRect screen = ui.screenRect();
+        MuiRect safe = ui.safeRect();
+        float hintReserve = gamepadActive ? ui.dp(22.0f) : 0.0f;
+        HudMetrics metrics;
+        metrics.screenWidth = static_cast<int>(screen.w);
+        metrics.screenHeight = static_cast<int>(screen.h);
+        metrics.pixelsPerDp = ui.pixelsPerDp;
+        metrics.insetLeft = static_cast<int>(safe.x);
+        metrics.insetTop = static_cast<int>(safe.y);
+        metrics.insetRight = static_cast<int>(screen.w - safe.right());
+        metrics.insetBottom = static_cast<int>(screen.h - safe.bottom() + hintReserve);
+
+        bool partyOrders = partyOrdersAvailable();
+        bool tacticalView = settings.enhancements.tactical_view;
+        if (gCombatButtonsEnabled) {
+            gCombatEndOutlook = combatEndOutlook();
+        }
+        bool bySituation = settings.enhancements.combat_end_buttons_by_situation;
+        bool endTurn = !bySituation || gCombatEndOutlook != CombatEndOutlook::EndsThisRound;
+        bool endCombat = !bySituation || gCombatEndOutlook != CombatEndOutlook::Refused;
+
+        HudLayout layout = hudLayoutLandscape();
+        for (HudGroupSpec& group : layout.groups) {
+            if (group.id == HudGroupId::StatusCapsule) {
+                group.anchor = showTouchChrome ? HudAnchor::Top : HudAnchor::TopLeft;
+                group.avoidOthers = showTouchChrome;
+            }
+
+            if (group.id == HudGroupId::Indicators || group.id == HudGroupId::GamepadHints) {
+                group.lines.clear();
+                continue;
+            }
+
+            if (!showTouchChrome && (group.id == HudGroupId::System || group.id == HudGroupId::Screens || group.id == HudGroupId::Tools || group.id == HudGroupId::Log)) {
+                group.lines.clear();
+                continue;
+            }
+
+            for (auto& line : group.lines) {
+                line.erase(std::remove_if(line.begin(), line.end(), [&](const HudElementSpec& element) {
+                    return (element.id == HudElementId::PartyOrders && !partyOrders)
+                        || (element.id == HudElementId::TacticalView && (!tacticalView || gamepadActive))
+                        || (element.id == HudElementId::EndTurn && !endTurn)
+                        || (element.id == HudElementId::EndCombat && !endCombat)
+                        || (element.id == HudElementId::Modes && gamepadActive);
+                }),
+                    line.end());
+            }
+        }
+        if (!partyOrders && muiIsActionListOpen("hud.orders")) {
+            muiCloseActionList();
+        }
+
+        std::vector<HudPlacedGroup> groups = hudLayoutPlace(layout, metrics);
+
+        MuiRect logButton = { safe.x + ui.dp(6.0f), safe.bottom() - hintReserve - ui.dp(44.0f), ui.dp(38.0f), ui.dp(38.0f) };
+        MuiRect weaponGroup = { safe.right() - ui.dp(220.0f), safe.bottom() - hintReserve - ui.dp(90.0f), ui.dp(210.0f), ui.dp(86.0f) };
+        MuiRect weaponPanelRect = weaponGroup;
+        MuiRect systemGroup = { safe.x + ui.dp(6.0f), safe.y + ui.dp(6.0f), ui.dp(120.0f), ui.dp(38.0f) };
+
+        for (const HudPlacedGroup& group : groups) {
+            if (group.id == HudGroupId::Weapon) {
+                weaponGroup = {
+                    static_cast<float>(group.rect.x),
+                    static_cast<float>(group.rect.y),
+                    static_cast<float>(group.rect.width),
+                    static_cast<float>(group.rect.height),
+                };
+                weaponPanelRect = {
+                    weaponGroup.x + group.panel.x,
+                    weaponGroup.y + group.panel.y,
+                    static_cast<float>(group.panel.width),
+                    static_cast<float>(group.panel.height),
+                };
+                break;
+            }
+        }
+
+        const bool baseInteractive = ui.isInteractive;
+        for (const HudPlacedGroup& group : groups) {
+            if (group.elements.empty()) {
+                continue;
+            }
+
+            MuiRect groupRect = {
+                static_cast<float>(group.rect.x),
+                static_cast<float>(group.rect.y),
+                static_cast<float>(group.rect.width),
+                static_cast<float>(group.rect.height),
+            };
+
+            if (group.id == HudGroupId::Log) {
+                logButton = groupRect;
+            } else if (group.id == HudGroupId::System) {
+                systemGroup = groupRect;
+            }
+
+            if (group.id == HudGroupId::Combat) {
+                if (!gCombatButtonsVisible) {
+                    continue;
+                }
+                // Float combat buttons cleanly right above the Weapon Console
+                // (or above the Modes strip if shown in touch mode).
+                float anchorTop = (!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y;
+                groupRect.x = weaponPanelRect.right() - groupRect.w;
+                groupRect.y = anchorTop - ui.dp(5.0f) - groupRect.h;
+            }
+
+            bool isTouchChromeGroup = (group.id == HudGroupId::System || group.id == HudGroupId::Screens || group.id == HudGroupId::Tools || group.id == HudGroupId::Log);
+            if (isTouchChromeGroup) {
+                muiSetLayerAlpha(gTouchButtonsAlpha);
+                ui.isInteractive = baseInteractive && !gamepadActive && !muiRadialIsOpen();
+            } else {
+                muiSetLayerAlpha(1.0f);
+                ui.isInteractive = baseInteractive && !muiRadialIsOpen();
+            }
+
+            if (group.framed) {
+                MuiRect panel = {
+                    groupRect.x + group.panel.x,
+                    groupRect.y + group.panel.y,
+                    static_cast<float>(group.panel.width),
+                    static_cast<float>(group.panel.height),
+                };
+                muiSkinDrawMetalPanel(panel, ui.pixelsPerDp, true, false);
+            }
+
+            for (const HudPlacedElement& element : group.elements) {
+                MuiRect rect = {
+                    groupRect.x + element.rect.x,
+                    groupRect.y + element.rect.y,
+                    static_cast<float>(element.rect.width),
+                    static_cast<float>(element.rect.height),
+                };
+                gElementRects[static_cast<int>(element.id)] = rect;
+
+                switch (element.id) {
+                case HudElementId::StatusCapsule:
+                    buildStatusCapsule(ui, rect);
+                    break;
+                case HudElementId::Status:
+                    buildStatus(ui, rect);
+                    break;
+                case HudElementId::Modes:
+                    buildModes(ui, rect);
+                    break;
+                case HudElementId::HandLeft:
+                    buildHand(ui, rect, HAND_LEFT);
+                    break;
+                case HudElementId::HandRight:
+                    buildHand(ui, rect, HAND_RIGHT);
+                    break;
+                case HudElementId::Indicators:
+                    buildIndicators(ui, rect);
+                    break;
+                default:
+                    buildButton(ui, element.id, rect, group.framed);
+                    break;
+                }
+            }
+        }
+
+        muiSetLayerAlpha(1.0f);
+        ui.isInteractive = baseInteractive && !muiRadialIsOpen();
+
+        // Notifications of the log (mui_notify.h) and the log sit cleanly
+        // above the bottom hint bar between left side and weapon console.
+        float gap = ui.dp(6.0f);
+        float left = showTouchChrome ? (logButton.right() + gap) : (safe.x + ui.dp(8.0f));
+        float right = std::min(weaponGroup.x - gap, left + screen.w * 0.55f);
+        float bottom = safe.bottom() - hintReserve - ui.dp(6.0f);
+
+        if (gLogOpen) {
+            float top = systemGroup.bottom() + gap;
+            buildLog(ui, { left, top, std::max(right - left, ui.dp(120.0f)), std::max(bottom - top, ui.dp(80.0f)) });
+            muiNotifyHudArea({}, true);
+        } else {
+            float toastHeight = ui.dp(4.0f * 26.0f);
+            muiNotifyHudArea({ left, bottom - toastHeight, std::min(right - left, screen.w * 0.45f), toastHeight }, false);
+        }
+
+        if (gamepadActive) {
+            buildGamepadHints(ui, safe);
+        }
+
+        if (muiRadialIsOpen()) {
+            ui.isInteractive = baseInteractive;
+            muiRadialRender(ui);
+        } else {
+            if (!gLogOpen) {
+                ui.isInteractive = baseInteractive;
+                combatTacticsDrawHudInteractive(ui);
+                explorationUxDrawHudInteractive(ui);
+            }
+            ui.isInteractive = baseInteractive;
+            buildTargetHint(ui);
+            buildTooltip(ui);
+        }
+        ui.isInteractive = baseInteractive;
+    }
+
+    bool elementCenter(const MuiRect& rect, int* x, int* y)
+    {
+        if (rect.w <= 0.0f) {
+            return false;
+        }
+
+        // Output pixels to screen (logical) pixels.
+        float scale = screenGetWidth() / gOutputWidth;
+        *x = static_cast<int>(rect.centerX() * scale);
+        *y = static_cast<int>(rect.centerY() * scale);
+        return true;
+    }
+
+} // namespace
+
+#if !FALLOUT_TOUCH_ONLY
+bool touchHudIsEnabled()
+{
+    return settings.touch.hud;
+}
+#endif
+
+bool touchHudHighlightOwns(Object* object)
+{
+    auto it = gHighlighted.find(object);
+    return it != gHighlighted.end() && object->outline == it->second;
+}
+
+bool touchHudIsHighlightActive()
+{
+    return gHighlightActive;
+}
+
+void touchHudInit()
+{
+    if (!touchHudIsEnabled() || gInitialized) {
+        return;
+    }
+
+    if (messageListInit(&gMessageList)) {
+        gMessageListLoaded = messageListLoadInLanguage(&gMessageList, "game\\ce.msg", gameCharsetUiLanguage());
+    }
+
+    loadPartyOrders();
+
+    gInitialized = true;
+
+    // Bottom of the mobile UI stack, other screens go above.
+    muiPush(&gHudScreen);
+
+    if (!gTickerAdded) {
+        tickersAdd(ticker);
+        gTickerAdded = true;
+    }
+}
+
+void touchHudFree()
+{
+    if (!gInitialized) {
+        return;
+    }
+
+    if (gTickerAdded) {
+        tickersRemove(ticker);
+        gTickerAdded = false;
+    }
+
+    muiRemove(&gHudScreen);
+
+    if (gMessageListLoaded) {
+        messageListFree(&gMessageList);
+        gMessageListLoaded = false;
+    }
+
+    gMessages.clear();
+    gLogOpen = false;
+    gVisible = false;
+    gInitialized = false;
+}
+
+void touchHudShow()
+{
+    gVisible = true;
+}
+
+void touchHudHide()
+{
+    gVisible = false;
+}
+
+void touchHudSetEnabled(bool enabled)
+{
+    gEnabled = enabled;
+}
+
+void touchHudSetActionPoints(int actionPoints, int bonusActionPoints, int maxActionPoints)
+{
+    gActionPoints = actionPoints;
+    gBonusActionPoints = std::max(bonusActionPoints, 0);
+    gMaxActionPoints = maxActionPoints;
+}
+
+void touchHudSetCombatButtons(bool visible, bool enabled)
+{
+    gCombatButtonsVisible = visible;
+    gCombatButtonsEnabled = visible && enabled;
+    if (!visible) {
+        gCombatEndOutlook = CombatEndOutlook::Refused;
+    }
+    if (!visible || !enabled) {
+        gEndTurnConfirm.reset();
+    }
+}
+
+void touchHudAddMessage(const char* message)
+{
+    if (!touchHudIsEnabled() || message == nullptr) {
+        return;
+    }
+
+    gMessages.push_back(message);
+    while (gMessages.size() > kMessagesCapacity) {
+        gMessages.pop_front();
+    }
+
+    if (gLogOpen) {
+        gLogScrollToEnd = true;
+    }
+}
+
+void touchHudClearMessages()
+{
+    gMessages.clear();
+}
+
+bool touchHudHandleEvent(int eventCode)
+{
+    if (!gInitialized) {
+        return false;
+    }
+
+    switch (eventCode) {
+    case kEventQuickLoad:
+        // Game's quick load (F7), a tap is easier to hit by mistake than a
+        // key, so ask first.
+        if (interfaceBarEnabled()) {
+            if (showDialogBox(text(kTextQuickLoadConfirm), nullptr, 0, 169, 117, COLOR_AMBER, nullptr, COLOR_AMBER, DIALOG_BOX_YES_NO) != 0) {
+                gameCommandPost(GameCommandType::QuickLoad);
+            }
+        }
+        return true;
+    case kEventHighlight:
+        if (interfaceBarEnabled()) {
+            setHighlight(!gHighlightActive);
+        }
+        return true;
+    case kEventCancelTarget:
+        gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+        return true;
+    case kEventTacticalView:
+        tacticalViewToggle();
+        return true;
+    case kEventControlCenter:
+        if (interfaceBarEnabled()) {
+            doPreferences(false);
+        }
+        return true;
+    case kEventQuickMeds:
+        if (interfaceBarEnabled() && gDude != nullptr) {
+            combatTacticsOpenQuickMeds();
+        }
+        return true;
+    case kEventAreaInfo:
+        explorationUxToggleAreaInfo();
+        return true;
+    case kEventOpenSystemRadial:
+        touchHudOpenSystemRadial();
+        return true;
+    case kEventOpenTacticalRadial:
+        touchHudOpenTacticalRadial();
+        return true;
+    case kEventSearchPulse:
+        explorationUxTriggerSearchPulse();
+        return true;
+    case kEventSwitchLoadout:
+        explorationUxApplyLoadoutNow(-1);
+        return true;
+    }
+
+    if (eventCode >= kEventPinnedWheelBase && eventCode < kEventPinnedWheelBase + 8) {
+        int slotIdx = eventCode - kEventPinnedWheelBase;
+        std::vector<int> pinned = explorationUxGetPinnedWheelPids();
+        if (slotIdx >= 0 && slotIdx < static_cast<int>(pinned.size())) {
+            explorationUxExecutePinnedWheelPid(pinned[slotIdx]);
+        }
+        return true;
+    }
+
+    if (eventCode >= kEventModeBase && eventCode < kEventModeBase + static_cast<int>(gModeChips.size())) {
+        int index = eventCode - kEventModeBase;
+        if (interfaceBarEnabled()) {
+            interfaceSetCurrentItemAction(gModeChips[index].action);
+        }
+        return true;
+    }
+
+    return false;
+}
+
+void touchHudOpenSystemRadial(float centerX, float centerY)
+{
+    if (!gInitialized || !hudVisible()) {
+        return;
+    }
+
+    std::u32string invCost;
+    bool invBlocked = false;
+    muiInventoryCost(&invCost, &invBlocked);
+    bool pipboyOk = pipboyUnavailableReason() == PipboyUnavailable::None;
+
+    std::vector<MuiRadialItem> items = {
+        { kRadialSysInventory, MuiIcon::Inventory, muiDecodeGameText(text({ 103, "Inventory" })), invCost, !invBlocked, false },
+        { kRadialSysCharacter, MuiIcon::Character, muiDecodeGameText(text({ 104, "Character" })), U"", true, false },
+        { kRadialSysPipboy, MuiIcon::Pipboy, muiDecodeGameText(text({ 105, "Pip-Boy" })), U"", pipboyOk, false },
+        { kRadialSysMap, MuiIcon::Map, muiDecodeGameText(text({ 106, "Map" })), U"", true, false },
+        { kRadialSysSkills, MuiIcon::Skills, muiDecodeGameText(text({ 107, "Skills" })), U"", true, targetingSkill() != SKILL_INVALID },
+        { kRadialSysAreaInfo, MuiIcon::Log, muiDecodeGameText(text({ 1328, "Area Info" })), U"", true, gLogOpen },
+        { kRadialSysMenu, MuiIcon::Menu, muiDecodeGameText(text({ 100, "Menu" })), U"", true, false },
+        { kRadialSysControlCenter, MuiIcon::Science, muiDecodeGameText(text({ 1459, "Handheld Control Center" })), U"", true, false },
+    };
+
+    muiRadialOpen(text({ 1305, "System Wheel" }), centerX, centerY, items, [](int id) {
+        switch (id) {
+        case kRadialSysInventory:
+            gameCommandPost(GameCommandType::Inventory);
+            break;
+        case kRadialSysCharacter:
+            gameCommandPost(GameCommandType::Character);
+            break;
+        case kRadialSysPipboy:
+            gameCommandPost(GameCommandType::Pipboy);
+            break;
+        case kRadialSysMap:
+            gameCommandPost(GameCommandType::Automap);
+            break;
+        case kRadialSysSkills:
+            gameCommandPost(GameCommandType::Skilldex);
+            break;
+        case kRadialSysAreaInfo:
+            gameCommandPost(GameCommandType::Hud, kEventAreaInfo);
+            break;
+        case kRadialSysMenu:
+            gameCommandPost(GameCommandType::Menu);
+            break;
+        case kRadialSysControlCenter:
+            gameCommandPost(GameCommandType::Hud, kEventControlCenter);
+            break;
+        }
+    });
+}
+
+void touchHudOpenTacticalRadial(float centerX, float centerY)
+{
+    if (!gInitialized || !hudVisible()) {
+        return;
+    }
+
+    int speed = std::clamp(settings.handheld.enemy_turn_speed, 1, 4);
+    std::u32string speedDetail = numberText(speed) + U"x";
+
+    int hbMode = std::clamp(settings.handheld.health_bars, 0, 2);
+    std::u32string hbDetail = muiDecodeGameText(text(
+        hbMode == 0 ? HudText { 1456, "Off" }
+                    : (hbMode == 1 ? HudText { 1457, "Bars Only" } : HudText { 1458, "Bars + Numbers" })));
+
+    auto onOff = [](bool v) -> std::u32string {
+        return v ? U"ON" : U"OFF";
+    };
+
+    int medCount = 0;
+    if (gDude != nullptr) {
+        medCount += objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::Stimpak));
+        medCount += objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::SuperStimpak));
+        medCount += objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::HealingPowder));
+    }
+
+    static const HudText kAutoStyles[4] = {
+        { 1519, "Balanced" },
+        { 1520, "Aggressive" },
+        { 1521, "Ranged" },
+        { 1522, "Auto-Heal" },
+    };
+    int autoStyleIdx = std::clamp(settings.handheld.combat_auto_style, 0, 3);
+    std::u32string autoStyleDetail = muiDecodeGameText(text(kAutoStyles[autoStyleIdx]));
+
+    std::vector<MuiRadialItem> items = {
+        { kRadialTacQuickSave, MuiIcon::QuickSave, muiDecodeGameText(text({ 101, "Quick save" })), U"", true, false },
+        { kRadialTacQuickLoad, MuiIcon::QuickLoad, muiDecodeGameText(text({ 102, "Quick load" })), U"", true, false },
+        { kRadialTacEnemySpeed, MuiIcon::Play, muiDecodeGameText(text({ 1341, "Enemy Turn Speed" })), speedDetail, true, speed > 1 },
+        { kRadialTacHealthBars, MuiIcon::HitPoints, muiDecodeGameText(text({ 1342, "Health Bars" })), hbDetail, true, hbMode > 0 },
+        { kRadialTacApproachAttack, MuiIcon::Kick, muiDecodeGameText(text({ 1340, "Approach & Attack" })), onOff(settings.handheld.approach_attack), true, settings.handheld.approach_attack },
+        { kRadialTacRangePreview, MuiIcon::Target, muiDecodeGameText(text({ 1344, "Range & Burst Warning" })), onOff(settings.handheld.range_preview), true, settings.handheld.range_preview },
+        { kRadialTacAutoCombat, MuiIcon::Burst, muiDecodeGameText(text({ 1345, "Auto Combat" })), onOff(settings.handheld.combat_auto), true, settings.handheld.combat_auto },
+        { kRadialTacAutoCombatStyle, MuiIcon::Skills, muiDecodeGameText(text({ 1518, "Auto-Combat Style" })), autoStyleDetail, true, autoStyleIdx != 0 },
+        { kRadialTacQuickMeds, MuiIcon::Stimpak, muiDecodeGameText(text({ 1329, "Quick Meds" })), numberText(medCount), medCount > 0, medCount > 0 },
+        { kRadialTacMinimap, MuiIcon::Map, muiDecodeGameText(text({ 1561, "Minimap" })), onOff(settings.handheld.hud_minimap), true, settings.handheld.hud_minimap },
+        { kRadialTacTacticalView, MuiIcon::TacticalView, muiDecodeGameText(text({ 373, "Tactical view" })), onOff(tacticalViewIsOn()), settings.enhancements.tactical_view, tacticalViewIsOn() },
+    };
+
+    if (!isInCombat()) {
+        items.insert(items.begin(), { kRadialTacStartCombat, MuiIcon::Aim, muiDecodeGameText(text(kTextStartCombat)), U"", true, false });
+        if (settings.handheld.active_search_pulse) {
+            items.push_back({ kRadialTacSearchPulse, MuiIcon::Highlight, muiDecodeGameText(text({ 1562, "Sonar Scan" })), U"", true, touchHudIsHighlightActive() });
+        }
+    }
+
+    if (settings.handheld.loadout_presets_enabled && gDude != nullptr) {
+        static const HudText kLoadoutNames[3] = {
+            { 1596, "Combat" },
+            { 1597, "Speech" },
+            { 1598, "Tech" },
+        };
+        int curLoadout = std::clamp(settings.handheld.active_loadout, 0, 2);
+        items.push_back({ kRadialTacSwitchLoadout, MuiIcon::FilterArmor, muiDecodeGameText(text({ 1603, "Switch Loadout" })), muiDecodeGameText(text(kLoadoutNames[curLoadout])), true, false });
+    }
+
+    if (settings.handheld.custom_wheel_slots && gDude != nullptr) {
+        std::vector<int> pinned = explorationUxGetPinnedWheelPids();
+        for (size_t i = 0; i < pinned.size() && i < 4; i++) {
+            Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pinned[i]));
+            int qty = objectGetCarriedQuantityByProtoId(gDude, ProtoId(pinned[i]));
+            if (item != nullptr && qty > 0) {
+                ItemType it = itemGetType(item);
+                MuiIcon icon = (it == ITEM_TYPE_DRUG) ? MuiIcon::Stimpak : (it == ITEM_TYPE_WEAPON ? MuiIcon::FilterWeapons : MuiIcon::Use);
+                items.push_back({ kRadialTacPinnedBase + static_cast<int>(i), icon, muiDecodeGameText(objectGetName(item)), U"x" + numberText(qty), true, false });
+            }
+        }
+    }
+
+    muiRadialOpen(text({ 1306, "Tactics Wheel" }), centerX, centerY, items, [](int id) {
+        auto notifySetting = [](const HudText& label, const std::u32string& value) {
+            std::u32string msg = muiDecodeGameText(text(label)) + U": " + value;
+            muiNotify(muiEncodeGameText(msg).c_str(), MuiNoticeKind::Log);
+        };
+
+        switch (id) {
+        case kRadialTacQuickSave:
+            gameCommandPost(GameCommandType::QuickSave);
+            break;
+        case kRadialTacQuickLoad:
+            gameCommandPost(GameCommandType::Hud, kEventQuickLoad);
+            break;
+        case kRadialTacEnemySpeed: {
+            int next = (std::clamp(settings.handheld.enemy_turn_speed, 1, 4) % 4) + 1;
+            settings.handheld.enemy_turn_speed = next;
+            notifySetting({ 1341, "Enemy Turn Speed" }, numberText(next) + U"x");
+            break;
+        }
+        case kRadialTacHealthBars: {
+            int next = (std::clamp(settings.handheld.health_bars, 0, 2) + 1) % 3;
+            settings.handheld.health_bars = next;
+            std::u32string label = muiDecodeGameText(text(
+                next == 0 ? HudText { 1456, "Off" }
+                          : (next == 1 ? HudText { 1457, "Bars Only" } : HudText { 1458, "Bars + Numbers" })));
+            notifySetting({ 1342, "Health Bars" }, label);
+            break;
+        }
+        case kRadialTacApproachAttack:
+            settings.handheld.approach_attack = !settings.handheld.approach_attack;
+            notifySetting({ 1340, "Approach & Attack" }, settings.handheld.approach_attack ? U"ON" : U"OFF");
+            break;
+        case kRadialTacRangePreview:
+            settings.handheld.range_preview = !settings.handheld.range_preview;
+            notifySetting({ 1344, "Range & Burst Warning" }, settings.handheld.range_preview ? U"ON" : U"OFF");
+            break;
+        case kRadialTacAutoCombat:
+            settings.handheld.combat_auto = !settings.handheld.combat_auto;
+            notifySetting({ 1345, "Auto Combat" }, settings.handheld.combat_auto ? U"ON" : U"OFF");
+            break;
+        case kRadialTacAutoCombatStyle: {
+            static const HudText kStyles[4] = {
+                { 1519, "Balanced" },
+                { 1520, "Aggressive" },
+                { 1521, "Ranged" },
+                { 1522, "Auto-Heal" },
+            };
+            int next = (std::clamp(settings.handheld.combat_auto_style, 0, 3) + 1) % 4;
+            settings.handheld.combat_auto_style = next;
+            settingsSave();
+            notifySetting({ 1518, "Auto-Combat Style" }, muiDecodeGameText(text(kStyles[next])));
+            break;
+        }
+        case kRadialTacMinimap:
+            settings.handheld.hud_minimap = !settings.handheld.hud_minimap;
+            settingsSave();
+            notifySetting({ 1561, "Minimap" }, settings.handheld.hud_minimap ? U"ON" : U"OFF");
+            break;
+        case kRadialTacSearchPulse:
+            gameCommandPost(GameCommandType::Hud, kEventSearchPulse);
+            break;
+        case kRadialTacSwitchLoadout:
+            gameCommandPost(GameCommandType::Hud, kEventSwitchLoadout);
+            break;
+        case kRadialTacQuickMeds:
+            gameCommandPost(GameCommandType::Hud, kEventQuickMeds);
+            break;
+        case kRadialTacTacticalView:
+            gameCommandPost(GameCommandType::Hud, kEventTacticalView);
+            break;
+        case kRadialTacStartCombat:
+            gameCommandPost(GameCommandType::StartCombat);
+            break;
+        default:
+            if (id >= kRadialTacPinnedBase && id < kRadialTacPinnedBase + 8) {
+                gameCommandPost(GameCommandType::Hud, kEventPinnedWheelBase + (id - kRadialTacPinnedBase));
+            }
+            break;
+        }
+    });
+}
+
+void touchHudToggleHighlight()
+{
+    gameCommandPost(GameCommandType::Hud, kEventHighlight);
+}
+
+void touchHudSetHighlight(bool active)
+{
+    if (!gInitialized) {
+        return;
+    }
+    if (gHighlightActive != active) {
+        setHighlight(active);
+    }
+}
+
+bool touchHudInvokePartyOrder(const char* iniKey)
+{
+    if (iniKey == nullptr || gPartyOrders.empty()) {
+        return false;
+    }
+    for (const AvailableOrder& avail : gPartyOrders) {
+        if (avail.order != nullptr && avail.order->iniKey != nullptr && strcmp(avail.order->iniKey, iniKey) == 0) {
+            sfall_kb_press_hotkey(avail.keys.data(), static_cast<int>(avail.keys.size()));
+            return true;
+        }
+    }
+    return false;
+}
+
+void touchHudToggleLog()
+{
+    gLogOpen = !gLogOpen;
+    if (gLogOpen) {
+        gLogScrollToEnd = true;
+    }
+}
+
+void touchHudSetIndicators(const InterfaceIndicator* indicators, int count)
+{
+    gIndicators.assign(indicators, indicators + count);
+}
+
+bool touchHudGetElementRect(HudElementId id, MuiRect* rect)
+{
+    auto it = gElementRects.find(static_cast<int>(id));
+    if (!gInitialized || it == gElementRects.end()) {
+        return false;
+    }
+
+    *rect = it->second;
+    return true;
+}
+
+bool touchHudGetElementScreenCenter(HudElementId id, int* x, int* y)
+{
+    auto it = gElementRects.find(static_cast<int>(id));
+    if (!gInitialized || it == gElementRects.end()) {
+        return false;
+    }
+
+    return elementCenter(it->second, x, y);
+}
+
+bool touchHudGetModeScreenCenter(int index, int* x, int* y)
+{
+    if (!gInitialized || index < 0 || index >= static_cast<int>(gModeChips.size())) {
+        return false;
+    }
+
+    return elementCenter(gModeChips[index].rect, x, y);
+}
+
+} // namespace fallout
