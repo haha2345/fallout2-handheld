@@ -2,7 +2,7 @@
 
 [中文主仓说明](../README.md) · [Русская версия](README.ru.md)
 
-**The C++/Android engine subdirectory of [Fallout 2 Handheld](https://github.com/haha2345/fallout2-handheld)** (`v1.1.0`), tailored for **5.5" 1080p Android handhelds with built-in physical gamepads** and Android tablets, with full **HF 1.6.2D** (RPU 2.4.34 + Chinese integration) support. Built on [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce) and the upstream mobile touch port (`fallout2-ce-mobile`). Free.
+**The C++/Android engine subdirectory of [Fallout 2 Handheld](https://github.com/haha2345/fallout2-handheld)** (`v1.1.1`), tailored for **5.5" 1080p Android handhelds with built-in physical gamepads** and Android tablets, with full **HF 1.6.2D** (RPU 2.4.34 + Chinese integration) support. Built on [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce) and the upstream mobile touch port (`fallout2-ce-mobile`). Free.
 
 **[Android: download the APK](https://github.com/haha2345/fallout2-handheld/releases/latest)** · **[Monorepo Guide](../README.md)** · **[Report a problem](https://github.com/haha2345/fallout2-handheld/issues)**
 
@@ -56,7 +56,7 @@ The bundled MiSans fonts are licensed under the Xiaomi MiSans Font Intellectual 
 
 ## Install on Android
 
-1. Download `Fallout2-Handheld-HF162D-v<ver>-arm64.apk` (e.g. `v1.1.0`) from [Releases](https://github.com/haha2345/fallout2-handheld/releases/latest) and install it. Android 7.0 or newer.
+1. Download `Fallout2-Handheld-HF162D-v<ver>-arm64.apk` (e.g. `v1.1.1`) from [Releases](https://github.com/haha2345/fallout2-handheld/releases/latest) and install it. Android 7.0 or newer.
 2. Copy your Fallout 2 / HF 1.6.2D folder from a computer to the device: as is, or as one archive (cable, cloud drive, messenger). Mods installed there (for example [RPU](https://github.com/BGforgeNet/Fallout2_Restoration_Project)) and saves come along. For HF 1.6.2D fix-pack and overlay deployment, see the [root README](../README.md).
 3. Start the app and choose that folder or archive.
 

@@ -135,6 +135,58 @@ int main()
     std::string absoluteMiss = std::string(base) + "/data/none.txt";
     CHECK(!opens(absoluteMiss.c_str()));
 
+    // Absolute paths traversing multiple execute-only (EACCES on opendir)
+    // ancestors (simulating Android 11-16 Scoped Storage /storage/.../Android/data)
+    // must anchor at the deepest readable directory and still resolve
+    // subdirectories/files case-insensitively without walking from "/".
+    std::string outer = std::string(base) + "/storage_like";
+    std::string inner = outer + "/android_data";
+    std::string pkgFiles = inner + "/pkg_files";
+    std::string ceDir = pkgFiles + "/ce.dat";
+    std::string ceFonts = ceDir + "/fonts";
+    CHECK(mkdir(outer.c_str(), 0755) == 0);
+    CHECK(mkdir(inner.c_str(), 0755) == 0);
+    CHECK(mkdir(pkgFiles.c_str(), 0755) == 0);
+    CHECK(mkdir(ceDir.c_str(), 0755) == 0);
+    CHECK(mkdir(ceFonts.c_str(), 0755) == 0);
+    writeRaw((ceFonts + "/MiSans.ttf").c_str(), "font");
+    writeRaw((inner + "/direct.txt").c_str(), "direct");
+    CHECK(chmod(inner.c_str(), 0111) == 0);
+    CHECK(chmod(outer.c_str(), 0111) == 0);
+    compatDirectoryEntryCacheClear();
+    CHECK(compat_access(ceDir.c_str(), 0) == 0);
+    CHECK(compat_is_dir(ceDir.c_str()));
+    CHECK(opens((ceDir + "\\FONTS\\MISANS.TTF").c_str()));
+    CHECK(!opens((ceDir + "\\FONTS\\NO_SUCH.TTF").c_str()));
+    CHECK(!opens((ceDir + "\\ART\\CRITTERS\\MISSING.FRM").c_str()));
+    // Direct child of an execute-only parent still resolves when exact case matches.
+    CHECK(compat_access((inner + "/direct.txt").c_str(), 0) == 0);
+    // Writing a new file under a wrong-cased existing dir resolves the parent dir case.
+    FILE* created = compat_fopen((ceDir + "\\FONTS\\new_font.ttf").c_str(), "wb");
+    CHECK(created != nullptr);
+    fputs("new", created);
+    fclose(created);
+    CHECK(opens((ceDir + "\\fonts\\NEW_FONT.TTF").c_str()));
+    // Repeated lookup of a missing file stays cached without hitting storage again.
+    CHECK(!opens((ceDir + "\\fonts\\late_added.ttf").c_str()));
+    writeRaw((ceFonts + "/late_added.ttf").c_str(), "late");
+    CHECK(!opens((ceDir + "\\fonts\\late_added.ttf").c_str()));
+    compatDirectoryEntryCacheClear();
+    CHECK(opens((ceDir + "\\FONTS\\LATE_ADDED.TTF").c_str()));
+    CHECK(chmod(outer.c_str(), 0755) == 0);
+    CHECK(chmod(inner.c_str(), 0755) == 0);
+
+    // Absolute path with wrong-cased intermediate directories still resolves
+    // by stepping up to the deepest readable ancestor.
+    std::string mixedRoot = std::string(base) + "/mixed_root";
+    std::string mixedSub = mixedRoot + "/sub_dir";
+    CHECK(mkdir(mixedRoot.c_str(), 0755) == 0);
+    CHECK(mkdir(mixedSub.c_str(), 0755) == 0);
+    writeRaw((mixedSub + "/Hello.Txt").c_str(), "hello");
+    compatDirectoryEntryCacheClear();
+    CHECK(opens((mixedRoot + "/SUB_DIR/hello.txt").c_str()));
+    CHECK(!opens((mixedRoot + "/SUB_DIR/no_such.txt").c_str()));
+
     CHECK(chdir("/") == 0);
     std::string clean = std::string("rm -rf '") + base + "'";
     CHECK(system(clean.c_str()) == 0);

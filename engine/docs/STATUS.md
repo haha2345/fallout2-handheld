@@ -9,8 +9,8 @@
 | 项目 | 状态 |
 |---|---|
 | 仓库 | [`haha2345/fallout2-handheld`](https://github.com/haha2345/fallout2-handheld)（统一单仓库，`engine/` 为引擎子目录） |
-| 当前版本 | `v1.1.0`（`versionName=1.1.0`, `versionCode=10101000`；发版统一递增 `PATCH`） |
-| Release 产物 | `Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` + `.sha256`（[GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases)） |
+| 当前版本 | `v1.1.1`（`versionName=1.1.1`, `versionCode=10101001`；发版统一递增 `PATCH`） |
+| Release 产物 | `Fallout2-Handheld-HF162D-v1.1.1-arm64.apk` + `.sha256`（[GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases)） |
 | Android variant | `release`, `arm64-v8a` |
 | 证书 SHA-256 | `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`（`CN=Fallout 2 Handheld`） |
 | CI / 发布工作流 | 仓库根目录 `.github/workflows/ci.yml` 与 `.github/workflows/android-release.yml` |

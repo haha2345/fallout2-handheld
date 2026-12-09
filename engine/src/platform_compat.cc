@@ -90,19 +90,19 @@ static std::string compatAbsolutePath(const std::string& path)
     return absolute + (path.compare(0, 2, "./") == 0 ? path.substr(2) : path);
 }
 
-static const CompatDirectoryCacheEntry* compatDirectoryEntryCacheGet(const std::string& directoryPath)
+static CompatDirectoryCacheEntry* compatDirectoryEntryCacheGet(const std::string& directoryPath, bool cacheMissing = true)
 {
     auto existing = compatDirectoryEntryCache.find(directoryPath);
     if (existing != compatDirectoryEntryCache.end()) {
         return &(existing->second);
     }
-    if (compatMissingDirectories.count(directoryPath) != 0) {
+    if (cacheMissing && compatMissingDirectories.count(directoryPath) != 0) {
         return nullptr;
     }
 
     DIR* dir = opendir(directoryPath.c_str());
     if (dir == nullptr) {
-        if (errno == ENOENT || errno == ENOTDIR) {
+        if (cacheMissing && (errno == ENOENT || errno == ENOTDIR)) {
             if (compatMissingDirectories.size() >= kCompatDirectoryEntryCacheMaxSize) {
                 compatMissingDirectories.clear();
             }
@@ -634,15 +634,81 @@ static bool compatResolvePath(char* path)
 {
     char* pch = path;
     // Keys from the root: a relative path from the working directory.
-    std::string base;
     std::string directoryPath;
     if (pch[0] == '/') {
-        directoryPath = "/";
-        pch++;
+        // For absolute paths, anchor at the deepest cached or readable parent
+        // directory instead of walking top-down from "/". On Android 11-16
+        // (Scoped Storage FUSE and SELinux), ancestor directories like "/",
+        // "/storage", "/storage/emulated/0", and "/storage/emulated/0/Android/data"
+        // may reject opendir()/access() with EACCES/ENOENT or filter readdir()
+        // entries even when the app's own external files dir (".../files/ce.dat")
+        // is directly readable.
+        size_t end = strlen(path);
+        while (end > 1 && path[end - 1] == '/') {
+            end--;
+        }
+        if (end <= 1) {
+            return true;
+        }
+
+        bool anchored = false;
+        auto findAnchor = [&](bool allowOpen) {
+            size_t pos = end;
+            while (pos > 0) {
+                while (pos > 0 && path[pos - 1] != '/') {
+                    pos--;
+                }
+                char* componentStart = path + pos;
+                size_t prefixEnd = pos;
+                while (prefixEnd > 1 && path[prefixEnd - 1] == '/') {
+                    prefixEnd--;
+                }
+                std::string prefix = (prefixEnd == 0)
+                    ? std::string("/")
+                    : std::string(path, prefixEnd);
+
+                bool hit = allowOpen
+                    ? (compatDirectoryEntryCacheGet(prefix, false) != nullptr)
+                    : (compatDirectoryEntryCache.find(prefix) != compatDirectoryEntryCache.end());
+                if (hit) {
+                    directoryPath = std::move(prefix);
+                    pch = componentStart;
+                    anchored = true;
+                    return;
+                }
+                if (prefixEnd <= 1) {
+                    return;
+                }
+                pos = prefixEnd;
+            }
+        };
+
+        // Phase 1: pure in-memory cache hit (0 syscalls on repeated lookups).
+        findAnchor(false);
+        // Phase 2: live bottom-up probe without poisoning compatMissingDirectories.
+        if (!anchored) {
+            findAnchor(true);
+        }
+        // Fallback when every ancestor (including "/") is unreadable (e.g.
+        // SELinux-restricted root + execute-only direct parent).
+        if (!anchored) {
+            return access(path, F_OK) == 0;
+        }
     } else {
-        base = compatAbsolutePath(".");
-        directoryPath = base;
+        directoryPath = compatAbsolutePath(".");
     }
+
+    auto appendDirectoryComponent = [&directoryPath](const std::string& name) {
+        if (name == ".") {
+            return;
+        }
+        if (directoryPath == "/") {
+            directoryPath += name;
+        } else {
+            directoryPath += '/';
+            directoryPath += name;
+        }
+    };
 
     while (true) {
         while (*pch == '/') {
@@ -661,9 +727,20 @@ static bool compatResolvePath(char* path)
             length = strlen(pch);
         }
 
-        const CompatDirectoryCacheEntry* directoryCacheEntry = compatDirectoryEntryCacheGet(directoryPath);
+        CompatDirectoryCacheEntry* directoryCacheEntry = compatDirectoryEntryCacheGet(directoryPath);
         if (directoryCacheEntry == nullptr) {
-            return compatMissingDirectories.count(directoryPath) == 0;
+            if (compatMissingDirectories.count(directoryPath) != 0) {
+                return false;
+            }
+            // Traverse-only (EACCES) directory: keep this component as-is and
+            // continue descending so readable child directories (e.g. ce.dat/)
+            // still resolve case-insensitively.
+            if (sep == nullptr) {
+                return true;
+            }
+            appendDirectoryComponent(std::string(pch, length));
+            pch = sep + 1;
+            continue;
         }
 
         std::string component(pch, length);
@@ -678,9 +755,7 @@ static bool compatResolvePath(char* path)
             break;
         }
 
-        *sep = '\0';
-        directoryPath = base.empty() ? std::string(path) : base + "/" + path;
-        *sep = '/';
+        appendDirectoryComponent(cacheEntry->second);
 
         pch = sep + 1;
     }
