@@ -56,6 +56,8 @@ void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton phys
 void gamepadResetBindings();
 bool gamepadHasCustomBindings();
 bool gamepadRawPhysicalPressed(GamepadButton physicalBtn);
+// Unswapped hardware button position state (ignores `abxy_swap`) for controller schematics.
+bool gamepadHardwareButtonPressed(GamepadButton hardwarePos);
 void gamepadSetListeningForRebind(bool listening);
 bool gamepadIsListeningForRebind();
 GamepadButton gamepadPollRebindCapturedButton();

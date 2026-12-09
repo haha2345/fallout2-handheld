@@ -411,10 +411,12 @@ namespace {
         std::u32string offerLabel = muiDecodeGameText(text(kTextOffer, "OFFER"));
 
         if (!view.partyMemberBarter) {
-            float btnGap = ui.dp(4.0f);
             bool showJunkBtn = settings.handheld.item_lock_junk;
-            float junkW = showJunkBtn ? std::floor(controlsW * 0.28f) : 0.0f;
-            float balW = showJunkBtn ? std::floor(controlsW * 0.31f) : std::floor(controlsW * 0.52f);
+            float btnGap = controlsW < ui.dp(180.0f) ? ui.dp(2.0f) : ui.dp(4.0f);
+            float availW = std::max(0.0f, controlsW - (showJunkBtn ? 2.0f : 1.0f) * btnGap);
+            float junkW = showJunkBtn ? std::floor(availW * 0.27f) : 0.0f;
+            float balW = showJunkBtn ? std::floor(availW * 0.32f) : std::floor(availW * 0.50f);
+            float offerW = std::max(0.0f, availW - junkW - balW);
             float curX = controlsX;
             if (showJunkBtn) {
                 MuiRect junkRect = { curX, centerBottom.y, junkW, centerBottom.h };
@@ -429,7 +431,7 @@ namespace {
                 curX = junkRect.right() + btnGap;
             }
             MuiRect balRect = { curX, centerBottom.y, balW, centerBottom.h };
-            MuiRect offerRect = { balRect.right() + btnGap, centerBottom.y, controlsX + controlsW - (balRect.right() + btnGap), centerBottom.h };
+            MuiRect offerRect = { balRect.right() + btnGap, centerBottom.y, offerW, centerBottom.h };
 
             std::u32string balLabel = muiDecodeGameText(muiText(kTextBalanceCaps, "Balance Caps"));
             if (gamepadIsActive()) {
@@ -451,7 +453,8 @@ namespace {
             } else {
                 muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
                 muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.accent);
-                muiDrawTextAligned(offerLabel, offerRect, ui.dp(14.0f), theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
+                float offerFont = muiFitTextSize(offerLabel, std::max(0.0f, offerRect.w - ui.dp(8.0f)), ui.dp(14.0f), ui.dp(9.0f));
+                muiDrawTextAligned(offerLabel, offerRect, offerFont, theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
             }
             if (offerTapped) {
                 muiSkinPlayButtonSound(true);

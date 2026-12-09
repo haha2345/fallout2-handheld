@@ -20,6 +20,7 @@
 #include "exploration_ux_policy.h"
 #include "fps_limiter.h"
 #include "game.h"
+#include "game_charset.h"
 #include "game_config.h"
 #include "game_movie.h"
 #include "game_sound.h"
@@ -1028,8 +1029,21 @@ namespace {
                 commitSection(curTitle, curBody);
             };
 
-            // 1. Load built-in multi-chapter walkthrough bundled inside ce.dat (`text\chinese\game\handheld_guide.txt`).
-            File* vf = fileOpen("text\\chinese\\game\\handheld_guide.txt", "rb");
+            // 1. Load built-in multi-chapter walkthrough bundled inside ce.dat,
+            //    trying the active game/UI language folder first before falling
+            //    back to `text\chinese\game\handheld_guide.txt`.
+            File* vf = nullptr;
+            auto tryOpenGuide = [&](const char* lang) {
+                if (vf != nullptr || lang == nullptr || lang[0] == '\0') {
+                    return;
+                }
+                char localizedPath[COMPAT_MAX_PATH];
+                snprintf(localizedPath, sizeof(localizedPath), "text\\%s\\game\\handheld_guide.txt", lang);
+                vf = fileOpen(localizedPath, "rb");
+            };
+            tryOpenGuide(settings.system.language.c_str());
+            tryOpenGuide(gameCharsetUiLanguage());
+            tryOpenGuide("chinese");
             if (vf != nullptr) {
                 std::string vfsBuf;
                 char chunk[4096];

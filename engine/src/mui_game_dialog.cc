@@ -629,13 +629,55 @@ namespace {
         float lineHeight = std::max(muiLineHeight(size), size * 1.42f);
         MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(12.0f)) : rect.inset(ui.dp(14.0f), ui.dp(10.0f));
 
-        // Speaker name as the header in tall mode (wide mode already shows it on left console).
-        if (tall && gGameDialogSpeaker != nullptr) {
+        // Speaker name + compact voice replay & quick font tier controls in tall mode
+        // (wide mode shows them in the left console).
+        bool showTallFont = settings.handheld.dialog_quick_bar;
+        bool showTallReplay = canReplayDialogVoice();
+        if (tall && (gGameDialogSpeaker != nullptr || showTallFont || showTallReplay)) {
             float nameSize = ui.dp(16.0f);
-            float nameHeight = std::max(muiLineHeight(nameSize), ui.dp(24.0f));
-            muiDrawTextAligned(muiDecodeGameText(objectGetName(gGameDialogSpeaker)), { content.x, content.y, content.w, nameHeight }, nameSize, skin ? kSkinAmber : theme.accent, MuiAlign::Start, MuiAlign::Center);
-            content.y += nameHeight + ui.dp(4.0f);
-            content.h -= nameHeight + ui.dp(4.0f);
+            float headerH = std::max(muiLineHeight(nameSize), ui.dp(28.0f));
+            float ctrlGap = ui.dp(6.0f);
+            float rightX = content.right();
+
+            if (showTallFont) {
+                static const int kTierIds[3] = { 1531, 1532, 1533 };
+                static const char* const kTierFallbacks[3] = { "Standard", "Large", "Extra Large" };
+                int curTier = std::clamp(settings.handheld.dialog_font_tier, 0, 2);
+                std::u32string fontLabel = partyText(1557, "Font") + U": " + partyText(kTierIds[curTier], kTierFallbacks[curTier]);
+                float chipSize = ui.dp(11.5f);
+                float chipW = std::min(content.w * 0.34f, muiTextWidth(fontLabel, chipSize) + ui.dp(16.0f));
+                MuiRect fontRect = { rightX - chipW, content.y, chipW, headerH };
+                if (ui.button("talk.tall.font", fontRect, fontLabel, curTier > 0 ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                    muiSkinPlayButtonSound(false);
+                    settings.handheld.dialog_font_tier = (curTier + 1) % 3;
+                    settingsSave();
+                }
+                rightX = fontRect.x - ctrlGap;
+            }
+
+            if (showTallReplay) {
+                std::u32string replayLabel = U"♪ " + partyText(kTextReplayVoice, "Replay Voice");
+                float chipSize = ui.dp(11.5f);
+                float replayW = std::min(content.w * 0.30f, muiTextWidth(replayLabel, chipSize) + ui.dp(16.0f));
+                MuiRect replayRect = { rightX - replayW, content.y, replayW, headerH };
+                if (ui.button("talk.tall.replay", replayRect, replayLabel, MuiButtonStyle::Normal)) {
+                    muiSkinPlayButtonSound(false);
+                    replayDialogVoice();
+                }
+                rightX = replayRect.x - ctrlGap;
+            }
+
+            if (gGameDialogSpeaker != nullptr && rightX > content.x + ui.dp(24.0f)) {
+                std::u32string speaker = muiDecodeGameText(objectGetName(gGameDialogSpeaker));
+                MuiRect nameRect = { content.x, content.y, rightX - content.x, headerH };
+                float fitName = muiFitTextSize(speaker, nameRect.w, nameSize, ui.dp(11.0f));
+                muiPushClip(nameRect);
+                muiDrawTextAligned(speaker, nameRect, fitName, skin ? kSkinAmber : theme.accent, MuiAlign::Start, MuiAlign::Center);
+                muiPopClip();
+            }
+
+            content.y += headerH + ui.dp(4.0f);
+            content.h = std::max(0.0f, content.h - (headerH + ui.dp(4.0f)));
         }
 
         std::vector<std::u32string> lines = muiWrapText(muiDecodeGameText(gameDialogGetReplyText()), content.w, size);

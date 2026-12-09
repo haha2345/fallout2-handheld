@@ -201,6 +201,12 @@ static bool gPanActive = false;
 static int gPanPrevX = 0;
 static int gPanPrevY = 0;
 
+// Two-finger pinch zoom gesture state over the map.
+static bool gPinchActive = false;
+static int gPinchPrevX = 0;
+static int gPinchPrevY = 0;
+static int gPinchPrevSpan = 0;
+
 // Long press gesture over the map (its further events belong to us).
 static bool gLongPressActive = false;
 
@@ -408,10 +414,12 @@ void touchControlsReset()
     radialMenuClose();
     touchControlsClearSelection();
     gPanActive = false;
+    gPinchActive = false;
     gLongPressActive = false;
 
     gSteerMoveActive = false;
     gLastSteerTile = -1;
+    gRadialStickUsed = false;
     gGamepadCursorInitialized = false;
     gGamepadCursorTile = -1;
     gGamepadSnappedTarget = nullptr;
@@ -449,44 +457,39 @@ static bool touchControlsViewMayMove()
 // Two fingers over the map move and zoom its view.
 static bool touchControlsHandlePinch(const Gesture* gesture)
 {
-    static bool active = false;
-    static int prevX;
-    static int prevY;
-    static int prevSpan;
-
     if (gesture->state == kBegan) {
         // As one finger moving the view: over the map while it may scroll.
-        active = worldViewIsWorldAt(gesture->startX, gesture->startY) && touchControlsViewMayMove();
-        if (active) {
+        gPinchActive = worldViewIsWorldAt(gesture->startX, gesture->startY) && touchControlsViewMayMove();
+        if (gPinchActive) {
             worldViewBeginGesture();
         }
 
         // Count movement from the point where fingers touched the screen,
         // so the map doesn't lag behind them.
-        prevX = gesture->startX;
-        prevY = gesture->startY;
-        prevSpan = gesture->startSpan;
+        gPinchPrevX = gesture->startX;
+        gPinchPrevY = gesture->startY;
+        gPinchPrevSpan = gesture->startSpan;
     }
 
-    if (!active) {
+    if (!gPinchActive) {
         return false;
     }
 
-    float zoomFactor = prevSpan > 0 && gesture->span > 0
-        ? static_cast<float>(gesture->span) / prevSpan
+    float zoomFactor = gPinchPrevSpan > 0 && gesture->span > 0
+        ? static_cast<float>(gesture->span) / gPinchPrevSpan
         : 1.0f;
-    touchControlsMoveView(static_cast<float>(gesture->x - prevX),
-        static_cast<float>(gesture->y - prevY),
+    touchControlsMoveView(static_cast<float>(gesture->x - gPinchPrevX),
+        static_cast<float>(gesture->y - gPinchPrevY),
         zoomFactor,
         static_cast<float>(gesture->x),
         static_cast<float>(gesture->y));
 
-    prevX = gesture->x;
-    prevY = gesture->y;
-    prevSpan = gesture->span;
+    gPinchPrevX = gesture->x;
+    gPinchPrevY = gesture->y;
+    gPinchPrevSpan = gesture->span;
 
     if (gesture->state == kEnded) {
-        active = false;
+        gPinchActive = false;
         worldViewEndGesture();
     }
     return true;
@@ -1979,6 +1982,9 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         cancelR3Magnifier(true);
         gPrevCombatLtDown = false;
         gLastSyncedCombatTarget = nullptr;
+        gSteerMoveActive = false;
+        gLastSteerTile = -1;
+        gRadialStickUsed = false;
         return;
     }
 
@@ -2127,14 +2133,14 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         }
 
         if (gamepadJustPressed(GamepadButton::R3)) {
+            if (!gR3RestoringZoom && !gR3MagnifierActive) {
+                gR3SavedZoom = worldViewGetZoom();
+            }
             gR3PressTracked = true;
-            gR3RestoringZoom = false;
         }
         if (gR3PressTracked && gamepadPressed(GamepadButton::R3)) {
             if (!gR3MagnifierActive && gamepadHeldMs(GamepadButton::R3) >= 350) {
-                if (!gR3RestoringZoom) {
-                    gR3SavedZoom = worldViewGetZoom();
-                }
+                gR3RestoringZoom = false;
                 gR3MagnifierActive = true;
                 tacticalViewSetTempMagnifier(true);
             }
@@ -2293,7 +2299,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
             }
             gSteerMoveActive = true;
 
-            if (gLastSteerTile != -1 && gDude->tile == gLastSteerTile) {
+            if (gLastSteerTile != -1 && (gDude->tile == gLastSteerTile || animationIsBusy(gDude) == 0)) {
                 gLastSteerTile = -1;
             }
             if (animationIsBusy(gDude) == 0) {

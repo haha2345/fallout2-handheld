@@ -406,15 +406,40 @@ bool muiReduceMotion()
         return reduce;
     }
 
+    auto clearException = [env]() {
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return true;
+        }
+        return false;
+    };
+
     jclass activityClass = env->GetObjectClass(activity);
+    if (clearException() || activityClass == nullptr) {
+        if (activityClass != nullptr) {
+            env->DeleteLocalRef(activityClass);
+        }
+        env->DeleteLocalRef(activity);
+        return reduce;
+    }
+
     jmethodID getResolver = env->GetMethodID(activityClass, "getContentResolver", "()Landroid/content/ContentResolver;");
-    jclass globalClass = env->FindClass("android/provider/Settings$Global");
-    if (getResolver != nullptr && globalClass != nullptr) {
+    bool failed = clearException() || getResolver == nullptr;
+    jclass globalClass = failed ? nullptr : env->FindClass("android/provider/Settings$Global");
+    failed = failed || clearException() || globalClass == nullptr;
+
+    if (!failed) {
         jmethodID getFloat = env->GetStaticMethodID(globalClass, "getFloat", "(Landroid/content/ContentResolver;Ljava/lang/String;F)F");
-        jobject resolver = env->CallObjectMethod(activity, getResolver);
-        jstring name = env->NewStringUTF("animator_duration_scale");
-        if (getFloat != nullptr && resolver != nullptr && name != nullptr) {
-            reduce = env->CallStaticFloatMethod(globalClass, getFloat, resolver, name, 1.0f) == 0.0f;
+        failed = clearException() || getFloat == nullptr;
+        jobject resolver = failed ? nullptr : env->CallObjectMethod(activity, getResolver);
+        failed = failed || clearException() || resolver == nullptr;
+        jstring name = failed ? nullptr : env->NewStringUTF("animator_duration_scale");
+        failed = failed || clearException() || name == nullptr;
+        if (!failed) {
+            jfloat scale = env->CallStaticFloatMethod(globalClass, getFloat, resolver, name, 1.0f);
+            if (!clearException()) {
+                reduce = scale == 0.0f;
+            }
         }
         if (name != nullptr) {
             env->DeleteLocalRef(name);
@@ -424,9 +449,7 @@ bool muiReduceMotion()
         }
     }
 
-    if (env->ExceptionCheck()) {
-        env->ExceptionClear();
-    }
+    clearException();
     if (globalClass != nullptr) {
         env->DeleteLocalRef(globalClass);
     }

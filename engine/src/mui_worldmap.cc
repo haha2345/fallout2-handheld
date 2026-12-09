@@ -837,12 +837,16 @@ namespace {
         std::u32string pinsLabel = muiDecodeGameText(muiText(1402, "Map Pins"));
         float pinsWidth = muiTextWidth(pinsLabel, ui.dp(13.5f)) + ui.dp(24.0f);
         MuiRect pinsBtn = { towns.x - ui.dp(8.0f) - pinsWidth, safe.y + margin, pinsWidth, size };
+        bool pinsToggled = false;
         if (!townsOpen) {
             bool pinsPressed = false;
             if (ui.touchable("worldmap.pins", pinsBtn, &pinsPressed)) {
                 _gsound_red_butt_press(-1, 0);
                 pinsMenuOpen = !pinsMenuOpen;
-                if (!pinsMenuOpen) {
+                pinsToggled = true;
+                if (pinsMenuOpen) {
+                    townsOpen = false;
+                } else {
                     pinTool = -1;
                 }
             }
@@ -852,14 +856,51 @@ namespace {
             muiDrawTextAligned(pinsLabel, pinsBtn, ui.dp(13.5f), pinActive ? kSkinAmber : theme.text, MuiAlign::Center, MuiAlign::Center);
         }
 
-        if (pinsMenuOpen && !townsOpen) {
+        // The open list takes the button's place.
+        if (!townsOpen) {
+            bool townsPressed = false;
+            if (ui.touchable("worldmap.towns", towns, &townsPressed)) {
+                _gsound_red_butt_press(-1, 0);
+                townsOpen = true;
+                pinsMenuOpen = false;
+            }
+            muiFillRoundRect(towns, ui.dp(theme.radius), townsPressed ? theme.buttonPressed : theme.panel.withAlpha(235));
+            muiStrokeRoundRect(towns, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.panelBorder);
+            muiDrawIcon(MuiIcon::Map, towns.x + ui.dp(22.0f), towns.centerY(), ui.dp(20.0f), theme.accent);
+            muiDrawTextAligned(townsLabel, { towns.x + ui.dp(40.0f), towns.y, towns.w - ui.dp(46.0f), towns.h }, ui.dp(15.0f), theme.text, MuiAlign::Start, MuiAlign::Center);
+        }
+
+        // "Enter" stays under the open list/menu, which covers it where they meet
+        // (a touch there belongs to the list/menu).
+        if (townsOpen) {
+            MuiRect panel = townsPanelRect(ui, towns);
+            bool interactive = ui.isInteractive;
+            if (panel.contains(ui.pointerX(), ui.pointerY())) {
+                ui.isInteractive = false;
+            }
+            buildEnter(ui, safe);
+            ui.isInteractive = interactive;
+            buildTowns(ui, panel);
+        } else if (pinsMenuOpen) {
             float mw = ui.dp(190.0f);
             float rowH = ui.dp(36.0f);
             float mGap = ui.dp(4.0f);
             float mh = ui.dp(12.0f) + 4 * rowH + 3 * mGap;
-            MuiRect menuRect = { std::max(safe.x + margin, pinsBtn.right() - mw), pinsBtn.bottom() + ui.dp(6.0f), mw, mh };
-            muiFillRoundRect(menuRect, ui.dp(6.0f), theme.panel.withAlpha(250));
-            muiStrokeRoundRect(menuRect, ui.dp(6.0f), ui.dp(1.2f), kSkinAmber);
+            MuiRect pinsMenuRect = { std::max(safe.x + margin, pinsBtn.right() - mw), pinsBtn.bottom() + ui.dp(6.0f), mw, mh };
+            bool interactive = ui.isInteractive;
+            if (pinsMenuRect.contains(ui.pointerX(), ui.pointerY())) {
+                ui.isInteractive = false;
+            }
+            buildEnter(ui, safe);
+            ui.isInteractive = interactive;
+
+            ui.region(pinsMenuRect);
+            muiFillRoundRect(pinsMenuRect, ui.dp(6.0f), theme.panel.withAlpha(250));
+            muiStrokeRoundRect(pinsMenuRect, ui.dp(6.0f), ui.dp(1.2f), kSkinAmber);
+
+            if (!pinsToggled && ui.tappedOutside(pinsMenuRect)) {
+                pinsMenuOpen = false;
+            }
 
             const struct {
                 int id;
@@ -871,9 +912,9 @@ namespace {
                 { 1405, "Add Quest Pin", 2 },
                 { 1406, "Remove Pin", 3 },
             };
-            float iy = menuRect.y + ui.dp(6.0f);
+            float iy = pinsMenuRect.y + ui.dp(6.0f);
             for (int i = 0; i < 4; i++) {
-                MuiRect r = { menuRect.x + ui.dp(6.0f), iy, menuRect.w - ui.dp(12.0f), rowH };
+                MuiRect r = { pinsMenuRect.x + ui.dp(6.0f), iy, pinsMenuRect.w - ui.dp(12.0f), rowH };
                 iy += rowH + mGap;
                 bool activeTool = pinTool == items[i].tool;
                 if (ui.button("worldmap.pin." + std::to_string(i), r, muiDecodeGameText(muiText(items[i].id, items[i].fallback)), activeTool ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
@@ -882,31 +923,6 @@ namespace {
                     pinsMenuOpen = false;
                 }
             }
-        }
-        // The open list takes the button's place.
-        if (!townsOpen) {
-            bool townsPressed = false;
-            if (ui.touchable("worldmap.towns", towns, &townsPressed)) {
-                _gsound_red_butt_press(-1, 0);
-                townsOpen = true;
-            }
-            muiFillRoundRect(towns, ui.dp(theme.radius), townsPressed ? theme.buttonPressed : theme.panel.withAlpha(235));
-            muiStrokeRoundRect(towns, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.panelBorder);
-            muiDrawIcon(MuiIcon::Map, towns.x + ui.dp(22.0f), towns.centerY(), ui.dp(20.0f), theme.accent);
-            muiDrawTextAligned(townsLabel, { towns.x + ui.dp(40.0f), towns.y, towns.w - ui.dp(46.0f), towns.h }, ui.dp(15.0f), theme.text, MuiAlign::Start, MuiAlign::Center);
-        }
-
-        // "Enter" stays under the open list, which covers it where they meet
-        // (a touch there is the list's).
-        if (townsOpen) {
-            MuiRect panel = townsPanelRect(ui, towns);
-            bool interactive = ui.isInteractive;
-            if (panel.contains(ui.pointerX(), ui.pointerY())) {
-                ui.isInteractive = false;
-            }
-            buildEnter(ui, safe);
-            ui.isInteractive = interactive;
-            buildTowns(ui, panel);
         } else {
             buildEnter(ui, safe);
 

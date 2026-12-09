@@ -484,8 +484,17 @@ namespace {
         settings.handheld.worldmap_speed_ctrl = values.worldmapSpeedCtrl;
         settings.handheld.loadout_presets_enabled = values.loadoutPresetsEnabled;
         settings.handheld.lan_save_transfer = values.lanSaveTransfer;
-        settings.touch.game_text_scale = values.gameTextSize;
-        settings.touch.font = values.font;
+    }
+
+    void applyHandheldRowSetting(int textId, const Values& values)
+    {
+        if (textId == kTextGameTextSize) {
+            settings.touch.game_text_scale = values.gameTextSize;
+        } else if (textId == kTextFont) {
+            settings.touch.font = values.font;
+        } else {
+            applyHandheldValues(values);
+        }
     }
 
     // Lines for the confirmation of [values]' number of quick saves: quick
@@ -1794,12 +1803,11 @@ namespace {
         };
 
         bool sw = settings.handheld.button_style == 1;
-        bool flip = sw != settings.handheld.abxy_swap;
         float shW = ui.dp(34.0f);
         float shH = ui.dp(15.0f);
         drawKeyChip({ shell.x + ui.dp(12.0f), shell.y + ui.dp(4.0f), shW, shH }, sw ? U"ZL" : U"LT", gamepadLeftTrigger() > 0.25f);
-        drawKeyChip({ shell.x + ui.dp(50.0f), shell.y + ui.dp(4.0f), shW, shH }, sw ? U"L" : U"LB", gamepadRawPhysicalPressed(GamepadButton::LB));
-        drawKeyChip({ shell.right() - ui.dp(50.0f) - shW, shell.y + ui.dp(4.0f), shW, shH }, sw ? U"R" : U"RB", gamepadRawPhysicalPressed(GamepadButton::RB));
+        drawKeyChip({ shell.x + ui.dp(50.0f), shell.y + ui.dp(4.0f), shW, shH }, sw ? U"L" : U"LB", gamepadHardwareButtonPressed(GamepadButton::LB));
+        drawKeyChip({ shell.right() - ui.dp(50.0f) - shW, shell.y + ui.dp(4.0f), shW, shH }, sw ? U"R" : U"RB", gamepadHardwareButtonPressed(GamepadButton::RB));
         drawKeyChip({ shell.right() - ui.dp(12.0f) - shW, shell.y + ui.dp(4.0f), shW, shH }, sw ? U"ZR" : U"RT", gamepadRightTrigger() > 0.25f);
 
         // Left stick (LS/L3) & D-Pad
@@ -1809,34 +1817,34 @@ namespace {
         float lsCx = shell.x + padW * 0.14f;
         float lsCy = shell.y + padH * 0.38f;
         float stickR = ui.dp(13.0f);
-        bool l3Down = gamepadRawPhysicalPressed(GamepadButton::L3);
+        bool l3Down = gamepadHardwareButtonPressed(GamepadButton::L3);
         muiStrokeCircle(lsCx, lsCy, stickR, ui.dp(1.2f), l3Down ? kSkinAmber : kSkinCrtGreen);
         muiFillCircle(lsCx + lx * ui.dp(6.0f), lsCy + ly * ui.dp(6.0f), ui.dp(5.5f), l3Down ? kSkinAmber : kSkinCrtGreenBright);
 
         float dpCx = shell.x + padW * 0.16f;
         float dpCy = shell.y + padH * 0.74f;
         float dpS = ui.dp(12.0f);
-        drawKeyChip({ dpCx - dpS * 0.5f, dpCy - dpS * 1.45f, dpS, dpS }, U"^", gamepadRawPhysicalPressed(GamepadButton::DPadUp));
-        drawKeyChip({ dpCx - dpS * 0.5f, dpCy + dpS * 0.45f, dpS, dpS }, U"v", gamepadRawPhysicalPressed(GamepadButton::DPadDown));
-        drawKeyChip({ dpCx - dpS * 1.45f, dpCy - dpS * 0.5f, dpS, dpS }, U"<", gamepadRawPhysicalPressed(GamepadButton::DPadLeft));
-        drawKeyChip({ dpCx + dpS * 0.45f, dpCy - dpS * 0.5f, dpS, dpS }, U">", gamepadRawPhysicalPressed(GamepadButton::DPadRight));
+        drawKeyChip({ dpCx - dpS * 0.5f, dpCy - dpS * 1.45f, dpS, dpS }, U"^", gamepadHardwareButtonPressed(GamepadButton::DPadUp));
+        drawKeyChip({ dpCx - dpS * 0.5f, dpCy + dpS * 0.45f, dpS, dpS }, U"v", gamepadHardwareButtonPressed(GamepadButton::DPadDown));
+        drawKeyChip({ dpCx - dpS * 1.45f, dpCy - dpS * 0.5f, dpS, dpS }, U"<", gamepadHardwareButtonPressed(GamepadButton::DPadLeft));
+        drawKeyChip({ dpCx + dpS * 0.45f, dpCy - dpS * 0.5f, dpS, dpS }, U">", gamepadHardwareButtonPressed(GamepadButton::DPadRight));
 
         // Center Select / Start
-        drawKeyChip({ miniScreen.x, shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"-" : U"SEL", gamepadRawPhysicalPressed(GamepadButton::Select));
-        drawKeyChip({ miniScreen.right() - ui.dp(34.0f), shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"+" : U"STA", gamepadRawPhysicalPressed(GamepadButton::Start));
+        drawKeyChip({ miniScreen.x, shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"-" : U"SEL", gamepadHardwareButtonPressed(GamepadButton::Select));
+        drawKeyChip({ miniScreen.right() - ui.dp(34.0f), shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"+" : U"STA", gamepadHardwareButtonPressed(GamepadButton::Start));
 
-        // Right face diamond (Y top, X left, B right, A bottom) & Right stick (RS/R3)
+        // Right face diamond (physical hardware layout: Y/X top, X/Y left, B/A right, A/B bottom) & Right stick (RS/R3)
         float fbCx = shell.right() - padW * 0.14f;
         float fbCy = shell.y + padH * 0.40f;
         float fbS = ui.dp(15.0f);
-        drawKeyChip({ fbCx - fbS * 0.5f, fbCy - fbS * 1.2f, fbS, fbS }, flip ? U"X" : U"Y", gamepadRawPhysicalPressed(GamepadButton::Y));
-        drawKeyChip({ fbCx - fbS * 1.3f, fbCy - fbS * 0.4f, fbS, fbS }, flip ? U"Y" : U"X", gamepadRawPhysicalPressed(GamepadButton::X));
-        drawKeyChip({ fbCx + fbS * 0.3f, fbCy - fbS * 0.4f, fbS, fbS }, flip ? U"A" : U"B", gamepadRawPhysicalPressed(GamepadButton::B));
-        drawKeyChip({ fbCx - fbS * 0.5f, fbCy + fbS * 0.4f, fbS, fbS }, flip ? U"B" : U"A", gamepadRawPhysicalPressed(GamepadButton::A));
+        drawKeyChip({ fbCx - fbS * 0.5f, fbCy - fbS * 1.2f, fbS, fbS }, sw ? U"X" : U"Y", gamepadHardwareButtonPressed(GamepadButton::Y));
+        drawKeyChip({ fbCx - fbS * 1.3f, fbCy - fbS * 0.4f, fbS, fbS }, sw ? U"Y" : U"X", gamepadHardwareButtonPressed(GamepadButton::X));
+        drawKeyChip({ fbCx + fbS * 0.3f, fbCy - fbS * 0.4f, fbS, fbS }, sw ? U"A" : U"B", gamepadHardwareButtonPressed(GamepadButton::B));
+        drawKeyChip({ fbCx - fbS * 0.5f, fbCy + fbS * 0.4f, fbS, fbS }, sw ? U"B" : U"A", gamepadHardwareButtonPressed(GamepadButton::A));
 
         float rsCx = shell.right() - padW * 0.16f;
         float rsCy = shell.y + padH * 0.76f;
-        bool r3Down = gamepadRawPhysicalPressed(GamepadButton::R3);
+        bool r3Down = gamepadHardwareButtonPressed(GamepadButton::R3);
         muiStrokeCircle(rsCx, rsCy, stickR, ui.dp(1.2f), r3Down ? kSkinAmber : kSkinCrtGreen);
         muiFillCircle(rsCx + rx * ui.dp(6.0f), rsCy + ry * ui.dp(6.0f), ui.dp(5.5f), r3Down ? kSkinAmber : kSkinCrtGreenBright);
 
@@ -2323,7 +2331,7 @@ namespace {
                 _gsound_red_butt_press(-1, 0);
                 row.set(edited, static_cast<float>(selected));
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
-                    applyHandheldValues(edited);
+                    applyHandheldRowSetting(row.textId, edited);
                     row.set(applied, static_cast<float>(selected));
                     settingsSave();
                 }
@@ -2348,7 +2356,7 @@ namespace {
                 _gsound_red_butt_press(-1, 0);
                 row.set(edited, on ? 1.0f : 0.0f);
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
-                    applyHandheldValues(edited);
+                    applyHandheldRowSetting(row.textId, edited);
                     row.set(applied, on ? 1.0f : 0.0f);
                     settingsSave();
                 }
@@ -2363,14 +2371,14 @@ namespace {
             if (newValue != value) {
                 row.set(edited, newValue);
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
-                    applyHandheldValues(edited);
+                    applyHandheldRowSetting(row.textId, edited);
                     row.set(applied, row.get(edited));
                     if (!dragging) {
                         settingsSave();
                     }
                 }
             } else if (!dragging && heldSlider == static_cast<int>(index) && row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
-                applyHandheldValues(edited);
+                applyHandheldRowSetting(row.textId, edited);
                 row.set(applied, row.get(edited));
                 settingsSave();
             }

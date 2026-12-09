@@ -123,7 +123,7 @@ void playerPrimaryAction(Object* target)
             explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1495, "Cannot pick up");
             break;
         }
-        if (reject == TapRejectReason::EmptyContainer) {
+        if (reject == TapRejectReason::EmptyContainer && isInCombat()) {
             mapHintsSetInteraction(nullptr);
             explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1494, "Empty container / No items");
             break;
@@ -159,7 +159,7 @@ void playerPrimaryAction(Object* target)
             if (reject == TapRejectReason::NoLoot) {
                 mapHintsSetInteraction(nullptr);
                 explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1492, "No loot");
-            } else if (reject == TapRejectReason::EmptyCorpse) {
+            } else if (reject == TapRejectReason::EmptyCorpse && target->sid == -1) {
                 mapHintsSetInteraction(nullptr);
                 explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1493, "Empty corpse / No items");
             } else {

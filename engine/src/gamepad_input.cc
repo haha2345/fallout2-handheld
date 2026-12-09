@@ -48,6 +48,7 @@ namespace {
 
     std::array<bool, kButtonCount> gRawPhysDown {};
     std::array<bool, kButtonCount> gPrevRawPhysDown {};
+    std::array<bool, kButtonCount> gHardwareButtonDown {};
     std::array<bool, kButtonCount> gSuppressedPhysUntilRelease {};
     bool gListeningForRebind = false;
     GamepadButton gCapturedRebindButton = GamepadButton::Count;
@@ -179,59 +180,52 @@ namespace {
         }
     }
 
-    GamepadButton mapSdlButton(Uint8 sdlButton)
+    GamepadButton mapSdlButtonBase(Uint8 sdlButton)
     {
-        GamepadButton base = GamepadButton::Count;
         switch (sdlButton) {
         case SDL_CONTROLLER_BUTTON_A:
-            base = GamepadButton::A;
-            break;
+            return GamepadButton::A;
         case SDL_CONTROLLER_BUTTON_B:
-            base = GamepadButton::B;
-            break;
+            return GamepadButton::B;
         case SDL_CONTROLLER_BUTTON_X:
-            base = GamepadButton::X;
-            break;
+            return GamepadButton::X;
         case SDL_CONTROLLER_BUTTON_Y:
-            base = GamepadButton::Y;
-            break;
+            return GamepadButton::Y;
         case SDL_CONTROLLER_BUTTON_DPAD_UP:
-            base = GamepadButton::DPadUp;
-            break;
+            return GamepadButton::DPadUp;
         case SDL_CONTROLLER_BUTTON_DPAD_DOWN:
-            base = GamepadButton::DPadDown;
-            break;
+            return GamepadButton::DPadDown;
         case SDL_CONTROLLER_BUTTON_DPAD_LEFT:
-            base = GamepadButton::DPadLeft;
-            break;
+            return GamepadButton::DPadLeft;
         case SDL_CONTROLLER_BUTTON_DPAD_RIGHT:
-            base = GamepadButton::DPadRight;
-            break;
+            return GamepadButton::DPadRight;
         case SDL_CONTROLLER_BUTTON_LEFTSHOULDER:
-            base = GamepadButton::LB;
-            break;
+            return GamepadButton::LB;
         case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER:
-            base = GamepadButton::RB;
-            break;
+            return GamepadButton::RB;
         case SDL_CONTROLLER_BUTTON_LEFTSTICK:
-            base = GamepadButton::L3;
-            break;
+            return GamepadButton::L3;
         case SDL_CONTROLLER_BUTTON_RIGHTSTICK:
-            base = GamepadButton::R3;
-            break;
+            return GamepadButton::R3;
         case SDL_CONTROLLER_BUTTON_START:
-            base = GamepadButton::Start;
-            break;
+            return GamepadButton::Start;
         case SDL_CONTROLLER_BUTTON_BACK:
-            base = GamepadButton::Select;
-            break;
+            return GamepadButton::Select;
         default:
+            return GamepadButton::Count;
+        }
+    }
+
+    GamepadButton mapSdlButton(Uint8 sdlButton)
+    {
+        GamepadButton base = mapSdlButtonBase(sdlButton);
+        if (!isValidButton(base)) {
             return GamepadButton::Count;
         }
         return gamepadRemapFaceButton(base, settings.handheld.abxy_swap);
     }
 
-    GamepadButton mapAndroidScancode(SDL_Scancode scancode, bool* isAcBack)
+    GamepadButton mapAndroidScancode(SDL_Scancode scancode, bool allowWhenTextInputActive, bool* isAcBack)
     {
         if (isAcBack != nullptr) {
             *isAcBack = false;
@@ -266,7 +260,7 @@ namespace {
             break;
         }
 
-        if (!SDL_IsTextInputActive()) {
+        if (allowWhenTextInputActive || !SDL_IsTextInputActive()) {
             switch (scancode) {
             case SDL_SCANCODE_W:
                 return GamepadButton::DPadUp;
@@ -310,6 +304,7 @@ namespace {
         }
         return GamepadButton::Count;
 #else
+        (void)allowWhenTextInputActive;
         return GamepadButton::Count;
 #endif
     }
@@ -359,10 +354,27 @@ namespace {
             }
         }
 
-        if (gControllers.empty()) {
-            gSdlButtonDown.fill(false);
-            gRawAxes.fill(0);
-        } else if (gLastActiveController == nullptr) {
+        // Recompute button/axis state across remaining controllers so unplugging
+        // one device in a multi-controller setup never leaves buttons or sticks stuck.
+        gSdlButtonDown.fill(false);
+        gRawAxes.fill(0);
+        for (SDL_GameController* ctrl : gControllers) {
+            if (ctrl == nullptr || !SDL_GameControllerGetAttached(ctrl)) {
+                continue;
+            }
+            for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
+                if (SDL_GameControllerGetButton(ctrl, static_cast<SDL_GameControllerButton>(b)) != 0) {
+                    gSdlButtonDown[b] = true;
+                }
+            }
+            for (int a = 0; a < SDL_CONTROLLER_AXIS_MAX; a++) {
+                Sint16 val = SDL_GameControllerGetAxis(ctrl, static_cast<SDL_GameControllerAxis>(a));
+                if (std::abs(static_cast<int>(val)) > std::abs(static_cast<int>(gRawAxes[a]))) {
+                    gRawAxes[a] = val;
+                }
+            }
+        }
+        if (!gControllers.empty() && gLastActiveController == nullptr) {
             gLastActiveController = gControllers.front();
         }
     }
@@ -386,6 +398,7 @@ namespace {
         gNextRepeatMs.fill(0);
         gRawPhysDown.fill(false);
         gPrevRawPhysDown.fill(false);
+        gHardwareButtonDown.fill(false);
         gSuppressedPhysUntilRelease.fill(false);
     }
 
@@ -504,7 +517,7 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
         bool down = event->type == SDL_KEYUP ? false : true;
 #if FALLOUT_TOUCH_ONLY
         if (event->key.keysym.scancode == SDL_SCANCODE_1 || event->key.keysym.scancode == SDL_SCANCODE_COMMA) {
-            if (!down || !SDL_IsTextInputActive()) {
+            if (!SDL_IsTextInputActive() || (!down && gKeyLtDown)) {
                 gKeyLtDown = down;
                 if (down) {
                     gGamepadActive = true;
@@ -513,7 +526,7 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
             }
         }
         if (event->key.keysym.scancode == SDL_SCANCODE_3 || event->key.keysym.scancode == SDL_SCANCODE_PERIOD) {
-            if (!down || !SDL_IsTextInputActive()) {
+            if (!SDL_IsTextInputActive() || (!down && gKeyRtDown)) {
                 gKeyRtDown = down;
                 if (down) {
                     gGamepadActive = true;
@@ -523,8 +536,13 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
         }
 #endif
         bool isAcBack = false;
-        GamepadButton mapped = mapAndroidScancode(event->key.keysym.scancode, &isAcBack);
+        // Allow KEYUP through even if text input activated while a key was held
+        // so `gKeyButtonDown` never gets stuck on release.
+        GamepadButton mapped = mapAndroidScancode(event->key.keysym.scancode, !down, &isAcBack);
         if (!isValidButton(mapped)) {
+            return false;
+        }
+        if (!down && !isAcBack && SDL_IsTextInputActive() && !gKeyButtonDown[btnIndex(mapped)]) {
             return false;
         }
         if (isAcBack) {
@@ -572,11 +590,16 @@ void gamepadUpdateFrame(unsigned int nowMs)
     syncCustomRemapTable();
 
     std::array<bool, kButtonCount> physDown {};
+    std::array<bool, kButtonCount> hwDown {};
     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
         if (gSdlButtonDown[b]) {
-            GamepadButton mapped = mapSdlButton(static_cast<Uint8>(b));
-            if (isValidButton(mapped)) {
-                physDown[btnIndex(mapped)] = true;
+            GamepadButton base = mapSdlButtonBase(static_cast<Uint8>(b));
+            if (isValidButton(base)) {
+                hwDown[btnIndex(base)] = true;
+                GamepadButton mapped = gamepadRemapFaceButton(base, settings.handheld.abxy_swap);
+                if (isValidButton(mapped)) {
+                    physDown[btnIndex(mapped)] = true;
+                }
             }
         }
     }
@@ -584,11 +607,14 @@ void gamepadUpdateFrame(unsigned int nowMs)
     for (int i = 0; i < kButtonCount; i++) {
         if (gKeyButtonDown[i]) {
             physDown[i] = true;
+            hwDown[i] = true;
         }
     }
     if (gAcBackButtonDown) {
         physDown[btnIndex(GamepadButton::B)] = true;
+        hwDown[btnIndex(GamepadButton::B)] = true;
     }
+    gHardwareButtonDown = hwDown;
 
     for (int phys = 0; phys < kButtonCount; phys++) {
         bool downNow = physDown[phys] || gLatchedPress[phys];
@@ -853,6 +879,11 @@ bool gamepadHasCustomBindings()
 bool gamepadRawPhysicalPressed(GamepadButton physicalBtn)
 {
     return isValidButton(physicalBtn) && gRawPhysDown[btnIndex(physicalBtn)];
+}
+
+bool gamepadHardwareButtonPressed(GamepadButton hardwarePos)
+{
+    return isValidButton(hardwarePos) && gHardwareButtonDown[btnIndex(hardwarePos)];
 }
 
 void gamepadSetListeningForRebind(bool listening)

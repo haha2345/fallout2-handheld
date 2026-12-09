@@ -129,30 +129,51 @@ namespace {
         float padding = ui.dp(tall ? 16.0f : 9.0f);
         float gap = ui.dp(tall ? 8.0f : 6.0f);
 
-        Map map = mapGetCurrentMap();
-        float x = header.x;
-        if (mapIsValid(map)) {
-            std::u32string city = muiDecodeGameText(mapGetCityName(map));
-            std::u32string name = muiDecodeGameText(mapGetName(map, gElevation));
-            for (const auto& chip : { std::make_pair(city, theme.accent), std::make_pair(name, theme.textDim) }) {
-                if (chip.first.empty()) {
-                    continue;
-                }
-                float width = muiTextWidth(chip.first, size) + padding * 2.0f;
-                MuiRect rect = { x, header.y, width, header.h };
-                muiFillRoundRect(rect, ui.dp(6.0f), kListBackground);
-                muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(1.0f), theme.panelBorder);
-                muiDrawTextAligned(chip.first, rect, size, chip.second, MuiAlign::Center, MuiAlign::Center);
-                x += width + gap;
-            }
-        }
-
         float buttonWidth = ui.dp(tall ? 170.0f : 140.0f);
         float detailsWidth = ui.dp(tall ? 115.0f : 96.0f);
         float pinsWidth = ui.dp(tall ? 120.0f : 102.0f);
         MuiRect sensor = { header.right() - buttonWidth, header.y, buttonWidth, header.h };
         MuiRect details = { sensor.x - gap - detailsWidth, header.y, detailsWidth, header.h };
         MuiRect pinsBtn = { details.x - gap - pinsWidth, header.y, pinsWidth, header.h };
+
+        Map map = mapGetCurrentMap();
+        float x = header.x;
+        float maxChipsRight = pinsBtn.x - gap;
+        if (mapIsValid(map) && maxChipsRight > x + ui.dp(24.0f)) {
+            std::u32string city = muiDecodeGameText(mapGetCityName(map));
+            std::u32string name = muiDecodeGameText(mapGetName(map, gElevation));
+            std::pair<std::u32string, MuiColor> chips[2] = {
+                { city, theme.accent },
+                { name, theme.textDim },
+            };
+            int activeCount = (!city.empty() ? 1 : 0) + (!name.empty() ? 1 : 0);
+            int drawn = 0;
+            for (const auto& chip : chips) {
+                if (chip.first.empty()) {
+                    continue;
+                }
+                float remaining = maxChipsRight - x;
+                if (remaining < ui.dp(24.0f)) {
+                    break;
+                }
+                float desired = muiTextWidth(chip.first, size) + padding * 2.0f;
+                int leftAfter = activeCount - drawn - 1;
+                float chipMax = leftAfter > 0
+                    ? std::max(ui.dp(40.0f), (remaining - gap) * 0.55f)
+                    : remaining;
+                float width = std::min(desired, std::min(remaining, chipMax));
+                MuiRect rect = { x, header.y, width, header.h };
+                muiFillRoundRect(rect, ui.dp(6.0f), kListBackground);
+                muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(1.0f), theme.panelBorder);
+                MuiRect textRect = { rect.x + ui.dp(4.0f), rect.y, std::max(0.0f, rect.w - ui.dp(8.0f)), rect.h };
+                float fitSize = muiFitTextSize(chip.first, textRect.w, size, ui.dp(9.0f));
+                muiPushClip(textRect);
+                muiDrawTextAligned(chip.first, textRect, fitSize, chip.second, MuiAlign::Center, MuiAlign::Center);
+                muiPopClip();
+                x += width + gap;
+                drawn++;
+            }
+        }
 
         if (toggle(ui, "automap.pins", pinsBtn, muiDecodeGameText(muiText(1402, "Map Pins")), pinsOpen, true)) {
             _gsound_red_butt_press(-1, 0);

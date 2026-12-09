@@ -2167,18 +2167,24 @@ bool touchHudHandleEvent(int eventCode)
         touchHudOpenTacticalRadial();
         return true;
     case kEventSearchPulse:
-        explorationUxTriggerSearchPulse();
+        if (interfaceBarEnabled()) {
+            explorationUxTriggerSearchPulse();
+        }
         return true;
     case kEventSwitchLoadout:
-        explorationUxApplyLoadoutNow(-1);
+        if (interfaceBarEnabled()) {
+            explorationUxApplyLoadoutNow(-1);
+        }
         return true;
     }
 
     if (eventCode >= kEventPinnedWheelBase && eventCode < kEventPinnedWheelBase + 8) {
-        int slotIdx = eventCode - kEventPinnedWheelBase;
-        std::vector<int> pinned = explorationUxGetPinnedWheelPids();
-        if (slotIdx >= 0 && slotIdx < static_cast<int>(pinned.size())) {
-            explorationUxExecutePinnedWheelPid(pinned[slotIdx]);
+        if (interfaceBarEnabled()) {
+            int slotIdx = eventCode - kEventPinnedWheelBase;
+            std::vector<int> pinned = explorationUxGetPinnedWheelPids();
+            if (slotIdx >= 0 && slotIdx < static_cast<int>(pinned.size())) {
+                explorationUxExecutePinnedWheelPid(pinned[slotIdx]);
+            }
         }
         return true;
     }

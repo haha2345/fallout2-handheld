@@ -15,13 +15,18 @@ namespace {
 
     constexpr float kPi = 3.14159265f;
     constexpr float kTwoPi = 6.28318530f;
+    constexpr int kMaxUnpagedRadialItems = 10;
+    constexpr int kRadialPageCapacity = 9;
+    constexpr int kRadialNextPageItemId = -999999;
 
     struct RadialState {
         bool open = false;
         std::u32string title;
         float reqCenterX = 0.0f;
         float reqCenterY = 0.0f;
+        std::vector<MuiRadialItem> allItems;
         std::vector<MuiRadialItem> items;
+        int page = 0;
         std::function<void(int)> onSelect;
 
         int selectedIndex = -1;
@@ -34,6 +39,33 @@ namespace {
     };
 
     RadialState gRadial;
+
+    void rebuildRadialPage()
+    {
+        gRadial.items.clear();
+        gRadial.selectedIndex = -1;
+
+        int total = static_cast<int>(gRadial.allItems.size());
+        if (total <= kMaxUnpagedRadialItems) {
+            gRadial.items = gRadial.allItems;
+            gRadial.page = 0;
+            return;
+        }
+
+        int pageCount = (total + kRadialPageCapacity - 1) / kRadialPageCapacity;
+        if (gRadial.page < 0 || gRadial.page >= pageCount) {
+            gRadial.page = 0;
+        }
+
+        int start = gRadial.page * kRadialPageCapacity;
+        int end = std::min(total, start + kRadialPageCapacity);
+        for (int i = start; i < end; i++) {
+            gRadial.items.push_back(gRadial.allItems[static_cast<size_t>(i)]);
+        }
+
+        std::u32string pageDetail = muiDecodeUtf8((std::to_string(gRadial.page + 1) + "/" + std::to_string(pageCount)).c_str());
+        gRadial.items.push_back({ kRadialNextPageItemId, MuiIcon::Play, U"More", pageDetail, true, false });
+    }
 
     int angleToSector(float dx, float dy, int count)
     {
@@ -98,6 +130,15 @@ namespace {
         }
 
         int itemId = gRadial.items[index].id;
+        if (itemId == kRadialNextPageItemId) {
+            int total = static_cast<int>(gRadial.allItems.size());
+            int pageCount = std::max(1, (total + kRadialPageCapacity - 1) / kRadialPageCapacity);
+            gRadial.page = (gRadial.page + 1) % pageCount;
+            rebuildRadialPage();
+            gRadial.openTime = SDL_GetTicks();
+            muiSkinPlayButtonSound(false);
+            return;
+        }
         auto callback = std::move(gRadial.onSelect);
         muiRadialClose();
         muiSkinPlayButtonSound(false);
@@ -120,7 +161,9 @@ void muiRadialOpen(const std::string& title, float centerX, float centerY, const
     gRadial.title = muiDecodeGameText(title.c_str());
     gRadial.reqCenterX = centerX;
     gRadial.reqCenterY = centerY;
-    gRadial.items = items;
+    gRadial.allItems = items;
+    gRadial.page = 0;
+    rebuildRadialPage();
     gRadial.onSelect = std::move(onSelect);
     gRadial.openTime = SDL_GetTicks();
     muiSkinPlayButtonSound(false);
@@ -184,12 +227,17 @@ void muiRadialRender(MuiContext& ui)
     float dpScale = std::max(ui.pixelsPerDp, 0.5f);
     int count = static_cast<int>(gRadial.items.size());
 
-    float maxRadius = std::min(safe.w, safe.h) * 0.43f;
-    float outerRadius = std::clamp(ui.dp(144.0f), ui.dp(96.0f), maxRadius);
-    float hubRadius = std::clamp(outerRadius * 0.35f, ui.dp(36.0f), ui.dp(50.0f));
+    float maxRadius = std::max(ui.dp(32.0f), std::min(safe.w, safe.h) * 0.43f);
+    float minOuter = std::min(ui.dp(96.0f), maxRadius);
+    float outerRadius = std::clamp(ui.dp(144.0f), minOuter, maxRadius);
+    float maxHub = std::max(ui.dp(16.0f), std::min(ui.dp(50.0f), outerRadius * 0.45f));
+    float minHub = std::min(ui.dp(36.0f), maxHub);
+    float hubRadius = std::clamp(outerRadius * 0.35f, minHub, maxHub);
     float ringRadius = (hubRadius + outerRadius) * 0.525f;
 
-    float nodeRadius = std::clamp(outerRadius * 0.20f, ui.dp(18.0f), ui.dp(27.0f));
+    float maxNode = std::max(ui.dp(10.0f), std::min(ui.dp(27.0f), (outerRadius - hubRadius) * 0.48f));
+    float minNode = std::min(ui.dp(18.0f), maxNode);
+    float nodeRadius = std::clamp(outerRadius * 0.20f, minNode, maxNode);
     if (count > 1) {
         float chord = 2.0f * ringRadius * std::sin(kPi / static_cast<float>(count));
         nodeRadius = std::min(nodeRadius, chord * 0.43f);
