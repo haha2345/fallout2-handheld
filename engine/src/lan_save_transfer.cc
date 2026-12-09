@@ -1,10 +1,10 @@
 #include "lan_save_transfer.h"
 
-#include <SDL.h>
 #include <zlib.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +12,7 @@
 #include <ctime>
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -20,6 +21,7 @@
 #if defined(_WIN32)
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <windows.h>
 #else
 #include <arpa/inet.h>
 #include <errno.h>
@@ -29,6 +31,9 @@
 #include <unistd.h>
 #endif
 #endif
+
+#if !defined(LAN_SAVE_TRANSFER_LOGIC_ONLY)
+#include <SDL.h>
 
 #include "dev_autotest.h"
 #include "exploration_ux_policy.h"
@@ -45,8 +50,799 @@
 #include "mui_skin.h"
 #include "save_storage.h"
 #include "settings.h"
+#endif
 
 namespace fallout {
+
+namespace lanTransferDetail {
+
+namespace {
+
+    constexpr std::uint16_t kMaxZipEntries = 4096u;
+
+    std::uint16_t readLe16(const std::uint8_t* p)
+    {
+        return static_cast<std::uint16_t>(p[0]) | (static_cast<std::uint16_t>(p[1]) << 8);
+    }
+
+    std::uint32_t readLe32(const std::uint8_t* p)
+    {
+        return static_cast<std::uint32_t>(p[0])
+            | (static_cast<std::uint32_t>(p[1]) << 8)
+            | (static_cast<std::uint32_t>(p[2]) << 16)
+            | (static_cast<std::uint32_t>(p[3]) << 24);
+    }
+
+    std::string asciiLower(const std::string& s)
+    {
+        std::string out = s;
+        for (char& ch : out) {
+            if (ch >= 'A' && ch <= 'Z') {
+                ch = static_cast<char>(ch - 'A' + 'a');
+            }
+        }
+        return out;
+    }
+
+    std::string trimHttpLws(const std::string& s)
+    {
+        std::size_t start = 0;
+        while (start < s.size() && (s[start] == ' ' || s[start] == '\t')) {
+            ++start;
+        }
+        std::size_t end = s.size();
+        while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t')) {
+            --end;
+        }
+        return s.substr(start, end - start);
+    }
+
+    bool isValidHeaderName(const std::string& name)
+    {
+        if (name.empty()) {
+            return false;
+        }
+        for (unsigned char ch : name) {
+            if (ch <= 0x20 || ch >= 0x7F || ch == ':') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool isSafeSlotFileName(const std::string& name)
+    {
+        if (name.empty() || name.size() > 64 || name[0] == '.') {
+            return false;
+        }
+        for (char c : name) {
+            unsigned char uc = static_cast<unsigned char>(c);
+            if (c == '/' || c == '\\' || c == ':' || uc < 0x20 || uc == 0x7F) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool parseStrictUnsignedU64(const std::string& text, std::uint64_t* outValue)
+    {
+        if (text.empty() || outValue == nullptr) {
+            return false;
+        }
+        std::uint64_t acc = 0;
+        constexpr std::uint64_t kMaxU64 = ~static_cast<std::uint64_t>(0);
+        for (char ch : text) {
+            if (ch < '0' || ch > '9') {
+                return false;
+            }
+            std::uint64_t digit = static_cast<std::uint64_t>(ch - '0');
+            if (acc > (kMaxU64 - digit) / 10ULL) {
+                return false;
+            }
+            acc = acc * 10ULL + digit;
+        }
+        *outValue = acc;
+        return true;
+    }
+
+    bool isValidAuthorityToken(const std::string& auth)
+    {
+        if (auth.empty()) {
+            return false;
+        }
+        for (unsigned char ch : auth) {
+            if (ch <= 0x20 || ch >= 0x7F || ch == '/' || ch == '\\' || ch == '?' || ch == '#' || ch == '@') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::string stripDefaultPort(const std::string& lowerAuthority, const char* defaultPortSuffix)
+    {
+        std::size_t suffixLen = std::strlen(defaultPortSuffix);
+        if (lowerAuthority.size() > suffixLen
+            && lowerAuthority.compare(lowerAuthority.size() - suffixLen, suffixLen, defaultPortSuffix) == 0) {
+            return lowerAuthority.substr(0, lowerAuthority.size() - suffixLen);
+        }
+        return lowerAuthority;
+    }
+
+    bool fillOsRandomBytes(std::uint8_t* dst, std::size_t count)
+    {
+        if (dst == nullptr || count == 0) {
+            return false;
+        }
+#if defined(_WIN32)
+        using BCryptGenRandomFn = long(__stdcall*)(void*, unsigned char*, unsigned long, unsigned long);
+        HMODULE bcrypt = LoadLibraryA("bcrypt.dll");
+        if (bcrypt != nullptr) {
+            auto fn = reinterpret_cast<BCryptGenRandomFn>(reinterpret_cast<void*>(GetProcAddress(bcrypt, "BCryptGenRandom")));
+            bool ok = (fn != nullptr && fn(nullptr, dst, static_cast<unsigned long>(count), 0x00000002UL) == 0);
+            FreeLibrary(bcrypt);
+            if (ok) {
+                return true;
+            }
+        }
+        using RtlGenRandomFn = unsigned char(__stdcall*)(void*, unsigned long);
+        HMODULE advapi = LoadLibraryA("advapi32.dll");
+        if (advapi != nullptr) {
+            auto fn = reinterpret_cast<RtlGenRandomFn>(reinterpret_cast<void*>(GetProcAddress(advapi, "SystemFunction036")));
+            bool ok = (fn != nullptr && fn(dst, static_cast<unsigned long>(count)) != 0);
+            FreeLibrary(advapi);
+            if (ok) {
+                return true;
+            }
+        }
+        return false;
+#elif defined(__APPLE__)
+        arc4random_buf(dst, count);
+        return true;
+#elif !defined(__EMSCRIPTEN__)
+        int openFlags = O_RDONLY;
+#ifdef O_CLOEXEC
+        openFlags |= O_CLOEXEC;
+#endif
+        int fd = open("/dev/urandom", openFlags);
+        if (fd < 0) {
+            return false;
+        }
+        std::size_t got = 0;
+        while (got < count) {
+            ssize_t n = read(fd, dst + got, count - got);
+            if (n < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                close(fd);
+                return false;
+            }
+            if (n == 0) {
+                close(fd);
+                return false;
+            }
+            got += static_cast<std::size_t>(n);
+        }
+        close(fd);
+        return true;
+#else
+        return false;
+#endif
+    }
+
+    std::uint32_t nextSecureU32()
+    {
+        std::uint32_t val = 0;
+        if (fillOsRandomBytes(reinterpret_cast<std::uint8_t*>(&val), sizeof(val))) {
+            return val;
+        }
+        // Fallback if OS CSPRNG is unavailable: mix std::random_device with high-res clocks.
+        std::random_device rd;
+        std::uint64_t t1 = static_cast<std::uint64_t>(std::chrono::steady_clock::now().time_since_epoch().count());
+        std::uint64_t t2 = static_cast<std::uint64_t>(std::chrono::system_clock::now().time_since_epoch().count());
+        std::uint32_t mix = static_cast<std::uint32_t>(rd())
+            ^ (static_cast<std::uint32_t>(rd()) * 2654435761u)
+            ^ static_cast<std::uint32_t>(t1 ^ (t1 >> 32))
+            ^ static_cast<std::uint32_t>(t2 ^ (t2 >> 32));
+        return mix;
+    }
+
+} // namespace
+
+HttpHeaderStatus findHeaderEndIncremental(
+    const std::string& buf,
+    std::size_t* scanOffset,
+    std::size_t maxHeaderBytes,
+    std::size_t* outHeaderEnd)
+{
+    if (scanOffset == nullptr || outHeaderEnd == nullptr) {
+        return HttpHeaderStatus::BadRequest;
+    }
+    *outHeaderEnd = std::string::npos;
+
+    std::size_t start = std::min(*scanOffset, buf.size());
+    std::size_t found = buf.find("\r\n\r\n", start);
+    if (found != std::string::npos) {
+        if (found > maxHeaderBytes) {
+            return HttpHeaderStatus::HeaderTooLarge;
+        }
+        *outHeaderEnd = found;
+        *scanOffset = found;
+        return HttpHeaderStatus::Ok;
+    }
+
+    if (buf.size() > maxHeaderBytes) {
+        return HttpHeaderStatus::HeaderTooLarge;
+    }
+    // Keep the trailing 3 bytes in range so a "\r\n\r\n" split across recv calls is never missed.
+    *scanOffset = buf.size() >= 3 ? (buf.size() - 3) : 0;
+    return HttpHeaderStatus::Ok;
+}
+
+HttpHeaderStatus parseHttpHeaders(
+    const std::string& headerBlock,
+    std::size_t maxBodyBytes,
+    ParsedHttpHeaders* out)
+{
+    if (out == nullptr || headerBlock.empty()) {
+        return HttpHeaderStatus::BadRequest;
+    }
+    *out = ParsedHttpHeaders {};
+
+    if (headerBlock.find('\0') != std::string::npos) {
+        return HttpHeaderStatus::BadRequest;
+    }
+
+    std::size_t lineEnd = headerBlock.find("\r\n");
+    std::string reqLine = (lineEnd == std::string::npos) ? headerBlock : headerBlock.substr(0, lineEnd);
+    if (reqLine.find('\r') != std::string::npos || reqLine.find('\n') != std::string::npos) {
+        return HttpHeaderStatus::BadRequest;
+    }
+
+    std::size_t sp1 = reqLine.find(' ');
+    std::size_t sp2 = (sp1 == std::string::npos) ? std::string::npos : reqLine.find(' ', sp1 + 1);
+    std::size_t sp3 = (sp2 == std::string::npos) ? std::string::npos : reqLine.find(' ', sp2 + 1);
+    if (sp1 == std::string::npos || sp1 == 0 || sp2 == std::string::npos || sp2 <= sp1 + 1 || sp3 != std::string::npos || sp2 + 1 >= reqLine.size()) {
+        return HttpHeaderStatus::BadRequest;
+    }
+
+    out->method = reqLine.substr(0, sp1);
+    out->target = reqLine.substr(sp1 + 1, sp2 - sp1 - 1);
+    std::string version = reqLine.substr(sp2 + 1);
+
+    for (char ch : out->method) {
+        if (ch < 'A' || ch > 'Z') {
+            return HttpHeaderStatus::BadRequest;
+        }
+    }
+    if (out->target.empty() || out->target[0] != '/') {
+        return HttpHeaderStatus::BadRequest;
+    }
+    if (version != "HTTP/1.1" && version != "HTTP/1.0") {
+        return HttpHeaderStatus::BadRequest;
+    }
+
+    std::size_t qm = out->target.find('?');
+    if (qm != std::string::npos) {
+        out->path = out->target.substr(0, qm);
+        out->query = out->target.substr(qm + 1);
+    } else {
+        out->path = out->target;
+    }
+
+    if (lineEnd == std::string::npos) {
+        return HttpHeaderStatus::Ok;
+    }
+
+    std::size_t pos = lineEnd + 2;
+    bool hasHost = false;
+    while (pos < headerBlock.size()) {
+        std::size_t next = headerBlock.find("\r\n", pos);
+        std::string line = (next == std::string::npos) ? headerBlock.substr(pos) : headerBlock.substr(pos, next - pos);
+        if (line.empty() || line.find('\r') != std::string::npos || line.find('\n') != std::string::npos) {
+            return HttpHeaderStatus::BadRequest;
+        }
+
+        std::size_t colon = line.find(':');
+        if (colon == std::string::npos || colon == 0) {
+            return HttpHeaderStatus::BadRequest;
+        }
+        std::string rawName = line.substr(0, colon);
+        if (!isValidHeaderName(rawName)) {
+            return HttpHeaderStatus::BadRequest;
+        }
+        std::string name = asciiLower(rawName);
+        std::string value = trimHttpLws(line.substr(colon + 1));
+
+        if (name == "content-length") {
+            if (out->hasContentLength) {
+                return HttpHeaderStatus::BadRequest;
+            }
+            std::uint64_t parsedLen = 0;
+            if (!parseStrictUnsignedU64(value, &parsedLen)) {
+                return HttpHeaderStatus::BadRequest;
+            }
+            if (parsedLen > static_cast<std::uint64_t>(maxBodyBytes)) {
+                return HttpHeaderStatus::PayloadTooLarge;
+            }
+            out->hasContentLength = true;
+            out->contentLength = static_cast<std::size_t>(parsedLen);
+        } else if (name == "transfer-encoding") {
+            std::string lowerVal = asciiLower(value);
+            if (lowerVal.find("chunked") != std::string::npos || !lowerVal.empty()) {
+                return HttpHeaderStatus::ChunkedNotSupported;
+            }
+        } else if (name == "host") {
+            if (hasHost) {
+                return HttpHeaderStatus::BadRequest;
+            }
+            hasHost = true;
+            out->host = value;
+        } else if (name == "origin") {
+            if (out->hasOrigin) {
+                return HttpHeaderStatus::BadRequest;
+            }
+            out->hasOrigin = true;
+            out->origin = value;
+        }
+
+        if (next == std::string::npos) {
+            break;
+        }
+        pos = next + 2;
+    }
+
+    return HttpHeaderStatus::Ok;
+}
+
+bool isHttpBodyComplete(std::size_t bufSize, std::size_t headerEnd, std::size_t contentLength)
+{
+    if (headerEnd == std::string::npos || bufSize < 4 || headerEnd > bufSize - 4) {
+        return false;
+    }
+    std::size_t bodyReceived = bufSize - (headerEnd + 4);
+    return bodyReceived >= contentLength;
+}
+
+bool isConnTimedOut(std::uint32_t lastActiveMs, std::uint32_t nowMs, std::uint32_t timeoutMs)
+{
+    return static_cast<std::uint32_t>(nowMs - lastActiveMs) >= timeoutMs;
+}
+
+bool parseStrictUnsignedInt(const std::string& text, int maxValue, int* outValue)
+{
+    if (maxValue < 0 || outValue == nullptr) {
+        return false;
+    }
+    std::uint64_t parsed = 0;
+    if (!parseStrictUnsignedU64(text, &parsed)) {
+        return false;
+    }
+    if (parsed > static_cast<std::uint64_t>(maxValue)) {
+        return false;
+    }
+    *outValue = static_cast<int>(parsed);
+    return true;
+}
+
+bool parseDownloadSlotParam(const std::string& slotParam, int totalSlots, int* outSlot)
+{
+    if (outSlot == nullptr || totalSlots <= 0) {
+        return false;
+    }
+    if (slotParam == "all") {
+        *outSlot = -1;
+        return true;
+    }
+    return parseStrictUnsignedInt(slotParam, totalSlots - 1, outSlot);
+}
+
+bool constantTimeEqual(const std::string& a, const std::string& b)
+{
+    std::size_t diff = a.size() ^ b.size();
+    std::size_t minLen = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < minLen; i++) {
+        diff |= static_cast<std::size_t>(static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]));
+    }
+    return diff == 0;
+}
+
+std::string generateSecurePin6()
+{
+    constexpr std::uint32_t kRange = 900000u;
+    constexpr std::uint32_t kLimit = (0xFFFFFFFFu / kRange) * kRange;
+    std::uint32_t sample = 0;
+    for (int attempt = 0; attempt < 16; attempt++) {
+        sample = nextSecureU32();
+        if (sample < kLimit) {
+            break;
+        }
+    }
+    unsigned int code = (sample % kRange) + 100000u;
+    char pinBuf[16];
+    std::snprintf(pinBuf, sizeof(pinBuf), "%06u", code);
+    return std::string(pinBuf);
+}
+
+bool isSameOriginUpload(bool hasOrigin, const std::string& origin, const std::string& host)
+{
+    if (!hasOrigin) {
+        return true;
+    }
+    if (origin.empty() || host.empty() || !isValidAuthorityToken(host)) {
+        return false;
+    }
+
+    std::string lowerOrigin = asciiLower(origin);
+    const char* defaultPort = nullptr;
+    std::size_t authStart = 0;
+    if (lowerOrigin.compare(0, 7, "http://") == 0) {
+        defaultPort = ":80";
+        authStart = 7;
+    } else if (lowerOrigin.compare(0, 8, "https://") == 0) {
+        defaultPort = ":443";
+        authStart = 8;
+    } else {
+        return false;
+    }
+
+    std::string originAuth = lowerOrigin.substr(authStart);
+    if (!isValidAuthorityToken(originAuth)) {
+        return false;
+    }
+
+    std::string normOrigin = stripDefaultPort(originAuth, defaultPort);
+    std::string normHost = stripDefaultPort(asciiLower(host), defaultPort);
+    return normOrigin == normHost;
+}
+
+bool PinAuthLimiter::isLocked(std::uint32_t nowMs, std::uint32_t* outRemainingMs)
+{
+    if (!locked) {
+        if (outRemainingMs != nullptr) {
+            *outRemainingMs = 0;
+        }
+        return false;
+    }
+    std::uint32_t elapsed = static_cast<std::uint32_t>(nowMs - lockStartMs);
+    if (elapsed >= lockDurationMs) {
+        locked = false;
+        if (outRemainingMs != nullptr) {
+            *outRemainingMs = 0;
+        }
+        return false;
+    }
+    if (outRemainingMs != nullptr) {
+        *outRemainingMs = lockDurationMs - elapsed;
+    }
+    return true;
+}
+
+void PinAuthLimiter::recordFailure(std::uint32_t nowMs)
+{
+    ++consecutiveFailures;
+    if (consecutiveFailures >= kMaxFailuresBeforeLock) {
+        std::uint32_t shift = static_cast<std::uint32_t>(std::min(backoffLevel, 4));
+        std::uint32_t dur = kBaseLockMs << shift;
+        if (dur > kMaxLockMs || dur < kBaseLockMs) {
+            dur = kMaxLockMs;
+        }
+        locked = true;
+        lockStartMs = nowMs;
+        lockDurationMs = dur;
+        if (backoffLevel < 4) {
+            ++backoffLevel;
+        }
+    }
+}
+
+void PinAuthLimiter::recordSuccess()
+{
+    consecutiveFailures = 0;
+    backoffLevel = 0;
+    locked = false;
+    lockStartMs = 0;
+    lockDurationMs = 0;
+}
+
+bool isAutoSaveSlot(int slot, int totalSlots)
+{
+    if (slot < 0 || totalSlots <= 0) {
+        return false;
+    }
+    if (totalSlots <= kAutosaveRingSlotCount) {
+        return true;
+    }
+    return slot >= totalSlots - kAutosaveRingSlotCount;
+}
+
+int selectImportTargetSlot(
+    const std::string& groupKey,
+    int totalSlots,
+    const std::function<bool(int)>& isSlotEmpty,
+    const std::function<bool(int)>& isQuickSlot)
+{
+    if (totalSlots <= 0 || !isSlotEmpty || !isQuickSlot) {
+        return -1;
+    }
+
+    if (groupKey.size() >= 5 && groupKey.compare(0, 4, "SLOT") == 0) {
+        int slotNum = 0;
+        if (parseStrictUnsignedInt(groupKey.substr(4), totalSlots, &slotNum) && slotNum >= 1) {
+            int cand = slotNum - 1;
+            if (!isAutoSaveSlot(cand, totalSlots) && !isQuickSlot(cand) && isSlotEmpty(cand)) {
+                return cand;
+            }
+        }
+    }
+
+    for (int slot = 0; slot < totalSlots; slot++) {
+        if (!isAutoSaveSlot(slot, totalSlots) && !isQuickSlot(slot) && isSlotEmpty(slot)) {
+            return slot;
+        }
+    }
+    return -1;
+}
+
+bool extractZipEntries(
+    const std::uint8_t* bytes,
+    std::size_t len,
+    SlotFileGroups* outGroups,
+    std::string* outErr)
+{
+    if (outGroups == nullptr) {
+        if (outErr != nullptr) *outErr = "Internal error";
+        return false;
+    }
+    outGroups->clear();
+
+    if (bytes == nullptr || len < 22) {
+        if (outErr != nullptr) *outErr = "Invalid ZIP archive";
+        return false;
+    }
+
+    // Locate EOCD record within the last 65557 bytes and validate exact comment length.
+    std::size_t minPos = len > 65557 ? len - 65557 : 0;
+    std::size_t eocdPos = std::string::npos;
+    for (std::size_t pos = len - 22;; pos--) {
+        if (readLe32(bytes + pos) == 0x06054B50u) {
+            std::uint16_t commentLen = readLe16(bytes + pos + 20);
+            if (static_cast<std::size_t>(commentLen) == len - pos - 22) {
+                eocdPos = pos;
+                break;
+            }
+        }
+        if (pos == minPos) {
+            break;
+        }
+    }
+    if (eocdPos == std::string::npos) {
+        if (outErr != nullptr) *outErr = "ZIP central directory not found";
+        return false;
+    }
+
+    std::uint16_t diskNum = readLe16(bytes + eocdPos + 4);
+    std::uint16_t cdDiskNum = readLe16(bytes + eocdPos + 6);
+    std::uint16_t entryCount = readLe16(bytes + eocdPos + 10);
+    std::uint32_t cdSize = readLe32(bytes + eocdPos + 12);
+    std::uint32_t cdOffset = readLe32(bytes + eocdPos + 16);
+    std::uint64_t cdEnd64 = static_cast<std::uint64_t>(cdOffset) + static_cast<std::uint64_t>(cdSize);
+    if (diskNum != 0 || cdDiskNum != 0
+        || cdEnd64 > static_cast<std::uint64_t>(len)
+        || cdEnd64 > static_cast<std::uint64_t>(eocdPos)
+        || entryCount == 0
+        || entryCount > kMaxZipEntries) {
+        if (outErr != nullptr) *outErr = "Corrupt ZIP directory bounds";
+        return false;
+    }
+
+    std::size_t cdCur = static_cast<std::size_t>(cdOffset);
+    std::size_t cdEnd = static_cast<std::size_t>(cdEnd64);
+    std::size_t totalUnpacked = 0;
+    std::map<std::string, std::set<std::string>> seenLowerPaths;
+
+    for (std::uint16_t i = 0; i < entryCount; i++) {
+        if (cdEnd - cdCur < 46 || readLe32(bytes + cdCur) != 0x02014B50u) {
+            if (outErr != nullptr) *outErr = "Corrupt ZIP central header";
+            outGroups->clear();
+            return false;
+        }
+        std::uint16_t flags = readLe16(bytes + cdCur + 8);
+        std::uint16_t method = readLe16(bytes + cdCur + 10);
+        std::uint32_t expectedCrc = readLe32(bytes + cdCur + 16);
+        std::uint32_t compSize = readLe32(bytes + cdCur + 20);
+        std::uint32_t uncompSize = readLe32(bytes + cdCur + 24);
+        std::uint16_t nameLen = readLe16(bytes + cdCur + 28);
+        std::uint16_t extraLen = readLe16(bytes + cdCur + 30);
+        std::uint16_t commentLen = readLe16(bytes + cdCur + 32);
+        std::uint32_t localOff = readLe32(bytes + cdCur + 42);
+
+        std::uint64_t recordLen64 = 46ULL + nameLen + extraLen + commentLen;
+        if (recordLen64 > static_cast<std::uint64_t>(cdEnd - cdCur)) {
+            if (outErr != nullptr) *outErr = "Truncated ZIP entry";
+            outGroups->clear();
+            return false;
+        }
+        std::string rawPath(reinterpret_cast<const char*>(bytes + cdCur + 46), nameLen);
+        cdCur += static_cast<std::size_t>(recordLen64);
+
+        for (char& ch : rawPath) {
+            if (ch == '\\') {
+                ch = '/';
+            }
+        }
+        if (rawPath.empty() || rawPath.back() == '/') {
+            continue; // directory entry
+        }
+        if ((flags & 0x01) != 0 || (method != 0 && method != 8)) {
+            if (outErr != nullptr) *outErr = "Encrypted or unsupported ZIP compression";
+            outGroups->clear();
+            return false;
+        }
+        if (uncompSize > kMaxSingleEntryUnpackedBytes
+            || static_cast<std::size_t>(uncompSize) > kMaxArchiveExportBytes - totalUnpacked) {
+            if (outErr != nullptr) *outErr = "Archive unpacked size limit exceeded";
+            outGroups->clear();
+            return false;
+        }
+
+        // Parse group & relative path safely (reject '..')
+        if (rawPath.find("..") != std::string::npos) {
+            continue;
+        }
+        std::vector<std::string> segs;
+        std::size_t p = 0;
+        while (p < rawPath.size()) {
+            std::size_t sl = rawPath.find('/', p);
+            std::string seg = sl == std::string::npos ? rawPath.substr(p) : rawPath.substr(p, sl - p);
+            if (!seg.empty()) {
+                segs.push_back(seg);
+            }
+            if (sl == std::string::npos) {
+                break;
+            }
+            p = sl + 1;
+        }
+        if (segs.empty()) {
+            continue;
+        }
+
+        std::string groupKey = "_ROOT_";
+        std::size_t slotSegIdx = std::string::npos;
+        for (std::size_t s = 0; s + 1 < segs.size(); s++) {
+            std::string upper = segs[s];
+            bool digitsOk = upper.size() >= 5;
+            for (std::size_t k = 0; k < upper.size(); k++) {
+                upper[k] = static_cast<char>(std::toupper(static_cast<unsigned char>(upper[k])));
+                if (k >= 4 && (upper[k] < '0' || upper[k] > '9')) {
+                    digitsOk = false;
+                }
+            }
+            if (digitsOk && upper.compare(0, 4, "SLOT") == 0) {
+                groupKey = upper;
+                slotSegIdx = s;
+            }
+        }
+
+        std::size_t relStart = segs.size() - 1;
+        if (slotSegIdx != std::string::npos) {
+            relStart = slotSegIdx + 1;
+        } else {
+            for (std::size_t s = 0; s + 1 < segs.size(); s++) {
+                std::string upper = segs[s];
+                for (char& c : upper) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                }
+                if (upper == "PROTO") {
+                    relStart = s;
+                    break;
+                }
+            }
+        }
+        if (segs.size() - relStart > 4) {
+            continue;
+        }
+        bool allSafe = true;
+        std::string relPath;
+        for (std::size_t s = relStart; s < segs.size(); s++) {
+            if (!isSafeSlotFileName(segs[s])) {
+                allSafe = false;
+                break;
+            }
+            if (!relPath.empty()) {
+                relPath.push_back('/');
+            }
+            relPath += segs[s];
+        }
+        if (!allSafe || relPath.empty()) {
+            continue;
+        }
+
+        // Reject duplicate or case-conflicting paths within the same slot group (e.g. SAVE.DAT + save.dat).
+        std::string lowerRel = asciiLower(relPath);
+        if (!seenLowerPaths[groupKey].insert(lowerRel).second) {
+            if (outErr != nullptr) *outErr = "Duplicate or case-conflicting entry in ZIP";
+            outGroups->clear();
+            return false;
+        }
+
+        // 32/64-bit overflow-safe local header & payload bounds check.
+        if (static_cast<std::uint64_t>(localOff) > static_cast<std::uint64_t>(len)
+            || static_cast<std::uint64_t>(len) - static_cast<std::uint64_t>(localOff) < 30ULL
+            || readLe32(bytes + localOff) != 0x04034B50u) {
+            if (outErr != nullptr) *outErr = "Corrupt ZIP local header";
+            outGroups->clear();
+            return false;
+        }
+        std::uint16_t lNameLen = readLe16(bytes + localOff + 26);
+        std::uint16_t lExtraLen = readLe16(bytes + localOff + 28);
+        std::uint64_t dataStart64 = static_cast<std::uint64_t>(localOff) + 30ULL + lNameLen + lExtraLen;
+        if (dataStart64 > static_cast<std::uint64_t>(len)) {
+            if (outErr != nullptr) *outErr = "Truncated ZIP payload";
+            outGroups->clear();
+            return false;
+        }
+        std::size_t dataStart = static_cast<std::size_t>(dataStart64);
+        if (static_cast<std::uint64_t>(compSize) > static_cast<std::uint64_t>(kMaxUploadBytes)
+            || static_cast<std::uint64_t>(compSize) > static_cast<std::uint64_t>(len - dataStart)) {
+            if (outErr != nullptr) *outErr = "Truncated ZIP payload";
+            outGroups->clear();
+            return false;
+        }
+
+        std::string fileBytes;
+        fileBytes.resize(uncompSize);
+        if (method == 0) {
+            if (compSize != uncompSize) {
+                if (outErr != nullptr) *outErr = "Mismatched Store entry size";
+                outGroups->clear();
+                return false;
+            }
+            if (uncompSize > 0) {
+                std::memcpy(&fileBytes[0], bytes + dataStart, uncompSize);
+            }
+        } else {
+            z_stream zs {};
+            if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
+                if (outErr != nullptr) *outErr = "zlib init failed";
+                outGroups->clear();
+                return false;
+            }
+            std::uint8_t dummyOut = 0;
+            zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(bytes + dataStart));
+            zs.avail_in = static_cast<uInt>(compSize);
+            zs.next_out = reinterpret_cast<Bytef*>(uncompSize > 0 ? reinterpret_cast<std::uint8_t*>(&fileBytes[0]) : &dummyOut);
+            zs.avail_out = static_cast<uInt>(uncompSize);
+            int zrc = inflate(&zs, Z_FINISH);
+            unsigned long actualOut = zs.total_out;
+            inflateEnd(&zs);
+            if (zrc != Z_STREAM_END || actualOut != static_cast<unsigned long>(uncompSize)) {
+                if (outErr != nullptr) *outErr = "Deflate decompression failed or size mismatch";
+                outGroups->clear();
+                return false;
+            }
+        }
+
+        std::uint32_t actualCrc = static_cast<std::uint32_t>(crc32(0L, Z_NULL, 0));
+        if (!fileBytes.empty()) {
+            actualCrc = static_cast<std::uint32_t>(crc32(actualCrc, reinterpret_cast<const Bytef*>(fileBytes.data()), static_cast<uInt>(fileBytes.size())));
+        }
+        if (actualCrc != expectedCrc) {
+            if (outErr != nullptr) *outErr = "CRC32 mismatch in ZIP";
+            outGroups->clear();
+            return false;
+        }
+
+        totalUnpacked += uncompSize;
+        (*outGroups)[groupKey][relPath] = std::move(fileBytes);
+    }
+
+    return true;
+}
+
+} // namespace lanTransferDetail
+
+#if !defined(LAN_SAVE_TRANSFER_LOGIC_ONLY)
 
 #if defined(__EMSCRIPTEN__)
 
@@ -57,6 +853,8 @@ void muiLanSaveTransferRun()
 #else
 
 namespace {
+
+    using namespace lanTransferDetail;
 
 #if defined(_WIN32)
     using SocketHandle = SOCKET;
@@ -99,9 +897,6 @@ namespace {
         return errno == EAGAIN || errno == EWOULDBLOCK;
     }
 #endif
-
-    constexpr std::size_t kMaxUploadBytes = 64u * 1024u * 1024u;
-    constexpr std::size_t kMaxArchiveExportBytes = 192u * 1024u * 1024u;
 
     std::string detectLanIpv4()
     {
@@ -231,19 +1026,6 @@ namespace {
         out->push_back(static_cast<char>((v >> 24) & 0xFF));
     }
 
-    std::uint16_t readLe16(const std::uint8_t* p)
-    {
-        return static_cast<std::uint16_t>(p[0]) | (static_cast<std::uint16_t>(p[1]) << 8);
-    }
-
-    std::uint32_t readLe32(const std::uint8_t* p)
-    {
-        return static_cast<std::uint32_t>(p[0])
-            | (static_cast<std::uint32_t>(p[1]) << 8)
-            | (static_cast<std::uint32_t>(p[2]) << 16)
-            | (static_cast<std::uint32_t>(p[3]) << 24);
-    }
-
     void collectSlotRegularFiles(const std::string& rootDir, const std::string& relPrefix, int depth, std::vector<std::string>* outRelPaths)
     {
         if (depth > 4) {
@@ -309,16 +1091,24 @@ namespace {
             std::snprintf(slotFolder, sizeof(slotFolder), "SLOT%02d/", slot + 1);
 
             for (const std::string& relPath : relFiles) {
+                if (central.size() >= 0xFFFFu) {
+                    return false;
+                }
                 std::string fullPath = dir + "/" + relPath;
                 std::vector<std::uint8_t> data;
                 if (!readWholeBinaryFile(fullPath, &data)) {
                     continue;
                 }
-                if (outZip->size() + data.size() + 256 > kMaxArchiveExportBytes) {
+                std::string entryName = std::string(slotFolder) + relPath;
+                if (entryName.size() > 0xFFFFu) {
+                    continue;
+                }
+                std::size_t overhead = 30u + 46u + entryName.size() * 2u + 256u;
+                if (data.size() > kMaxArchiveExportBytes || overhead > kMaxArchiveExportBytes - data.size()
+                    || outZip->size() > kMaxArchiveExportBytes - data.size() - overhead) {
                     return false;
                 }
 
-                std::string entryName = std::string(slotFolder) + relPath;
                 std::uint32_t crc = static_cast<std::uint32_t>(crc32(0L, Z_NULL, 0));
                 if (!data.empty()) {
                     crc = static_cast<std::uint32_t>(crc32(crc, data.data(), static_cast<uInt>(data.size())));
@@ -386,224 +1176,21 @@ namespace {
         return true;
     }
 
-    bool isSafeSlotFileName(const std::string& name)
+    // Writes validated ZIP slot groups into free manual save slots. Returns number of imported slots.
+    int writeImportedSlotGroups(const SlotFileGroups& slotGroups, std::string* outErr)
     {
-        if (name.empty() || name.size() > 64 || name[0] == '.') {
-            return false;
-        }
-        for (char c : name) {
-            if (c == '/' || c == '\\' || c == ':' || static_cast<unsigned char>(c) < 0x20) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    // Extracts uploaded ZIP bytes into free manual save slots. Returns number of imported slots.
-    int importSavesFromZipBytes(const std::uint8_t* bytes, std::size_t len, std::string* outErr)
-    {
-        if (bytes == nullptr || len < 22) {
-            if (outErr != nullptr) *outErr = "Invalid ZIP archive";
-            return 0;
-        }
-
-        // Locate EOCD record within the last 65557 bytes.
-        std::size_t minPos = len > 65557 ? len - 65557 : 0;
-        std::size_t eocdPos = std::string::npos;
-        for (std::size_t pos = len - 22;; pos--) {
-            if (readLe32(bytes + pos) == 0x06054B50u) {
-                eocdPos = pos;
-                break;
-            }
-            if (pos == minPos) {
-                break;
-            }
-        }
-        if (eocdPos == std::string::npos) {
-            if (outErr != nullptr) *outErr = "ZIP central directory not found";
-            return 0;
-        }
-
-        std::uint16_t entryCount = readLe16(bytes + eocdPos + 10);
-        std::uint32_t cdSize = readLe32(bytes + eocdPos + 12);
-        std::uint32_t cdOffset = readLe32(bytes + eocdPos + 16);
-        if (static_cast<std::uint64_t>(cdOffset) + cdSize > len || entryCount == 0 || entryCount > 4096) {
-            if (outErr != nullptr) *outErr = "Corrupt ZIP directory bounds";
-            return 0;
-        }
-
-        // Group extracted files by logical group key ("SLOT01", etc., or "_ROOT_").
-        std::map<std::string, std::map<std::string, std::string>> slotGroups;
-        std::size_t cdCur = cdOffset;
-        std::size_t totalUnpacked = 0;
-
-        for (std::uint16_t i = 0; i < entryCount; i++) {
-            if (cdCur + 46 > cdOffset + cdSize || readLe32(bytes + cdCur) != 0x02014B50u) {
-                if (outErr != nullptr) *outErr = "Corrupt ZIP central header";
-                return 0;
-            }
-            std::uint16_t flags = readLe16(bytes + cdCur + 8);
-            std::uint16_t method = readLe16(bytes + cdCur + 10);
-            std::uint32_t expectedCrc = readLe32(bytes + cdCur + 16);
-            std::uint32_t compSize = readLe32(bytes + cdCur + 20);
-            std::uint32_t uncompSize = readLe32(bytes + cdCur + 24);
-            std::uint16_t nameLen = readLe16(bytes + cdCur + 28);
-            std::uint16_t extraLen = readLe16(bytes + cdCur + 30);
-            std::uint16_t commentLen = readLe16(bytes + cdCur + 32);
-            std::uint32_t localOff = readLe32(bytes + cdCur + 42);
-
-            if (cdCur + 46 + nameLen + extraLen + commentLen > cdOffset + cdSize) {
-                if (outErr != nullptr) *outErr = "Truncated ZIP entry";
-                return 0;
-            }
-            std::string rawPath(reinterpret_cast<const char*>(bytes + cdCur + 46), nameLen);
-            cdCur += 46 + nameLen + extraLen + commentLen;
-
-            for (char& ch : rawPath) {
-                if (ch == '\\') ch = '/';
-            }
-            if (rawPath.empty() || rawPath.back() == '/') {
-                continue; // directory entry
-            }
-            if ((flags & 0x01) != 0 || (method != 0 && method != 8)) {
-                if (outErr != nullptr) *outErr = "Encrypted or unsupported ZIP compression";
-                return 0;
-            }
-            if (uncompSize > 32u * 1024u * 1024u || totalUnpacked + uncompSize > kMaxArchiveExportBytes) {
-                if (outErr != nullptr) *outErr = "Archive unpacked size limit exceeded";
-                return 0;
-            }
-
-            // Parse group & basename safely (reject '..')
-            if (rawPath.find("..") != std::string::npos) {
-                continue;
-            }
-            std::vector<std::string> segs;
-            std::size_t p = 0;
-            while (p < rawPath.size()) {
-                std::size_t sl = rawPath.find('/', p);
-                std::string seg = sl == std::string::npos ? rawPath.substr(p) : rawPath.substr(p, sl - p);
-                if (!seg.empty()) {
-                    segs.push_back(seg);
-                }
-                if (sl == std::string::npos) break;
-                p = sl + 1;
-            }
-            if (segs.empty()) {
-                continue;
-            }
-            std::string groupKey = "_ROOT_";
-            std::size_t slotSegIdx = std::string::npos;
-            for (std::size_t s = 0; s + 1 < segs.size(); s++) {
-                std::string upper = segs[s];
-                bool digitsOk = upper.size() >= 5;
-                for (std::size_t k = 0; k < upper.size(); k++) {
-                    upper[k] = static_cast<char>(std::toupper(static_cast<unsigned char>(upper[k])));
-                    if (k >= 4 && (upper[k] < '0' || upper[k] > '9')) {
-                        digitsOk = false;
-                    }
-                }
-                if (digitsOk && upper.compare(0, 4, "SLOT") == 0) {
-                    groupKey = upper;
-                    slotSegIdx = s;
-                }
-            }
-
-            std::size_t relStart = segs.size() - 1;
-            if (slotSegIdx != std::string::npos) {
-                relStart = slotSegIdx + 1;
-            } else {
-                for (std::size_t s = 0; s + 1 < segs.size(); s++) {
-                    std::string upper = segs[s];
-                    for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                    if (upper == "PROTO") {
-                        relStart = s;
-                        break;
-                    }
-                }
-            }
-            if (segs.size() - relStart > 4) {
-                continue;
-            }
-            bool allSafe = true;
-            std::string relPath;
-            for (std::size_t s = relStart; s < segs.size(); s++) {
-                if (!isSafeSlotFileName(segs[s])) {
-                    allSafe = false;
-                    break;
-                }
-                if (!relPath.empty()) {
-                    relPath.push_back('/');
-                }
-                relPath += segs[s];
-            }
-            if (!allSafe || relPath.empty()) {
-                continue;
-            }
-
-            if (static_cast<std::uint64_t>(localOff) + 30 > len || readLe32(bytes + localOff) != 0x04034B50u) {
-                if (outErr != nullptr) *outErr = "Corrupt ZIP local header";
-                return 0;
-            }
-            std::uint16_t lNameLen = readLe16(bytes + localOff + 26);
-            std::uint16_t lExtraLen = readLe16(bytes + localOff + 28);
-            std::size_t dataStart = static_cast<std::size_t>(localOff) + 30 + lNameLen + lExtraLen;
-            if (dataStart + compSize > len) {
-                if (outErr != nullptr) *outErr = "Truncated ZIP payload";
-                return 0;
-            }
-
-            std::string fileBytes;
-            fileBytes.resize(uncompSize);
-            if (method == 0) {
-                if (compSize != uncompSize) {
-                    if (outErr != nullptr) *outErr = "Mismatched Store entry size";
-                    return 0;
-                }
-                if (uncompSize > 0) {
-                    std::memcpy(&fileBytes[0], bytes + dataStart, uncompSize);
-                }
-            } else {
-                z_stream zs {};
-                if (inflateInit2(&zs, -MAX_WBITS) != Z_OK) {
-                    if (outErr != nullptr) *outErr = "zlib init failed";
-                    return 0;
-                }
-                zs.next_in = const_cast<Bytef*>(reinterpret_cast<const Bytef*>(bytes + dataStart));
-                zs.avail_in = static_cast<uInt>(compSize);
-                zs.next_out = reinterpret_cast<Bytef*>(uncompSize > 0 ? &fileBytes[0] : nullptr);
-                zs.avail_out = static_cast<uInt>(uncompSize);
-                int zrc = inflate(&zs, Z_FINISH);
-                inflateEnd(&zs);
-                if (zrc != Z_STREAM_END) {
-                    if (outErr != nullptr) *outErr = "Deflate decompression failed";
-                    return 0;
-                }
-            }
-
-            std::uint32_t actualCrc = static_cast<std::uint32_t>(crc32(0L, Z_NULL, 0));
-            if (!fileBytes.empty()) {
-                actualCrc = static_cast<std::uint32_t>(crc32(actualCrc, reinterpret_cast<const Bytef*>(fileBytes.data()), static_cast<uInt>(fileBytes.size())));
-            }
-            if (actualCrc != expectedCrc) {
-                if (outErr != nullptr) *outErr = "CRC32 mismatch in ZIP";
-                return 0;
-            }
-
-            totalUnpacked += uncompSize;
-            slotGroups[groupKey][relPath] = std::move(fileBytes);
-        }
-
         lsgMobileRefreshSlots();
         int totalSlots = lsgGetTotalSlotCount();
         int imported = 0;
 
-        for (auto& kv : slotGroups) {
-            auto& filesMap = kv.second;
+        for (const auto& kv : slotGroups) {
+            const auto& filesMap = kv.second;
             bool hasSaveDat = false;
             for (const auto& fkv : filesMap) {
                 std::string upper = fkv.first;
-                for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                for (char& c : upper) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                }
                 if (upper == "SAVE.DAT" && fkv.second.size() >= 512) {
                     hasSaveDat = true;
                     break;
@@ -613,23 +1200,21 @@ namespace {
                 continue;
             }
 
-            int targetSlot = -1;
-            if (kv.first.size() >= 5 && kv.first.compare(0, 4, "SLOT") == 0) {
-                int slotNum = std::atoi(kv.first.c_str() + 4);
-                if (slotNum >= 1 && slotNum <= totalSlots) {
-                    MobileSaveSlotInfo prefInfo;
-                    if (lsgMobileGetSlotInfo(slotNum - 1, &prefInfo) && prefInfo.state == MobileSaveSlotState::Empty) {
-                        targetSlot = slotNum - 1;
-                    }
-                }
-            }
-            if (targetSlot < 0) {
-                targetSlot = lsgFindFreeManualSlot();
-            }
+            int targetSlot = selectImportTargetSlot(
+                kv.first,
+                totalSlots,
+                [](int slot) {
+                    MobileSaveSlotInfo info;
+                    return lsgMobileGetSlotInfo(slot, &info) && info.state == MobileSaveSlotState::Empty;
+                },
+                [](int slot) {
+                    return lsgMobileIsQuickSlot(slot);
+                });
             if (targetSlot < 0) {
                 if (outErr != nullptr) *outErr = "No free manual save slots remaining";
                 break;
             }
+
             std::string dstDir = slotDirectoryPath(targetSlot);
             if (dstDir.empty() || !saveStorage::makeDirectory(dstDir)) {
                 continue;
@@ -639,7 +1224,9 @@ namespace {
             for (const auto& fkv : filesMap) {
                 std::string outRel = fkv.first;
                 std::string upper = outRel;
-                for (char& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                for (char& c : upper) {
+                    c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+                }
                 if (upper == "SAVE.DAT") {
                     outRel = "SAVE.DAT";
                 }
@@ -742,7 +1329,7 @@ namespace {
                     r.info.gameYear, r.info.gameMonth, r.info.gameDay, (mins / 60) % 24, mins % 60);
 
                 html += "<tr><td><code>" + std::string(slotBuf) + "</code>";
-                if (r.slot >= 995) {
+                if (isAutoSaveSlot(r.slot, totalSlots)) {
                     html += "<span class=\"tag\">AUTO</span>";
                 } else if (r.quick) {
                     html += "<span class=\"tag\">QUICK</span>";
@@ -764,7 +1351,7 @@ namespace {
                 "m.textContent='正在上传并校验解压...';"
                 "try{"
                 "const r=await fetch('/upload?k="
-            + htmlEscape(pin) + "',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:f});"
+            + htmlEscape(pin) + "',{method:'POST',mode:'same-origin',credentials:'same-origin',headers:{'Content-Type':'application/octet-stream'},body:f});"
                 "const t=await r.text();"
                 "m.textContent=t;"
                 "if(r.ok)setTimeout(()=>location.reload(),900);"
@@ -783,7 +1370,9 @@ namespace {
             if (part.compare(0, pat.size(), pat) == 0) {
                 return part.substr(pat.size());
             }
-            if (amp == std::string::npos) break;
+            if (amp == std::string::npos) {
+                break;
+            }
             pos = amp + 1;
         }
         return std::string();
@@ -792,17 +1381,23 @@ namespace {
     struct ClientConn {
         SocketHandle fd = kInvalidSocket;
         std::string inBuf;
+        std::size_t headerScanOffset = 0;
         std::size_t headerEnd = std::string::npos;
-        std::size_t contentLength = 0;
-        std::string outBuf;
-        std::size_t outSent = 0;
+        ParsedHttpHeaders headers;
+        std::string outHeader;
+        std::string outBody;
+        std::size_t outHeaderSent = 0;
+        std::size_t outBodySent = 0;
+        std::uint32_t lastActiveMs = 0;
         bool writing = false;
+        bool holdsLargeSlot = false;
     };
 
     class LanSaveTransferScreen : public MuiScreen {
     public:
         SocketHandle listenFd = kInvalidSocket;
         std::vector<ClientConn> clients;
+        PinAuthLimiter authLimiter;
         std::string ip;
         int port = 0;
         std::string pin;
@@ -837,15 +1432,13 @@ namespace {
         {
 #if defined(_WIN32)
             WSADATA wsa {};
-            if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
-                wsaStarted = true;
+            if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+                return;
             }
+            wsaStarted = true;
 #endif
-            std::mt19937 rng(static_cast<unsigned int>(SDL_GetTicks()) ^ static_cast<unsigned int>(std::time(nullptr)) ^ 0xA5C3F19Du);
-            unsigned int code = (rng() % 900000u) + 100000u;
-            char pinBuf[16];
-            std::snprintf(pinBuf, sizeof(pinBuf), "%06u", code);
-            pin = pinBuf;
+            pin = generateSecurePin6();
+            authLimiter = PinAuthLimiter {};
 
             listenFd = socket(AF_INET, SOCK_STREAM, 0);
             if (listenFd == kInvalidSocket) {
@@ -912,10 +1505,32 @@ namespace {
 #endif
         }
 
-        std::string makeHttpResponse(int code, const char* statusText, const char* contentType, const std::string& body, const char* extraHeader = nullptr)
+        void releaseInputBuffer(ClientConn* c)
+        {
+            c->inBuf.clear();
+            c->inBuf.shrink_to_fit();
+        }
+
+        bool hasOtherLargeTransfer(const ClientConn* self) const
+        {
+            for (const ClientConn& other : clients) {
+                if (&other != self && other.holdsLargeSlot) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void setHttpResponse(
+            ClientConn* c,
+            int code,
+            const char* statusText,
+            const char* contentType,
+            std::string body,
+            const char* extraHeader = nullptr)
         {
             char head[512];
-            std::snprintf(head, sizeof(head),
+            int headLen = std::snprintf(head, sizeof(head),
                 "HTTP/1.1 %d %s\r\n"
                 "Content-Type: %s\r\n"
                 "Content-Length: %zu\r\n"
@@ -924,65 +1539,87 @@ namespace {
                 "%s"
                 "\r\n",
                 code, statusText, contentType, body.size(), extraHeader != nullptr ? extraHeader : "");
-            std::string resp(head);
-            resp.append(body);
-            return resp;
+            std::size_t safeHeadLen = 0;
+            if (headLen > 0) {
+                safeHeadLen = static_cast<std::size_t>(std::min<int>(headLen, static_cast<int>(sizeof(head) - 1)));
+            }
+            c->outHeader.assign(head, safeHeadLen);
+            c->outBody = std::move(body);
+            c->outHeaderSent = 0;
+            c->outBodySent = 0;
+            c->writing = true;
+            releaseInputBuffer(c);
+            if (c->outBody.size() <= kLargePayloadThresholdBytes) {
+                c->holdsLargeSlot = false;
+            }
         }
 
-        void processHttpRequest(ClientConn* c)
+        void setRateLimitedResponse(ClientConn* c, std::uint32_t remainingMs)
         {
-            std::size_t lineEnd = c->inBuf.find("\r\n");
-            if (lineEnd == std::string::npos) {
-                c->outBuf = makeHttpResponse(400, "Bad Request", "text/plain; charset=utf-8", "Bad Request");
-                c->writing = true;
-                return;
+            std::uint32_t retrySec = (remainingMs + 999u) / 1000u;
+            if (retrySec == 0) {
+                retrySec = 1;
             }
-            std::string reqLine = c->inBuf.substr(0, lineEnd);
-            std::size_t sp1 = reqLine.find(' ');
-            std::size_t sp2 = sp1 == std::string::npos ? std::string::npos : reqLine.find(' ', sp1 + 1);
-            if (sp1 == std::string::npos || sp2 == std::string::npos) {
-                c->outBuf = makeHttpResponse(400, "Bad Request", "text/plain; charset=utf-8", "Bad Request");
-                c->writing = true;
-                return;
-            }
-            std::string method = reqLine.substr(0, sp1);
-            std::string target = reqLine.substr(sp1 + 1, sp2 - sp1 - 1);
-            std::string path = target;
-            std::string query;
-            std::size_t qm = target.find('?');
-            if (qm != std::string::npos) {
-                path = target.substr(0, qm);
-                query = target.substr(qm + 1);
-            }
+            char hdr[64];
+            std::snprintf(hdr, sizeof(hdr), "Retry-After: %u\r\n", static_cast<unsigned int>(retrySec));
+            char msg[128];
+            std::snprintf(msg, sizeof(msg), "429 Too Many Requests: PIN temporarily locked. Retry in %us.", static_cast<unsigned int>(retrySec));
+            setHttpResponse(c, 429, "Too Many Requests", "text/plain; charset=utf-8", msg, hdr);
+        }
+
+        void processHttpRequest(ClientConn* c, std::uint32_t nowMs)
+        {
+            const std::string& method = c->headers.method;
+            const std::string& path = c->headers.path;
+            const std::string& query = c->headers.query;
 
             if (path == "/favicon.ico") {
-                c->outBuf = makeHttpResponse(204, "No Content", "text/plain", "");
-                c->writing = true;
+                setHttpResponse(c, 204, "No Content", "text/plain", std::string());
                 return;
             }
 
-            if (queryParam(query, "k") != pin) {
-                c->outBuf = makeHttpResponse(403, "Forbidden", "text/plain; charset=utf-8", "403 Forbidden: Invalid or missing PIN (?k=...)");
-                c->writing = true;
+            std::uint32_t remainingMs = 0;
+            if (authLimiter.isLocked(nowMs, &remainingMs)) {
+                setRateLimitedResponse(c, remainingMs);
                 return;
             }
+
+            if (!constantTimeEqual(queryParam(query, "k"), pin)) {
+                authLimiter.recordFailure(nowMs);
+                if (authLimiter.isLocked(nowMs, &remainingMs)) {
+                    setRateLimitedResponse(c, remainingMs);
+                } else {
+                    setHttpResponse(c, 403, "Forbidden", "text/plain; charset=utf-8", "403 Forbidden: Invalid or missing PIN (?k=...)");
+                }
+                return;
+            }
+            authLimiter.recordSuccess();
 
             ++handledRequests;
 
             if (method == "GET" && (path == "/" || path == "/index.html")) {
                 lastEvent = "Web UI";
-                c->outBuf = makeHttpResponse(200, "OK", "text/html; charset=utf-8", buildHtmlPage(pin));
-                c->writing = true;
+                setHttpResponse(c, 200, "OK", "text/html; charset=utf-8", buildHtmlPage(pin));
                 return;
             }
 
             if (method == "GET" && path == "/download") {
-                std::string slotParam = queryParam(query, "slot");
-                int slot = slotParam == "all" ? -1 : std::atoi(slotParam.c_str());
+                int totalSlots = lsgGetTotalSlotCount();
+                int slot = -1;
+                if (!parseDownloadSlotParam(queryParam(query, "slot"), totalSlots, &slot)) {
+                    setHttpResponse(c, 400, "Bad Request", "text/plain; charset=utf-8", "Invalid slot parameter");
+                    return;
+                }
+                if (hasOtherLargeTransfer(c)) {
+                    setHttpResponse(c, 503, "Service Unavailable", "text/plain; charset=utf-8",
+                        "Server busy with another transfer; retry shortly", "Retry-After: 2\r\n");
+                    return;
+                }
+                c->holdsLargeSlot = true;
                 std::string zipBytes;
                 if (!buildSavesZipArchive(slot, &zipBytes)) {
-                    c->outBuf = makeHttpResponse(404, "Not Found", "text/plain; charset=utf-8", "No save files available");
-                    c->writing = true;
+                    c->holdsLargeSlot = false;
+                    setHttpResponse(c, 404, "Not Found", "text/plain; charset=utf-8", "No save files available");
                     return;
                 }
                 char disp[128];
@@ -992,34 +1629,40 @@ namespace {
                     std::snprintf(disp, sizeof(disp), "Content-Disposition: attachment; filename=\"fallout2_SLOT%02d.zip\"\r\n", slot + 1);
                 }
                 lastEvent = muiText(1613, "Sent save archive to browser");
-                c->outBuf = makeHttpResponse(200, "OK", "application/zip", zipBytes, disp);
-                c->writing = true;
+                setHttpResponse(c, 200, "OK", "application/zip", std::move(zipBytes), disp);
                 return;
             }
 
             if (method == "POST" && path == "/upload") {
+                if (!isSameOriginUpload(c->headers.hasOrigin, c->headers.origin, c->headers.host)) {
+                    setHttpResponse(c, 403, "Forbidden", "text/plain; charset=utf-8", "403 Forbidden: Cross-origin upload rejected");
+                    return;
+                }
                 std::size_t bodyOffset = c->headerEnd + 4;
+                std::size_t availBody = (bodyOffset <= c->inBuf.size()) ? (c->inBuf.size() - bodyOffset) : 0;
+                std::size_t bodyLen = std::min(c->headers.contentLength, availBody);
                 const std::uint8_t* bodyPtr = reinterpret_cast<const std::uint8_t*>(c->inBuf.data() + bodyOffset);
-                std::size_t bodyLen = std::min(c->contentLength, c->inBuf.size() - bodyOffset);
+                SlotFileGroups slotGroups;
                 std::string err;
-                int count = importSavesFromZipBytes(bodyPtr, bodyLen, &err);
+                bool extracted = extractZipEntries(bodyPtr, bodyLen, &slotGroups, &err);
+                // Free raw upload buffer immediately before disk I/O to lower peak RAM usage.
+                releaseInputBuffer(c);
+                int count = extracted ? writeImportedSlotGroups(slotGroups, &err) : 0;
                 if (count > 0) {
                     _gsound_med_butt_press(-1, 0);
                     char msg[192];
                     std::snprintf(msg, sizeof(msg), muiText(1612, "Imported %d save slot(s) via Wi-Fi"), count);
                     lastEvent = msg;
                     muiNotify(msg, MuiNoticeKind::Log);
-                    c->outBuf = makeHttpResponse(200, "OK", "text/plain; charset=utf-8", u32ToUtf8(muiDecodeGameText(msg)));
+                    setHttpResponse(c, 200, "OK", "text/plain; charset=utf-8", u32ToUtf8(muiDecodeGameText(msg)));
                 } else {
                     soundPlayFile("iisxxxx1");
-                    c->outBuf = makeHttpResponse(400, "Bad Request", "text/plain; charset=utf-8", "Import failed: " + err);
+                    setHttpResponse(c, 400, "Bad Request", "text/plain; charset=utf-8", "Import failed: " + err);
                 }
-                c->writing = true;
                 return;
             }
 
-            c->outBuf = makeHttpResponse(404, "Not Found", "text/plain; charset=utf-8", "Not Found");
-            c->writing = true;
+            setHttpResponse(c, 404, "Not Found", "text/plain; charset=utf-8", "Not Found");
         }
 
         void pollNetwork()
@@ -1027,6 +1670,8 @@ namespace {
             if (listenFd == kInvalidSocket) {
                 return;
             }
+
+            std::uint32_t nowMs = static_cast<std::uint32_t>(SDL_GetTicks());
 
             while (clients.size() < 6) {
                 sockaddr_in cliAddr {};
@@ -1049,6 +1694,7 @@ namespace {
 #endif
                 ClientConn conn;
                 conn.fd = cfd;
+                conn.lastActiveMs = nowMs;
                 clients.push_back(std::move(conn));
             }
 
@@ -1057,29 +1703,94 @@ namespace {
                 ClientConn& c = clients[i];
                 bool drop = false;
 
-                if (!c.writing) {
+                if (isConnTimedOut(c.lastActiveMs, nowMs, kClientTimeoutMs)) {
+                    drop = true;
+                }
+
+                if (!drop && !c.writing) {
                     for (int step = 0; step < 8; step++) {
                         int n = static_cast<int>(recv(c.fd, buf, sizeof(buf), 0));
                         if (n > 0) {
-                            if (c.inBuf.size() + static_cast<std::size_t>(n) > kMaxUploadBytes + 16384) {
-                                c.outBuf = makeHttpResponse(413, "Payload Too Large", "text/plain", "Archive exceeds 64 MB limit");
-                                c.writing = true;
-                                break;
-                            }
-                            c.inBuf.append(buf, static_cast<std::size_t>(n));
+                            c.lastActiveMs = nowMs;
+                            std::size_t addBytes = static_cast<std::size_t>(n);
+
                             if (c.headerEnd == std::string::npos) {
-                                c.headerEnd = c.inBuf.find("\r\n\r\n");
+                                if (c.inBuf.size() > kMaxHeaderBytes + 4u && addBytes > 0) {
+                                    setHttpResponse(&c, 431, "Request Header Fields Too Large", "text/plain; charset=utf-8", "HTTP header exceeds 16 KiB limit");
+                                    break;
+                                }
+                                c.inBuf.append(buf, addBytes);
+                                HttpHeaderStatus scanStatus = findHeaderEndIncremental(c.inBuf, &c.headerScanOffset, kMaxHeaderBytes, &c.headerEnd);
+                                if (scanStatus == HttpHeaderStatus::HeaderTooLarge) {
+                                    setHttpResponse(&c, 431, "Request Header Fields Too Large", "text/plain; charset=utf-8", "HTTP header exceeds 16 KiB limit");
+                                    break;
+                                }
+                                if (scanStatus != HttpHeaderStatus::Ok) {
+                                    setHttpResponse(&c, 400, "Bad Request", "text/plain; charset=utf-8", "Malformed HTTP header");
+                                    break;
+                                }
                                 if (c.headerEnd != std::string::npos) {
-                                    std::string headersLower = c.inBuf.substr(0, c.headerEnd);
-                                    for (char& ch : headersLower) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-                                    std::size_t clPos = headersLower.find("content-length:");
-                                    if (clPos != std::string::npos) {
-                                        c.contentLength = static_cast<std::size_t>(std::strtoull(headersLower.c_str() + clPos + 15, nullptr, 10));
+                                    HttpHeaderStatus parseStatus = parseHttpHeaders(c.inBuf.substr(0, c.headerEnd), kMaxUploadBytes, &c.headers);
+                                    if (parseStatus == HttpHeaderStatus::PayloadTooLarge) {
+                                        setHttpResponse(&c, 413, "Payload Too Large", "text/plain; charset=utf-8", "Archive exceeds 64 MB limit");
+                                        break;
+                                    }
+                                    if (parseStatus == HttpHeaderStatus::ChunkedNotSupported) {
+                                        setHttpResponse(&c, 501, "Not Implemented", "text/plain; charset=utf-8", "Chunked transfer encoding is not supported");
+                                        break;
+                                    }
+                                    if (parseStatus != HttpHeaderStatus::Ok) {
+                                        setHttpResponse(&c, 400, "Bad Request", "text/plain; charset=utf-8", "Bad Request");
+                                        break;
+                                    }
+                                    if (c.headers.contentLength > 0) {
+                                        // Reject unauthenticated, rate-limited, or cross-origin uploads
+                                        // before buffering up to 64 MiB or claiming the large transfer slot.
+                                        std::uint32_t remMs = 0;
+                                        if (authLimiter.isLocked(nowMs, &remMs)) {
+                                            setRateLimitedResponse(&c, remMs);
+                                            break;
+                                        }
+                                        if (!constantTimeEqual(queryParam(c.headers.query, "k"), pin)) {
+                                            authLimiter.recordFailure(nowMs);
+                                            if (authLimiter.isLocked(nowMs, &remMs)) {
+                                                setRateLimitedResponse(&c, remMs);
+                                            } else {
+                                                setHttpResponse(&c, 403, "Forbidden", "text/plain; charset=utf-8", "403 Forbidden: Invalid or missing PIN (?k=...)");
+                                            }
+                                            break;
+                                        }
+                                        if (c.headers.method == "POST" && c.headers.path == "/upload"
+                                            && !isSameOriginUpload(c.headers.hasOrigin, c.headers.origin, c.headers.host)) {
+                                            setHttpResponse(&c, 403, "Forbidden", "text/plain; charset=utf-8", "403 Forbidden: Cross-origin upload rejected");
+                                            break;
+                                        }
+                                    }
+                                    if (c.headers.contentLength > kLargePayloadThresholdBytes) {
+                                        if (hasOtherLargeTransfer(&c)) {
+                                            setHttpResponse(&c, 503, "Service Unavailable", "text/plain; charset=utf-8",
+                                                "Server busy with another transfer; retry shortly", "Retry-After: 2\r\n");
+                                            break;
+                                        }
+                                        c.holdsLargeSlot = true;
+                                    }
+                                    std::size_t bodySoFar = c.inBuf.size() - (c.headerEnd + 4);
+                                    if (bodySoFar > kMaxUploadBytes) {
+                                        setHttpResponse(&c, 413, "Payload Too Large", "text/plain; charset=utf-8", "Archive exceeds 64 MB limit");
+                                        break;
                                     }
                                 }
+                            } else {
+                                std::size_t bodySoFar = c.inBuf.size() - (c.headerEnd + 4);
+                                if (addBytes > kMaxUploadBytes - bodySoFar) {
+                                    setHttpResponse(&c, 413, "Payload Too Large", "text/plain; charset=utf-8", "Archive exceeds 64 MB limit");
+                                    break;
+                                }
+                                c.inBuf.append(buf, addBytes);
                             }
-                            if (c.headerEnd != std::string::npos && c.inBuf.size() >= c.headerEnd + 4 + c.contentLength) {
-                                processHttpRequest(&c);
+
+                            if (c.headerEnd != std::string::npos && isHttpBodyComplete(c.inBuf.size(), c.headerEnd, c.headers.contentLength)) {
+                                processHttpRequest(&c, nowMs);
                                 break;
                             }
                         } else if (n == 0) {
@@ -1095,15 +1806,32 @@ namespace {
                 }
 
                 if (c.writing && !drop) {
-                    for (int step = 0; step < 16 && c.outSent < c.outBuf.size(); step++) {
-                        std::size_t chunk = std::min<std::size_t>(65536, c.outBuf.size() - c.outSent);
+                    for (int step = 0; step < 16; step++) {
+                        const char* dataPtr = nullptr;
+                        std::size_t remaining = 0;
+                        bool sendingHeader = c.outHeaderSent < c.outHeader.size();
+                        if (sendingHeader) {
+                            dataPtr = c.outHeader.data() + c.outHeaderSent;
+                            remaining = c.outHeader.size() - c.outHeaderSent;
+                        } else if (c.outBodySent < c.outBody.size()) {
+                            dataPtr = c.outBody.data() + c.outBodySent;
+                            remaining = c.outBody.size() - c.outBodySent;
+                        } else {
+                            break;
+                        }
+                        std::size_t chunk = std::min<std::size_t>(65536, remaining);
                         int flags = 0;
 #if defined(MSG_NOSIGNAL) && !defined(_WIN32)
                         flags = MSG_NOSIGNAL;
 #endif
-                        int sent = static_cast<int>(send(c.fd, c.outBuf.data() + c.outSent, static_cast<int>(chunk), flags));
+                        int sent = static_cast<int>(send(c.fd, dataPtr, static_cast<int>(chunk), flags));
                         if (sent > 0) {
-                            c.outSent += static_cast<std::size_t>(sent);
+                            c.lastActiveMs = nowMs;
+                            if (sendingHeader) {
+                                c.outHeaderSent += static_cast<std::size_t>(sent);
+                            } else {
+                                c.outBodySent += static_cast<std::size_t>(sent);
+                            }
                         } else if (sent < 0 && sockWouldBlock()) {
                             break;
                         } else {
@@ -1111,7 +1839,7 @@ namespace {
                             break;
                         }
                     }
-                    if (c.outSent >= c.outBuf.size()) {
+                    if (c.outHeaderSent >= c.outHeader.size() && c.outBodySent >= c.outBody.size()) {
                         drop = true;
                     }
                 }
@@ -1257,6 +1985,8 @@ void muiLanSaveTransferRun()
     lsgMobileRefreshSlots();
 }
 
-#endif
+#endif // defined(__EMSCRIPTEN__)
+
+#endif // !defined(LAN_SAVE_TRANSFER_LOGIC_ONLY)
 
 } // namespace fallout
