@@ -503,4 +503,47 @@ public class GameSavesTest {
             // Expected cap enforcement.
         }
     }
+
+    @Test
+    public void applyClosesOutputStreamAndCleansStagingWhenReadThrows() throws Exception {
+        File applyGame = temporary.newFolder("apply-close");
+        File applyRecords = new File(applyGame, "saves.txt");
+        byte[] head = saveDat("Vault", "Mid-fail", 1, 2, 2241, 0);
+        GameImport.Entry saveEntry = new GameImport.Entry("SLOT01/SAVE.DAT", head.length, "save", false, false);
+        GameImport.Source failingSource = new GameImport.Source() {
+            private boolean previewDone;
+
+            @Override
+            List<GameImport.Entry> list() {
+                return java.util.Collections.singletonList(saveEntry);
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                if (!previewDone) {
+                    previewDone = true;
+                    sink.begin(saveEntry);
+                    sink.data(head, head.length);
+                    sink.end(saveEntry);
+                    return;
+                }
+                sink.begin(saveEntry);
+                sink.data(head, 16);
+                throw new IOException("simulated read failure mid-entry");
+            }
+        };
+
+        GameSaves.Found found = GameSaves.find(failingSource, applyGame, "now", "", COMPARER);
+        assertTrue(found != null && found.saves.size() == 1);
+        GameSaves.Plan plan = GameSaves.plan(found, applyGame, false);
+        try {
+            GameSaves.apply(failingSource, plan, applyGame, applyRecords, NO_PROGRESS);
+            fail("expected IOException from failing source");
+        } catch (IOException expected) {
+            assertTrue(expected.getMessage().contains("simulated read failure"));
+        }
+        // Staging folder must be completely deleted (impossible on Windows if FileOutputStream leaked).
+        File staging = new File(new File(applyGame, "data/SAVEGAME"), ".saves-staging");
+        assertFalse("staging must be removed after mid-entry failure", staging.exists());
+    }
 }

@@ -1,6 +1,7 @@
 package com.alexbatalov.fallout2ce;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -893,37 +894,49 @@ final class GameSaves {
 
         long[] done = { 0 };
         long totalBytes = total;
+        final FileOutputStream[] currentOut = { null };
         try {
             source.read(wanted, new GameImport.EntrySink() {
-                private FileOutputStream out;
-
                 @Override
                 public void begin(GameImport.Entry entry) throws IOException {
+                    closeQuietly(currentOut[0]);
+                    currentOut[0] = null;
                     File file = targets.get(entry);
                     File folder = file.getParentFile();
                     if (folder != null && !folder.isDirectory() && !folder.mkdirs()) {
                         throw new IOException("can't make " + folder);
                     }
-                    out = new FileOutputStream(file);
+                    currentOut[0] = new FileOutputStream(file);
                 }
 
                 @Override
                 public void data(byte[] buffer, int length) throws IOException {
-                    out.write(buffer, 0, length);
+                    currentOut[0].write(buffer, 0, length);
                     done[0] += length;
                     progress.update(done[0], totalBytes);
                 }
 
                 @Override
                 public void end(GameImport.Entry entry) throws IOException {
-                    out.getFD().sync();
-                    out.close();
-                    out = null;
+                    FileOutputStream stream = currentOut[0];
+                    currentOut[0] = null;
+                    if (stream != null) {
+                        try {
+                            stream.getFD().sync();
+                        } finally {
+                            stream.close();
+                        }
+                    }
                 }
             });
         } catch (IOException | RuntimeException e) {
+            closeQuietly(currentOut[0]);
+            currentOut[0] = null;
             GameFiles.deleteRecursively(staging);
             throw e;
+        } finally {
+            closeQuietly(currentOut[0]);
+            currentOut[0] = null;
         }
 
         // The records first: until the saves are moved in they don't match
@@ -955,6 +968,16 @@ final class GameSaves {
             throw new IOException("can't write the journal");
         }
         finish(game);
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+        }
     }
 
     // Carries out a journal of `apply` (again after a crash: each step can be

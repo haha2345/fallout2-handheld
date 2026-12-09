@@ -55,12 +55,15 @@ public class ImportActivity extends Activity {
     private Button secondary;
     private android.widget.ImageButton backToGame;
 
+    private final Object sourceLock = new Object();
     private volatile boolean cancelled;
-    private boolean busy;
+    private volatile boolean busy;
+    private volatile boolean destroyed;
     // A game is there: the chosen one replaces it ("Replace game": its saves
     // stay, the chosen one's don't come).
     private boolean replacing;
     // The chosen folder or archive while it is looked at or copied.
+    // Guarded by [sourceLock].
     private GameImport.Source openSource;
     private String mode;
     // Back: to the previous step, else the game (opened from it).
@@ -76,10 +79,12 @@ public class ImportActivity extends Activity {
     // to the list.
     private boolean picking;
     // The chosen folder's or archive's name: the new game's name.
-    private String sourceName;
+    private volatile String sourceName;
     // After an export: what was being done (replacing all saves), else back
     // to the game.
     private Runnable afterExport;
+    // Pending delayed UI transition (cancelled in onDestroy).
+    private Runnable pendingDelayed;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -110,7 +115,7 @@ public class ImportActivity extends Activity {
         secondary = findViewById(R.id.import_secondary);
         backToGame = findViewById(R.id.import_back);
         backToGame.setOnClickListener(v -> {
-            closeQuietly(openSource);
+            closeOpenSource();
             startGame();
         });
 
@@ -250,21 +255,29 @@ public class ImportActivity extends Activity {
                         long now = System.currentTimeMillis();
                         if (now - lastUpdate[0] > 100) {
                             lastUpdate[0] = now;
-                            runOnUiThread(() -> {
+                            postUi(() -> {
                                 progress.setIndeterminate(false);
                                 progress.setFraction(total > 0 ? (float) done / total : 0.0f);
                             });
                         }
                     });
-                openSource = source;
+                if (!registerOpenSource(source)) {
+                    return;
+                }
                 if (MODE_SAVES_IMPORT.equals(mode)) {
                     GameSaves.Found saves = GameSaves.find(source, gameFolder(), currentComposition(), currentCharset(), SaveComposition::compare);
                     GameImport.Source chosen = source;
                     if (saves == null) {
-                        closeQuietly(source);
-                        runOnUiThread(() -> showError(getString(R.string.saves_none_found)));
+                        releaseSource(source);
+                        postUi(() -> showError(getString(R.string.saves_none_found)));
                     } else {
-                        runOnUiThread(() -> showSaves(chosen, saves));
+                        runOnUiThread(() -> {
+                            if (isInactive()) {
+                                releaseSource(chosen);
+                                return;
+                            }
+                            showSaves(chosen, saves);
+                        });
                     }
                     return;
                 }
@@ -273,30 +286,42 @@ public class ImportActivity extends Activity {
                     plan = GameImport.plan(found, gameFolder(), !replacing);
                 }
             } catch (GameImport.CancelledException e) {
-                closeQuietly(source);
-                runOnUiThread(this::showWelcome);
+                releaseSource(source);
+                postUi(this::showWelcome);
                 return;
             } catch (GameImport.ChooseGameException e) {
                 GameImport.Source chosen = source;
-                runOnUiThread(() -> showChoice(chosen, e.roots));
+                runOnUiThread(() -> {
+                    if (isInactive()) {
+                        releaseSource(chosen);
+                        return;
+                    }
+                    showChoice(chosen, e.roots);
+                });
                 return;
             } catch (IOException | RuntimeException e) {
-                closeQuietly(source);
+                releaseSource(source);
                 Log.w(TAG, "can't use " + uri, e);
                 String text = problemText(e, name);
-                runOnUiThread(() -> showError(text));
+                postUi(() -> showError(text));
                 return;
             }
 
             if (found == null) {
-                closeQuietly(source);
-                runOnUiThread(() -> showError(getString(R.string.import_not_found)));
+                releaseSource(source);
+                postUi(() -> showError(getString(R.string.import_not_found)));
                 return;
             }
 
             GameImport.Source chosen = source;
             GameFiles.Plan chosenPlan = plan;
-            runOnUiThread(() -> showFound(chosen, found, chosenPlan));
+            runOnUiThread(() -> {
+                if (isInactive()) {
+                    releaseSource(chosen);
+                    return;
+                }
+                showFound(chosen, found, chosenPlan);
+            });
         }).start();
     }
 
@@ -307,14 +332,14 @@ public class ImportActivity extends Activity {
         busy = false;
         progress.setIndeterminate(false);
         if (roots.size() != 2) {
-            closeQuietly(source);
+            releaseSource(source);
             showError(problemText(new GameImport.SeveralGamesException(roots), null));
             return;
         }
 
         String mod = baseName(folderName(roots.get(1)));
         onBack = () -> {
-            closeQuietly(source);
+            releaseSource(source);
             showWelcome();
         };
         show(getString(R.string.import_choose_game, mod), null,
@@ -337,18 +362,24 @@ public class ImportActivity extends Activity {
                 found = GameImport.find(source, replacing, root);
                 plan = found != null ? GameImport.plan(found, gameFolder(), !replacing) : null;
             } catch (IOException | RuntimeException e) {
-                closeQuietly(source);
+                releaseSource(source);
                 Log.w(TAG, "can't use " + root, e);
                 String text = problemText(e, null);
-                runOnUiThread(() -> showError(text));
+                postUi(() -> showError(text));
                 return;
             }
             if (found == null) {
-                closeQuietly(source);
-                runOnUiThread(() -> showError(getString(R.string.import_not_found)));
+                releaseSource(source);
+                postUi(() -> showError(getString(R.string.import_not_found)));
                 return;
             }
-            runOnUiThread(() -> showFound(source, found, plan));
+            runOnUiThread(() -> {
+                if (isInactive()) {
+                    releaseSource(source);
+                    return;
+                }
+                showFound(source, found, plan);
+            });
         }).start();
     }
 
@@ -396,7 +427,7 @@ public class ImportActivity extends Activity {
         text.append(getString(R.string.import_size, size(plan.bytesToWrite), size(free)));
 
         View.OnClickListener other = v -> {
-            closeQuietly(source);
+            releaseSource(source);
             showWelcome();
         };
 
@@ -427,13 +458,13 @@ public class ImportActivity extends Activity {
             try {
                 if (replacing && !(fromList ? closeIfPlayed() : GameProcess.waitForExit(this))) {
                     String text = getString(R.string.import_game_running);
-                    runOnUiThread(() -> showError(text));
+                    postUi(() -> showError(text));
                     return;
                 }
                 GameImport.install(source, found, plan, !replacing, gameFolder(), new GameImport.Progress() {
                     @Override
                     public void update(long copied, long total, String path) {
-                        runOnUiThread(() -> {
+                        postUi(() -> {
                             progress.setFraction(total > 0 ? (float) copied / total : 0.0f);
                             progressText.setText(getString(R.string.import_progress, size(copied), size(total)) + "  " + path);
                         });
@@ -445,7 +476,7 @@ public class ImportActivity extends Activity {
                     }
                 });
             } catch (GameImport.CancelledException e) {
-                runOnUiThread(() -> showError(getString(replacing ? R.string.import_replace_cancelled : R.string.import_cancelled)));
+                postUi(() -> showError(getString(replacing ? R.string.import_replace_cancelled : R.string.import_cancelled)));
                 return;
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "copy failed", e);
@@ -455,10 +486,10 @@ public class ImportActivity extends Activity {
                 if (replacing && !(e instanceof NativeArchive.Failure) && !isNoSpace(e)) {
                     writeProblem("replace-game copy " + e.getClass().getSimpleName());
                 }
-                runOnUiThread(() -> showError(text));
+                postUi(() -> showError(text));
                 return;
             } finally {
-                closeQuietly(source);
+                releaseSource(source);
             }
 
             writeProblem(null);
@@ -476,10 +507,10 @@ public class ImportActivity extends Activity {
                 } catch (IOException e) {
                     Log.w(TAG, "game not listed", e);
                 }
-                runOnUiThread(this::playNow);
+                postUi(this::playNow);
                 return;
             }
-            runOnUiThread(this::startGame);
+            postUi(this::startGame);
         }).start();
     }
 
@@ -547,7 +578,11 @@ public class ImportActivity extends Activity {
     // "problem.txt": the reason's code and what failed, no paths), or none
     // ([line] null: the replacement went through after all).
     private void writeProblem(String line) {
-        File file = new File(getExternalFilesDir(null), "problem.txt");
+        File dir = getExternalFilesDir(null);
+        if (dir == null) {
+            return;
+        }
+        File file = new File(dir, "problem.txt");
         if (line == null) {
             //noinspection ResultOfMethodCallIgnored
             file.delete();
@@ -701,7 +736,7 @@ public class ImportActivity extends Activity {
         busy = false;
         progress.setIndeterminate(false);
         onBack = () -> {
-            closeQuietly(source);
+            releaseSource(source);
             showWelcome();
         };
 
@@ -794,21 +829,21 @@ public class ImportActivity extends Activity {
             try {
                 // The game waits behind, paused (it reads the saves again
                 // when back).
-                GameSaves.apply(source, plan, game, recordsFile(), (done, total) -> runOnUiThread(() -> {
+                GameSaves.apply(source, plan, game, recordsFile(), (done, total) -> postUi(() -> {
                     progress.setIndeterminate(false);
                     progress.setFraction(total > 0 ? (float) done / total : 0.0f);
                 }));
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "saves import failed", e);
                 String text = problemText(e, null);
-                runOnUiThread(() -> showError(text));
+                postUi(() -> showError(text));
                 return;
             } finally {
-                closeQuietly(source);
+                releaseSource(source);
             }
 
             int count = plan.saves.size();
-            runOnUiThread(() -> showDone(getString(R.string.saves_done, count), null));
+            postUi(() -> showDone(getString(R.string.saves_done, count), null));
         }).start();
     }
 
@@ -818,7 +853,7 @@ public class ImportActivity extends Activity {
         busy = true;
         onBack = null;
         show(text, null, null, null, null, null);
-        message.postDelayed(next != null ? next : this::startGame, 1500);
+        scheduleDelayed(next != null ? next : this::startGame, 1500);
     }
 
     // Export: where to (the system's picker), then the zip; [after] - what
@@ -829,7 +864,7 @@ public class ImportActivity extends Activity {
             busy = true;
             onBack = null;
             show(getString(R.string.saves_export_none), null, null, null, null, null);
-            message.postDelayed(this::finishExport, 1500);
+            scheduleDelayed(this::finishExport, 1500);
             return;
         }
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
@@ -854,7 +889,7 @@ public class ImportActivity extends Activity {
                     if (out == null) {
                         throw new IOException("can't write " + uri);
                     }
-                    count = GameSaves.export(gameFolder(), recordsFile(), currentComposition(), out, (done, total) -> runOnUiThread(() -> {
+                    count = GameSaves.export(gameFolder(), recordsFile(), currentComposition(), out, (done, total) -> postUi(() -> {
                         progress.setIndeterminate(false);
                         progress.setFraction(total > 0 ? (float) done / total : 0.0f);
                     }));
@@ -862,10 +897,10 @@ public class ImportActivity extends Activity {
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "saves export failed", e);
                 String text = getString(R.string.import_failed, e.getMessage());
-                runOnUiThread(() -> showError(text));
+                postUi(() -> showError(text));
                 return;
             }
-            runOnUiThread(() -> {
+            postUi(() -> {
                 Runnable after = afterExport;
                 afterExport = null;
                 showDone(getString(R.string.saves_exported, count), after != null ? () -> {
@@ -929,13 +964,96 @@ public class ImportActivity extends Activity {
         return Formatter.formatShortFileSize(this, bytes);
     }
 
+    private boolean isInactive() {
+        return destroyed || isFinishing() || isDestroyed();
+    }
+
+    private void postUi(Runnable action) {
+        runOnUiThread(() -> {
+            if (isInactive()) {
+                return;
+            }
+            action.run();
+        });
+    }
+
+    private void scheduleDelayed(Runnable action, long delayMs) {
+        if (message == null) {
+            return;
+        }
+        if (pendingDelayed != null) {
+            message.removeCallbacks(pendingDelayed);
+        }
+        pendingDelayed = () -> {
+            pendingDelayed = null;
+            if (isInactive()) {
+                return;
+            }
+            action.run();
+        };
+        message.postDelayed(pendingDelayed, delayMs);
+    }
+
+    private boolean registerOpenSource(GameImport.Source source) {
+        GameImport.Source previous;
+        boolean reject;
+        synchronized (sourceLock) {
+            reject = destroyed || cancelled;
+            if (reject) {
+                previous = null;
+            } else {
+                previous = openSource;
+                openSource = source;
+            }
+        }
+        if (previous != null && previous != source) {
+            closeQuietly(previous);
+        }
+        if (reject) {
+            closeQuietly(source);
+            return false;
+        }
+        return true;
+    }
+
+    private void releaseSource(GameImport.Source source) {
+        if (source == null) {
+            return;
+        }
+        synchronized (sourceLock) {
+            if (openSource == source) {
+                openSource = null;
+            }
+        }
+        closeQuietly(source);
+    }
+
+    private void closeOpenSource() {
+        GameImport.Source current;
+        synchronized (sourceLock) {
+            current = openSource;
+            openSource = null;
+        }
+        closeQuietly(current);
+    }
+
     @Override
     protected void onDestroy() {
-        super.onDestroy();
-        cancelled = true;
-        if (openSource != null && !busy) {
-            closeQuietly(openSource);
+        GameImport.Source toClose = null;
+        synchronized (sourceLock) {
+            destroyed = true;
+            cancelled = true;
+            if (!busy) {
+                toClose = openSource;
+                openSource = null;
+            }
         }
+        if (message != null && pendingDelayed != null) {
+            message.removeCallbacks(pendingDelayed);
+            pendingDelayed = null;
+        }
+        closeQuietly(toClose);
+        super.onDestroy();
     }
 
     private static void closeQuietly(GameImport.Source source) {

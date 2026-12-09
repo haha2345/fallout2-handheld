@@ -58,9 +58,14 @@ final class NativeArchive implements Closeable {
 
     private NativeArchive(long handle) {
         this.handle = handle;
-        paths = nativePaths(handle);
-        sizes = nativeSizes(handle);
-        flags = nativeFlags(handle);
+        try {
+            paths = nativePaths(handle);
+            sizes = nativeSizes(handle);
+            flags = nativeFlags(handle);
+        } catch (Throwable t) {
+            close();
+            throw t;
+        }
     }
 
     // [descriptor] stays the caller's.
@@ -69,7 +74,7 @@ final class NativeArchive implements Closeable {
     }
 
     // Reads [indices] into [sink] in the archive's own order.
-    void read(int[] indices, Sink sink) throws IOException {
+    synchronized void read(int[] indices, Sink sink) throws IOException {
         if (handle == 0) {
             throw new IOException("closed");
         }
@@ -77,10 +82,11 @@ final class NativeArchive implements Closeable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
         if (handle != 0) {
-            nativeClose(handle);
+            long closing = handle;
             handle = 0;
+            nativeClose(closing);
         }
     }
 

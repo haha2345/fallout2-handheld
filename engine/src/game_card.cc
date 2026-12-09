@@ -170,6 +170,46 @@ namespace {
 #endif
 
 #ifdef __ANDROID__
+    // GetStringUTFChars returns modified UTF-8 (supplementary code points are
+    // encoded as surrogate pairs). Read UTF-16 via GetStringChars and encode
+    // standard UTF-8 cleanly.
+    std::string jstringToUtf8(JNIEnv* env, jstring value)
+    {
+        std::string result;
+        const jchar* chars = env->GetStringChars(value, nullptr);
+        if (chars == nullptr) {
+            return result;
+        }
+        jsize length = env->GetStringLength(value);
+        result.reserve(static_cast<size_t>(length));
+        for (jsize index = 0; index < length; index++) {
+            unsigned int cp = chars[index];
+            if (cp >= 0xD800 && cp <= 0xDBFF && index + 1 < length
+                && chars[index + 1] >= 0xDC00 && chars[index + 1] <= 0xDFFF) {
+                cp = 0x10000 + ((cp - 0xD800) << 10) + (chars[++index] - 0xDC00);
+            } else if (cp >= 0xD800 && cp <= 0xDFFF) {
+                cp = 0xFFFD;
+            }
+            if (cp < 0x80) {
+                result += static_cast<char>(cp);
+            } else if (cp < 0x800) {
+                result += static_cast<char>(0xC0 | (cp >> 6));
+                result += static_cast<char>(0x80 | (cp & 0x3F));
+            } else if (cp < 0x10000) {
+                result += static_cast<char>(0xE0 | (cp >> 12));
+                result += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                result += static_cast<char>(0x80 | (cp & 0x3F));
+            } else {
+                result += static_cast<char>(0xF0 | (cp >> 18));
+                result += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+                result += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+                result += static_cast<char>(0x80 | (cp & 0x3F));
+            }
+        }
+        env->ReleaseStringChars(value, chars);
+        return result;
+    }
+
     // MainActivity's [method] () -> String, empty when there's none.
     std::string activityString(const char* method)
     {
@@ -180,20 +220,29 @@ namespace {
             return result;
         }
         jclass activityClass = env->GetObjectClass(activity);
-        jmethodID methodId = env->GetMethodID(activityClass, method, "()Ljava/lang/String;");
+        jmethodID methodId = activityClass != nullptr ? env->GetMethodID(activityClass, method, "()Ljava/lang/String;") : nullptr;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            methodId = nullptr;
+        }
         jstring value = methodId != nullptr ? static_cast<jstring>(env->CallObjectMethod(activity, methodId)) : nullptr;
-        if (value != nullptr) {
-            const char* chars = env->GetStringUTFChars(value, nullptr);
-            if (chars != nullptr) {
-                result = chars;
-                env->ReleaseStringUTFChars(value, chars);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            if (value != nullptr) {
+                env->DeleteLocalRef(value);
+                value = nullptr;
             }
+        }
+        if (value != nullptr) {
+            result = jstringToUtf8(env, value);
             env->DeleteLocalRef(value);
         }
         if (env->ExceptionCheck()) {
             env->ExceptionClear();
         }
-        env->DeleteLocalRef(activityClass);
+        if (activityClass != nullptr) {
+            env->DeleteLocalRef(activityClass);
+        }
         env->DeleteLocalRef(activity);
         return result;
     }
@@ -272,14 +321,20 @@ void gameCardOpenGames()
         return;
     }
     jclass activityClass = env->GetObjectClass(activity);
-    jmethodID method = env->GetMethodID(activityClass, "openGames", "()V");
+    jmethodID method = activityClass != nullptr ? env->GetMethodID(activityClass, "openGames", "()V") : nullptr;
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        method = nullptr;
+    }
     if (method != nullptr) {
         env->CallVoidMethod(activity, method);
     }
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
     }
-    env->DeleteLocalRef(activityClass);
+    if (activityClass != nullptr) {
+        env->DeleteLocalRef(activityClass);
+    }
     env->DeleteLocalRef(activity);
 #elif defined(__EMSCRIPTEN__)
     // The page's launcher, after the game ends as on Exit.

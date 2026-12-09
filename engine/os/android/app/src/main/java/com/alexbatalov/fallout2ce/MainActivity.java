@@ -152,10 +152,12 @@ public class MainActivity extends SDLActivity {
 
         // A start under way until the game's menu (game_card.cc removes it).
         File starting = Games.startingMark(this);
-        try (OutputStream out = new FileOutputStream(starting)) {
-            out.write((game.id + "\n").getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            Log.w(TAG, "start not marked", e);
+        if (starting != null) {
+            try (OutputStream out = new FileOutputStream(starting)) {
+                out.write((game.id + "\n").getBytes(StandardCharsets.UTF_8));
+            } catch (IOException e) {
+                Log.w(TAG, "start not marked", e);
+            }
         }
     }
 
@@ -165,7 +167,7 @@ public class MainActivity extends SDLActivity {
         // game's (it failed, then this one was added or chosen) isn't this
         // one's failure: it was blamed on the game started next.
         File mark = Games.startingMark(this);
-        boolean failed = mark.isFile() && game.id.equals(readText(mark).trim());
+        boolean failed = mark != null && mark.isFile() && game.id.equals(readText(mark).trim());
         boolean installed = GameImport.isInstalled(gameFolder);
         if (failed || !installed) {
             try {
@@ -193,6 +195,10 @@ public class MainActivity extends SDLActivity {
         }
     }
 
+    interface BundledCopier {
+        void copy(File destination) throws IOException;
+    }
+
     // The engine's own data (ce.dat, a folder in the app's assets, see
     // app/build.gradle) next to the game's, when the app is new or updated.
     private void installBundledFiles(File target) {
@@ -208,20 +214,63 @@ public class MainActivity extends SDLActivity {
             return;
         }
 
+        if (!installBundledDir(target, stamp, destination -> copyAssets("ce.dat", destination))) {
+            Log.e(TAG, "Failed to install bundled ce.dat into " + target + "; keeping existing files if present");
+        }
+    }
+
+    // Stages new bundled files into ce.dat.tmp + .bundled before swapping into
+    // ce.dat so a partial/failed copy never destroys a working previous copy.
+    static boolean installBundledDir(File target, String stamp, BundledCopier copier) {
+        if (target == null) {
+            return false;
+        }
         File ceDat = new File(target, "ce.dat");
         File stampFile = new File(ceDat, ".bundled");
         if (stampFile.isFile() && stamp.equals(readText(stampFile))) {
-            return;
+            return true;
         }
 
-        deleteRecursively(ceDat);
+        File tempDir = new File(target, "ce.dat.tmp");
+        File backupDir = new File(target, "ce.dat.old");
+        deleteRecursively(tempDir);
         try {
-            copyAssets("ce.dat", ceDat);
-            try (OutputStream out = new FileOutputStream(stampFile)) {
-                out.write(stamp.getBytes(StandardCharsets.UTF_8));
+            copier.copy(tempDir);
+            if (!tempDir.isDirectory()) {
+                throw new IOException("staged directory missing: " + tempDir);
             }
+            File tempStamp = new File(tempDir, ".bundled");
+            try (FileOutputStream out = new FileOutputStream(tempStamp)) {
+                out.write(stamp.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            deleteRecursively(backupDir);
+            boolean hadOld = ceDat.exists();
+            if (hadOld && !ceDat.renameTo(backupDir)) {
+                throw new IOException("can't move existing " + ceDat + " aside");
+            }
+            if (!tempDir.renameTo(ceDat)) {
+                if (hadOld && backupDir.exists() && !backupDir.renameTo(ceDat)) {
+                    warnLog("Failed to restore previous ce.dat after rename failure");
+                }
+                throw new IOException("can't activate staged " + tempDir);
+            }
+            if (hadOld) {
+                deleteRecursively(backupDir);
+            }
+            return true;
         } catch (IOException e) {
-            e.printStackTrace();
+            deleteRecursively(tempDir);
+            warnLog("Failed to install bundled ce.dat: " + e.getMessage());
+            return false;
+        }
+    }
+
+    private static void warnLog(String message) {
+        try {
+            Log.e(TAG, message);
+        } catch (RuntimeException ignored) {
+            // Pure JVM unit tests stub android.util.Log.
         }
     }
 
@@ -304,6 +353,9 @@ public class MainActivity extends SDLActivity {
     // The game shows no new frames: what it is and the report, from the
     // game's own texts (prepared by it before it stopped).
     private void showHang(boolean loading) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
         String texts;
         try {
             texts = nativeReportTexts();
@@ -312,8 +364,13 @@ public class MainActivity extends SDLActivity {
         }
         try {
             org.json.JSONObject parsed = new org.json.JSONObject(texts);
-            CrashLog.writeHangReport(this, parsed.optString("hangReport").replace("{state}", loading ? "loading" : "playing"));
+            final String hangReport = parsed.optString("hangReport").replace("{state}", loading ? "loading" : "playing");
+            final Context appContext = getApplicationContext() != null ? getApplicationContext() : this;
+            new Thread(() -> CrashLog.writeHangReport(appContext, hangReport), "hang-report").start();
         } catch (org.json.JSONException ignored) {
+        }
+        if (isFinishing() || isDestroyed()) {
+            return;
         }
         hangDialog = ProblemDialog.hang(this, texts, loading, () -> watchdog.waited(SystemClock.uptimeMillis()), () -> {
             // Closed on purpose: not "closed unexpectedly" at the next start.
@@ -461,7 +518,7 @@ public class MainActivity extends SDLActivity {
     }
 
     public void shareLogs(String reportText) {
-        runOnUiThread(() -> CrashLog.shareDiagnosticReport(this, reportText));
+        CrashLog.shareDiagnosticReport(this, reportText);
     }
 
     // Called from native code (game_card.cc): the game's name in the list

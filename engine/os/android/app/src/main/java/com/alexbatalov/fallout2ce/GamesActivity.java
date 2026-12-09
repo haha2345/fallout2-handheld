@@ -40,6 +40,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
 
 // The app's list of games (Games.java): the games at the left, the one
 // played last first, "Add game" under them; the chosen one's card at the
@@ -77,7 +78,8 @@ public class GamesActivity extends Activity {
     private String fromGame;
     // The game that didn't reach its menu last time: said once the list is in.
     private String failedId;
-    private String selectedId;
+    private volatile String selectedId;
+    private final AtomicLong loadGeneration = new AtomicLong();
     private List<Games.Info> infos = new ArrayList<>();
     private final Map<String, Stats> stats = new HashMap<>();
     private boolean tablet;
@@ -154,10 +156,16 @@ public class GamesActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        loadGeneration.incrementAndGet();
         if (dialog != null) {
             dialog.dismiss();
+            dialog = null;
         }
         super.onDestroy();
+    }
+
+    private boolean isInactive() {
+        return isFinishing() || isDestroyed();
     }
 
     @Override
@@ -338,6 +346,7 @@ public class GamesActivity extends Activity {
     // The games again (back from the import, from a deletion): the list,
     // then what each has, in the background.
     private void reload() {
+        final long generation = loadGeneration.incrementAndGet();
         new Thread(() -> {
             List<Games.Info> loaded;
             try {
@@ -347,8 +356,14 @@ public class GamesActivity extends Activity {
                 Log.w(TAG, "no list of games", e);
                 loaded = new ArrayList<>();
             }
+            if (generation != loadGeneration.get() || isInactive()) {
+                return;
+            }
             List<Games.Info> games = loaded;
             runOnUiThread(() -> {
+                if (isInactive() || generation != loadGeneration.get()) {
+                    return;
+                }
                 infos = games;
                 if (infos.isEmpty()) {
                     // The last one deleted: the import, as at the first start.
@@ -379,17 +394,29 @@ public class GamesActivity extends Activity {
             }
             List<Stats> found = new ArrayList<>();
             for (Games.Info info : ordered) {
+                if (generation != loadGeneration.get() || isInactive()) {
+                    return;
+                }
                 Stats one = computeStats(info);
                 found.add(one);
                 runOnUiThread(() -> {
+                    if (isInactive() || generation != loadGeneration.get()) {
+                        return;
+                    }
                     stats.put(info.game.id, one);
                     refresh();
                 });
             }
             for (int index = 0; index < ordered.size(); index++) {
+                if (generation != loadGeneration.get() || isInactive()) {
+                    return;
+                }
                 Stats one = found.get(index);
                 long size = size(ordered.get(index).game.folder);
                 runOnUiThread(() -> {
+                    if (isInactive() || generation != loadGeneration.get()) {
+                        return;
+                    }
                     one.size = size;
                     refresh();
                 });
@@ -704,12 +731,18 @@ public class GamesActivity extends Activity {
                     closed = false;
                 }
                 // Tried again from here: a start of its own.
-                //noinspection ResultOfMethodCallIgnored
-                Games.startingMark(this).delete();
+                File mark = Games.startingMark(this);
+                if (mark != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    mark.delete();
+                }
             }
             boolean started = closed;
             runOnUiThread(() -> {
                 busy = false;
+                if (isInactive()) {
+                    return;
+                }
                 if (!started) {
                     showNotice(getString(R.string.games_failed_action), null);
                     return;
@@ -781,6 +814,9 @@ public class GamesActivity extends Activity {
             boolean deleted = done;
             runOnUiThread(() -> {
                 busy = false;
+                if (isInactive()) {
+                    return;
+                }
                 if (!deleted) {
                     showNotice(getString(R.string.games_failed_action), null);
                     return;
@@ -847,8 +883,15 @@ public class GamesActivity extends Activity {
     // The game's folder moved (the game closes first when it's the one
     // running: its files move), with the progress.
     private void moveGame(String id, boolean open) {
+        if (isInactive()) {
+            return;
+        }
         busy = true;
         View view = showDialog(getString(R.string.games_folder_moving), " ", null, false, null);
+        if (view == null) {
+            busy = false;
+            return;
+        }
         lockDialog();
         TextView progress = view.findViewById(R.id.dialog_message);
         new Thread(() -> {
@@ -870,8 +913,13 @@ public class GamesActivity extends Activity {
                             return;
                         }
                         shown[0] = now;
-                        runOnUiThread(() -> progress.setText(getString(R.string.games_folder_progress,
-                            Formatter.formatShortFileSize(this, done), Formatter.formatShortFileSize(this, total))));
+                        runOnUiThread(() -> {
+                            if (isInactive()) {
+                                return;
+                            }
+                            progress.setText(getString(R.string.games_folder_progress,
+                                Formatter.formatShortFileSize(this, done), Formatter.formatShortFileSize(this, total)));
+                        });
                     });
                 } catch (Games.NoSpaceException e) {
                     problem = getString(R.string.games_folder_no_space, Formatter.formatShortFileSize(this, e.needed));
@@ -884,12 +932,16 @@ public class GamesActivity extends Activity {
             boolean closed = running;
             runOnUiThread(() -> {
                 busy = false;
+                if (isInactive()) {
+                    return;
+                }
                 // The game the list was opened over has closed.
                 if (closed) {
                     fromGame = null;
                 }
                 if (dialog != null) {
                     dialog.dismiss();
+                    dialog = null;
                 }
                 if (shownProblem != null) {
                     showNotice(shownProblem, null);
@@ -925,8 +977,12 @@ public class GamesActivity extends Activity {
     // game's windows, placeDialog), [input] a field with that text (renaming:
     // the last action saves it).
     private View showDialog(String title, String message, String note, boolean withBack, String input, Action... actions) {
+        if (isInactive()) {
+            return null;
+        }
         if (dialog != null) {
             dialog.dismiss();
+            dialog = null;
         }
         View view = LayoutInflater.from(this).inflate(R.layout.dialog_games, null);
         ((TextView) view.findViewById(R.id.dialog_title)).setText(title);

@@ -2,6 +2,7 @@ package com.alexbatalov.fallout2ce;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
@@ -10,11 +11,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.util.Log;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Arrays;
@@ -117,11 +117,26 @@ final class CrashLog {
     }
 
     static void shareDiagnosticReport(Activity activity, String reportText) {
-        File snapshot = createDiagnosticSnapshot(activity, reportText);
-        if (snapshot == null || !snapshot.isFile()) {
-            Log.w(TAG, "Failed to create diagnostic snapshot");
+        if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
             return;
         }
+        final Context appContext = activity.getApplicationContext() != null ? activity.getApplicationContext() : activity;
+        new Thread(() -> {
+            File snapshot = createDiagnosticSnapshot(appContext, reportText);
+            if (snapshot == null || !snapshot.isFile()) {
+                Log.w(TAG, "Failed to create diagnostic snapshot");
+                return;
+            }
+            activity.runOnUiThread(() -> {
+                if (activity.isFinishing() || activity.isDestroyed()) {
+                    return;
+                }
+                launchShareChooser(activity, snapshot, reportText);
+            });
+        }, "crashlog-share").start();
+    }
+
+    private static void launchShareChooser(Activity activity, File snapshot, String reportText) {
         String authority = activity.getPackageName() + ".logs";
         Uri streamUri = Uri.parse("content://" + authority + "/" + snapshot.getName());
         Intent share = new Intent(Intent.ACTION_SEND);
@@ -133,9 +148,14 @@ final class CrashLog {
             : "Fallout 2 Handheld offline diagnostic log attached.";
         share.putExtra(Intent.EXTRA_TEXT, summary);
         share.putExtra(Intent.EXTRA_STREAM, streamUri);
+        share.setClipData(ClipData.newRawUri("diagnostic_log", streamUri));
         share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+
+        Intent chooser = Intent.createChooser(share, activity.getString(R.string.share_logs_chooser));
+        chooser.setClipData(ClipData.newRawUri("diagnostic_log", streamUri));
+        chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
-            activity.startActivity(Intent.createChooser(share, activity.getString(R.string.share_logs_chooser)));
+            activity.startActivity(chooser);
         } catch (ActivityNotFoundException e) {
             Log.w(TAG, "No share handler", e);
         }
@@ -203,26 +223,44 @@ final class CrashLog {
         }
     }
 
-    private static byte[] readTailBytes(File file, int maxBytes) {
-        try (FileInputStream in = new FileInputStream(file)) {
-            long len = file.length();
-            if (len > maxBytes) {
-                long skip = len - maxBytes;
-                while (skip > 0) {
-                    long s = in.skip(skip);
-                    if (s <= 0) {
-                        break;
-                    }
-                    skip -= s;
+    static byte[] readTailBytes(File file, int maxBytes) {
+        if (file == null || maxBytes <= 0) {
+            return new byte[0];
+        }
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long len = raf.length();
+            if (len <= 0) {
+                return new byte[0];
+            }
+            long start = len > maxBytes ? len - maxBytes : 0L;
+            if (start > 0) {
+                raf.seek(start);
+            }
+            int limit = (int) Math.min(len - start, maxBytes);
+            byte[] buf = new byte[limit];
+            int total = 0;
+            while (total < limit) {
+                int n = raf.read(buf, total, limit - total);
+                if (n <= 0) {
+                    break;
+                }
+                total += n;
+            }
+            int trimStart = 0;
+            if (start > 0) {
+                // Skip leading UTF-8 continuation bytes (0x80..0xBF) so a
+                // truncated tail never splits a multi-byte character.
+                while (trimStart < total && (buf[trimStart] & 0xC0) == 0x80) {
+                    trimStart++;
                 }
             }
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] chunk = new byte[4096];
-            int n;
-            while ((n = in.read(chunk)) != -1) {
-                buf.write(chunk, 0, n);
+            if (trimStart == 0 && total == buf.length) {
+                return buf;
             }
-            return buf.toByteArray();
+            if (trimStart >= total) {
+                return new byte[0];
+            }
+            return Arrays.copyOfRange(buf, trimStart, total);
         } catch (IOException e) {
             return new byte[0];
         }
@@ -251,15 +289,46 @@ final class CrashLog {
         return new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
     }
 
-    private static void writeUtf8File(File file, String content) {
+    static void writeUtf8File(File file, String content) {
         if (file == null) {
             return;
         }
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(content.getBytes(StandardCharsets.UTF_8));
-            out.getFD().sync();
+        File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory()) {
+            //noinspection ResultOfMethodCallIgnored
+            parent.mkdirs();
+        }
+        String suffix = "." + Long.toHexString(System.nanoTime()) + "." + Thread.currentThread().getId() + ".tmp";
+        File tmp = new File(parent, file.getName() + suffix);
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(content.getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(file)) {
+                File backup = new File(parent, file.getName() + ".bak");
+                boolean movedOld = file.exists() && file.renameTo(backup);
+                if (tmp.renameTo(file)) {
+                    if (movedOld) {
+                        //noinspection ResultOfMethodCallIgnored
+                        backup.delete();
+                    }
+                } else {
+                    if (movedOld && !file.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        backup.renameTo(file);
+                    }
+                    throw new IOException("can't replace " + file);
+                }
+            }
         } catch (IOException e) {
-            Log.w(TAG, "Failed writing " + file, e);
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            try {
+                Log.w(TAG, "Failed writing " + file, e);
+            } catch (RuntimeException ignored) {
+                // Pure JVM unit tests stub android.util.Log.
+            }
         }
     }
 

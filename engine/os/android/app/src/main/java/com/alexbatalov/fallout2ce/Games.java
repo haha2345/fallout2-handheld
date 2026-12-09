@@ -129,7 +129,8 @@ final class Games {
     // the engine removes it at its main menu or in play. Still there at the
     // next start: that game failed at its start, the list of games opens.
     static File startingMark(Context context) {
-        return new File(context.getExternalFilesDir(null), STARTING);
+        File base = context.getExternalFilesDir(null);
+        return base != null ? new File(base, STARTING) : null;
     }
 
     // A game of the list: its folders and what the list shows of it.
@@ -478,7 +479,15 @@ final class Games {
     // own, other apps with access to all files read it. Null: none.
     static File mediaFolder(Context context) {
         File[] folders = context.getExternalMediaDirs();
-        return folders.length > 0 ? folders[0] : null;
+        if (folders == null) {
+            return null;
+        }
+        for (File folder : folders) {
+            if (folder != null) {
+                return folder;
+            }
+        }
+        return null;
     }
 
     // The game of [id] is in the open folder (`setOpen`).
