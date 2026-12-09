@@ -28,12 +28,6 @@
 
 工程已在单一仓库内整合引擎目录 `engine/`、自动化构建验收工具 `tools/` 与掌机修复覆盖层 `releases/`。第一阶段与第二阶段先后完成 HF 1.6.2D 资产兼容性修复、MiSans 中文字库架构、1998 废土工业风 HUD 与掌机控制中心、现代化探索/战斗/对话/交易玩法、以及离线黑盒诊断日志与原生崩溃捕获体系。
 
-6. **离线崩溃与运行日志系统（`CrashLog.java`, `LogFileProvider.java`, `error_report.{h,cc}`, `paths.{h,cc}`）**：
-   - 将所有界面联系方式与更新仓库切换至 `woden3702@gmail.com` 与 `haha2345/fallout2-handheld`；
-   - 运行时双写 `session_latest.log` / `session_prev.log` 至应用私有目录（`<externalFilesDir>/logs/`）与安卓 11–15 文件管理器无需特殊权限即可直接浏览的公共目录（`/sdcard/Android/media/io.github.imbaner.fallout2ce/logs/`）；
-   - 安装 `SIGSEGV` / `SIGABRT` / `SIGFPE` / `SIGILL` / `SIGBUS` 与 `std::set_terminate` 异步信号安全原生崩溃处理器（`_Unwind_Backtrace` + `dladdr` + 双缓冲近 20 条事件快照），并串联 Java `UncaughtExceptionHandler` 与 ANR 看门狗 `hang_latest.log`，下次启动自动回显报错详情并永久归档最近 10 份崩溃日志；
-   - 提供自定义只读 `LogFileProvider` 与问题报告界面/关于页“一键分享诊断日志”功能。
-
 1. **Wave 1A — HF 1.6.2D 多 Mod 反编译排障**：
    - 修复 **P0 启动强退**：`rpu_chinese_simplified.dat` 中 `scripts\glochkzf.int` 因 CE 下 `eax_available()==0 && sfall_ver_major < 5` 误入 `call_offset_v2` 分支触发 `signal_close_game()`，已补丁移除强退分支；
    - 修复 **18 个脚本降级**：修正 `mods_order_handheld.txt` 中 `talking_heads_audio.dat` 与 `talking_heads.dat` 顺序，消除 `cck9.int` 等 18 个脚本倒退问题；
@@ -53,10 +47,14 @@
    - **对话/背包/区域搜刮/交易**：`src/mui_game_dialog.cc`（左右分栏电台终端、已读选项变暗绿、历史回看与语音重播）、`src/mui_inventory.cc` + `src/mui_loot.cc`（三栏钢板背包、分类筛选与区域搜刮）、`src/mui_barter.cc`（四区交易 + 七段 LED 比价与 `[Select]` 自动配平瓶盖差价）；
    - **探索/Pip-Boy/自动滚存/控制中心**：`src/exploration_ux.{h,cc}`（前方交互物吸附、附近物体快速列表、`Select` 区域情报卡、脱战 5 秒双持一键装弹提示、地图图钉与大地图任务角标）、`src/autosave_ring.{h,cc}`（进图/战前/切后台 5 槽位循环自动存档）、以及 `src/mui_preferences.cc`（`OPBASE` 四页签“掌机与 Mod 控制中心”）。
    - 修复 Windows `FetchContent` CRLF 行尾导致 `os/android/app/build.gradle` `assertSdlJavaBindingsMatch` 误报的问题（在 `build.gradle` 对比前归一化 `\r\n`→`\n`，保持 `org/libsdl/app/` 原生文件未修改）。
-
 5. **Stage 2 — P1 功能缺口补齐与实景 ASan 集成测试**：
    - **战斗体验 P1（`src/combat_tactics.{h,cc}`, `src/combat_tactics_logic.{h,cc}`, `src/touch_hud.cc`, `src/world_view.{h,cc}`, `src/tactical_view.{h,cc}`, `src/touch_controls.cc`）**：快捷嗑药改用动态 `inventoryGetInvenApCost()`（支持原版 4 AP 及 Quick Pockets 减免）；新增只读 `combatTacticsPreviewApproach` 并在世界地图绘制绿色虚线路径、落点与总 AP/命中率胶囊；投掷/火箭 `blastRadius > 0` 支持无锁定目标时按光标/待定格显示波及范围；致残状态细分为手臂（`1467`）/腿部（`1468`）；友军误伤红框与警示胶囊采用脉冲闪烁；触控 `EndTurn` 接入 `EndTurnConfirmState` 2.5s 防误触二段确认；修复 R3 放大镜松开卡死且通过 `worldViewSetTemporaryZoom` 与 `tacticalViewSetTempMagnifier` 实现平滑缩放/临时透视而不污染 `settings.world_view.zoom`。
    - **掌机操控、探索与多语言 P1**：`exploration_ux.cc` 吸附半径收紧至 `3/5` 格，探索模式 A 支持 D-Pad 左右切换吸附目标与顺滑步链续接；新增 `exploration_ux_policy.{h,cc}` 将 `handheld_pins.ini` 解析到可写配置/内部存储目录并原子写入，同时将 `"handheld"` 加入 `game_config.cc` `kPortSections`；`mui_worldmap.cc` 新增手柄左摇杆/十字键虚拟光标（边缘随动）、`A` 前往/进城与 `Y` 插拔图钉；补全 `mui_character.cc` / `mui_inventory.cc` `LB`/`RB` 切换、`mui_quantity.cc` `LT`/`RT` ±10、`game_dialog.cc` 键盘 1–9 已读同步及 `proto_instance.cc` `objectUnlock()` 开锁震动反馈；控制中心新增 `touch_walk_confirm` / `end_turn_confirm` / `right_stick_sensitivity` / `touch_hud_opacity` 4 项持久化设置；消除 `mui_pipboy.cc` / `exploration_ux.cc` 硬编码文本（三语言 `ce.msg` 新增 `1462..1486`），并在 `chs_font_manager.cc` 增加字体名日志与 `MiSans-Medium.ttf` 兜底回退。
+6. **离线崩溃与运行日志系统（`CrashLog.java`, `LogFileProvider.java`, `error_report.{h,cc}`, `paths.{h,cc}`）**：
+   - 将所有界面联系方式与更新仓库切换至 `woden3702@gmail.com` 与 `haha2345/fallout2-handheld`；
+   - 运行时双写 `session_latest.log` / `session_prev.log` 至应用私有目录（`<externalFilesDir>/logs/`）与安卓 11–15 文件管理器无需特殊权限即可直接浏览的公共目录（`/sdcard/Android/media/io.github.imbaner.fallout2ce/logs/`）；
+   - 安装 `SIGSEGV` / `SIGABRT` / `SIGFPE` / `SIGILL` / `SIGBUS` 与 `std::set_terminate` 异步信号安全原生崩溃处理器（`_Unwind_Backtrace` + `dladdr` + 双缓冲近 20 条事件快照），并串联 Java `UncaughtExceptionHandler` 与 ANR 看门狗 `hang_latest.log`，下次启动自动回显报错详情并永久归档最近 10 份崩溃日志；
+   - 提供自定义只读 `LogFileProvider` 与问题报告界面/关于页“一键分享诊断日志”功能。
 7. **`v1.1.0` — 现代化掌机 CRPG 深度交互升级与 19 章全流程真实攻略集**：
    - **动态点选世界反馈与探索辅助**：点击空容器/无战利品尸体/上锁箱/不可拾取物时弹出动态脉冲环与语义提示气泡；新增主动搜索声呐脉冲、重叠目标点选消歧列表、免开界面悬浮快捷拾取卡、智能上锁快捷开锁辅助条、左缘可折叠队友头像快捷条、自定义战术轮盘槽位、彩色分类全自动地图与 HUD 右上角实时雷达小地图（交互控件统一接入顶层 `HudScreen` 分发层）；
    - **手柄可视化改键与 4 种自动战斗战术风格**：设置中心新增可视化掌机矢量按键图解与自由改键页（支持一键恢复默认），自动战斗扩展为均衡、激进突袭、保守风筝、续航自愈 4 种风格；

@@ -38,7 +38,9 @@ MSG_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#.*$")
 CERT_SHA256_RE = re.compile(r"(?im)^\s*Signer #1 certificate SHA-256 digest:\s*([0-9a-f:]+)\s*$")
 DEFAULT_RELEASE_CERT_SHA256 = "0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e"
 GLOCHKZF_PATCHED_BYTES = bytes.fromhex("c001000001de8004")
-# CJK-only Yes/No localization entries in ce.msg verified by chinese_ui_localization_test.cc.
+# Legacy compatibility allowlist for pre-alignment APKs where english/game/ce.msg lacked
+# Yes/No IDs {1180, 1181}. Fully aligned APKs (673 IDs across english/chinese/cht, 0 diff)
+# also pass cleanly with an empty allowlist delta.
 KNOWN_CJK_ONLY_CE_MSG_IDS = frozenset({1180, 1181})
 
 
@@ -297,6 +299,27 @@ def read_dat2_entries(dat_path: Path) -> List[Tuple[str, int, int, int, bytes]]:
         entries.append((name, flags, unpacked_size, packed_size, payload))
 
     return entries
+
+
+def iter_ini_active_lines(ini_txt: str) -> Iterable[str]:
+    """Yields trimmed non-empty, non-comment INI lines (skipping ';' and '#' comment lines)."""
+    for raw_ln in ini_txt.splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith((";", "#")):
+            continue
+        yield ln
+
+
+def parse_ini_kv_pairs(ini_txt: str) -> List[Tuple[str, str]]:
+    """Extracts active (key, value) pairs from INI text, ignoring ';'/'#' comments."""
+    pairs: List[Tuple[str, str]] = []
+    for ln in iter_ini_active_lines(ini_txt):
+        if ln.startswith("[") or "=" not in ln:
+            continue
+        k, v = ln.split("=", 1)
+        v_clean = re.split(r"[;#]", v, maxsplit=1)[0].strip()
+        pairs.append((k.strip(), v_clean))
+    return pairs
 
 
 def read_project_version(root_dir: Path) -> str:
@@ -595,15 +618,22 @@ def main() -> int:
         if raw_ini.startswith(b"\xef\xbb\xbf"):
             raise AssertionError(f"Overlay INI has UTF-8 BOM: {p}")
         ini_txt = raw_ini.decode("gbk", errors="strict")
+        active_lines = list(iter_ini_active_lines(ini_txt))
+        kv_pairs = parse_ini_kv_pairs(ini_txt)
         if rel == "mods/npcarmor.ini":
-            if "16777372" in ini_txt or "16777376" not in ini_txt:
-                raise AssertionError("Overlay npcarmor.ini missing HFCABL->hfcmbtb fix")
+            has_broken_fid = any(v == "16777372" for _k, v in kv_pairs)
+            has_fixed_mk3 = any(k.lower() == "combatmk3" and v == "16777376" for k, v in kv_pairs)
+            if has_broken_fid or not has_fixed_mk3:
+                raise AssertionError("Overlay npcarmor.ini missing active HFCABL(16777372)->hfcmbtb(16777376) fix")
         elif rel == "mods/fo2tweaks.ini":
-            if "improved_grenades=0" not in ini_txt:
-                raise AssertionError("Overlay fo2tweaks.ini must disable improved_grenades=0")
+            ig_vals = [v for k, v in kv_pairs if k.lower() == "improved_grenades"]
+            if not ig_vals or any(v != "0" for v in ig_vals):
+                raise AssertionError("Overlay fo2tweaks.ini must set active improved_grenades=0")
         elif rel == "mods/sfall-mods.ini":
-            if "[Highlighting] ;" not in ini_txt or "[CombatControl] ;" not in ini_txt:
-                raise AssertionError("Overlay sfall-mods.ini missing fixed ';' comment headers")
+            has_hl_hdr = any(re.match(r"^\[Highlighting\]\s*(?:$|;)", ln) for ln in active_lines)
+            has_cc_hdr = any(re.match(r"^\[CombatControl\]\s*(?:$|;)", ln) for ln in active_lines)
+            if not has_hl_hdr or not has_cc_hdr:
+                raise AssertionError("Overlay sfall-mods.ini missing valid '[Highlighting]'/'[CombatControl]' headers")
 
     overlay_guide = overlay_dir / "handheld_guide.txt"
     if not overlay_guide.is_file():

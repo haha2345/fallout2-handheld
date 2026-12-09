@@ -97,7 +97,7 @@ cd fallout2-handheld
 
 ### 2. 生成 HF 1.6.2D 掌机兼容修复包（`zz_hf162d_handheld_fix.dat`）
 
-指向本地已解压合并的 **HF 1.6.2D** 游戏根目录（含 `master.dat` 与 `mods/`），生成 `releases/zz_hf162d_handheld_fix.dat`、`releases/mods_order_handheld.txt` 与 `releases/handheld_overlay/`：
+指向本地已解压合并的 **HF 1.6.2D** 游戏根目录（含 `master.dat` 与 `mods/`），生成 `releases/zz_hf162d_handheld_fix.dat`、`releases/mods_order_handheld.txt` 与 `releases/handheld_overlay/` 下的 7 个 GBK `.ini`（同目录 `handheld_guide.txt` 为仓库静态维护）：
 
 ```powershell
 python tools\audit_hf162d.py --game-dir "<你的 HF 1.6.2D 游戏目录>" --build-fix-only
@@ -147,4 +147,4 @@ python3 tests/script_serialization_test.py
   - [alexbatalov/fallout2-ce](https://github.com/alexbatalov/fallout2-ce)（Fallout 2 Community Edition）
   - 移动端移植作者与中文社区前置适配（`fallout2-ce-mobile`、`fallout2-ce-mobile-chs`）
   - RPU / UPU / sfall 开源团队及 HF 1.6.2D 中文整合贡献者
-  - 小米 `MiSans` 字体家族（`assets/ce.dat/fonts/cjk/MiSans-LICENSE.txt`）
+  - 小米 `MiSans` 字体家族（[engine/files/ce.dat/fonts/cjk/MiSans-LICENSE.txt](engine/files/ce.dat/fonts/cjk/MiSans-LICENSE.txt)）

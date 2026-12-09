@@ -5,7 +5,7 @@ Implements:
 - Fallout 2 DAT2 reader & writer (strict case-insensitive ASCII sort + binary-search self-test)
 - Starlite .int bytecode parser, disassembler & sfall/GVAR/MSG analyzer
 - AUD-01 .. AUD-08 cross-mod audit suite for HF 1.6.2D + RPU + Companion Expansion
-- Builds HandheldPort/releases/zz_hf162d_handheld_fix.dat and mods_order_handheld.txt
+- Builds releases/zz_hf162d_handheld_fix.dat and mods_order_handheld.txt
 """
 
 import argparse
@@ -423,7 +423,7 @@ HOOK_NAMES: Dict[int, str] = {
     49: "HOOK_BUILDSFXWEAPON",
 }
 
-# Compatibility classification from HandheldPort/engine/SFALL_COMPATIBILITY.md
+# Compatibility classification from engine/SFALL_COMPATIBILITY.md
 CE_UNSUPPORTED_OPCODES: Set[str] = {
     "read_byte", "read_short", "read_int", "read_string",
     "write_byte", "write_short", "write_int", "write_string",
@@ -519,7 +519,7 @@ class DatArchive:
         ent = self.entries[vfs_path_lower]
         with open(self.path, "rb") as f:
             f.seek(ent.offset)
-            raw = f.read(ent.packed_size)
+            raw = f.read(ent.packed_size if ent.compressed else ent.real_size)
         if ent.compressed:
             return zlib.decompress(raw)
         return raw
@@ -615,7 +615,7 @@ def verify_dat2_binary_search(dat_path: Path) -> Tuple[bool, str]:
             if found != target_idx:
                 return False, f"Binary search failed for {name}: got {found}, expected {target_idx}"
             f.seek(off)
-            raw = f.read(pack_sz)
+            raw = f.read(pack_sz if comp == 1 else real_sz)
             data = zlib.decompress(raw) if comp == 1 else raw
             if len(data) != real_sz:
                 return False, f"Size mismatch for {name}: {len(data)} != {real_sz}"
@@ -1585,6 +1585,14 @@ def encode_gbk_safe(text: str, source_label: str = "") -> bytes:
     return "".join(out_chars).encode("gbk")
 
 
+def normalize_ini_crlf(text: str) -> str:
+    """Normalize INI line endings to CRLF and ensure a trailing CRLF newline."""
+    norm = text.replace("\r\n", "\n").replace("\r", "\n")
+    if norm and not norm.endswith("\n"):
+        norm += "\n"
+    return norm.replace("\n", "\r\n")
+
+
 def clean_msg_text(txt: str, path_lower: str, extra_append_entries: Optional[Dict[int, Tuple[str, str]]] = None) -> Tuple[str, List[str]]:
     """
     Clean a Fallout 2 .msg file:
@@ -1781,7 +1789,8 @@ def build_fix_dat_and_mods_order() -> dict:
             _, post_errs = parse_msg_file(cleaned_txt)
             # Only emit into fix DAT if we actually fixed something or encoding needed conversion
             if actions or enc_iss or extra:
-                orig_rel = lyr.orig_path(mk)
+                # Normalize DAT2 entry paths to lowercase (consistent with db.cc compat_stricmp lookup)
+                orig_rel = lyr.orig_path(mk).replace("/", "\\").lstrip("\\").lower()
                 dat_payloads[orig_rel] = encode_gbk_safe(cleaned_txt, source_label=orig_rel)
                 fix_log.append({
                     "file": orig_rel,
@@ -1799,7 +1808,7 @@ def build_fix_dat_and_mods_order() -> dict:
     if npcarmor_p.exists():
         _, txt, _ = detect_encoding_and_decode(npcarmor_p.read_bytes())
         new_txt = txt.replace("CombatMk3=16777372", "CombatMk3=16777376 ; [HF162D-Fix] HFCABL missing, fallback to hfcmbtb")
-        dat_payloads["mods\\npcarmor.ini"] = encode_gbk_safe(new_txt, source_label="mods\\npcarmor.ini")
+        dat_payloads["mods\\npcarmor.ini"] = encode_gbk_safe(normalize_ini_crlf(new_txt), source_label="mods\\npcarmor.ini")
         fix_log.append({"file": "mods\\npcarmor.ini", "actions_sample": ["Replaced missing HFCABL FID 16777372 -> 16777376 (hfcmbtb) on [7],[8],[9],[10],[14]"]})
     else:
         missing_inis.append("mods/npcarmor.ini")
@@ -1813,7 +1822,7 @@ def build_fix_dat_and_mods_order() -> dict:
         txt = re.sub(r"^Key=42\b", "Key=0 ; [HF162D-Fix] Disabled to avoid double-highlighting conflict with fo2tweaks", txt, flags=re.MULTILINE)
         txt = re.sub(r"^OutlineColorContainers=4\b", "OutlineColorContainers=32\r\nOutlineColorContainersEmpty=4", txt, flags=re.MULTILINE)
         txt = re.sub(r"^OutlineColorCorpses=4\b", "OutlineColorCorpses=32\r\nOutlineColorCorpsesEmpty=4", txt, flags=re.MULTILINE)
-        dat_payloads["mods\\sfall-mods.ini"] = encode_gbk_safe(txt, source_label="mods\\sfall-mods.ini")
+        dat_payloads["mods\\sfall-mods.ini"] = encode_gbk_safe(normalize_ini_crlf(txt), source_label="mods\\sfall-mods.ini")
         fix_log.append({"file": "mods\\sfall-mods.ini", "actions_sample": ["Fixed section headers with ';'", "Converted UTF-8 -> GBK", "Set Highlighting Key=0", "Differentiated non-empty (32) vs empty (4) container/corpse outlines"]})
     else:
         missing_inis.append("mods/sfall-mods.ini")
@@ -1823,7 +1832,7 @@ def build_fix_dat_and_mods_order() -> dict:
     if fo2tw_p.exists():
         _, txt, _ = detect_encoding_and_decode(fo2tw_p.read_bytes())
         txt = re.sub(r"^improved_grenades=1\b", "improved_grenades=0 ; [HF162D-Fix] Disabled HOOK_TARGETOBJECT/HOOK_ONEXPLOSION unsupported in CE", txt, flags=re.MULTILINE)
-        dat_payloads["mods\\fo2tweaks.ini"] = encode_gbk_safe(txt, source_label="mods\\fo2tweaks.ini")
+        dat_payloads["mods\\fo2tweaks.ini"] = encode_gbk_safe(normalize_ini_crlf(txt), source_label="mods\\fo2tweaks.ini")
         fix_log.append({"file": "mods\\fo2tweaks.ini", "actions_sample": ["Disabled improved_grenades=0 (CE unsupported hooks)", "Converted UTF-8 -> GBK"]})
     else:
         missing_inis.append("mods/fo2tweaks.ini")
@@ -1837,7 +1846,7 @@ def build_fix_dat_and_mods_order() -> dict:
     ]:
         if src.exists():
             _, txt, _ = detect_encoding_and_decode(src.read_bytes())
-            dat_payloads[rel] = encode_gbk_safe(txt, source_label=rel)
+            dat_payloads[rel] = encode_gbk_safe(normalize_ini_crlf(txt), source_label=rel)
             fix_log.append({"file": rel, "actions_sample": ["Converted UTF-8 -> clean GBK (no BOM)"]})
         else:
             missing_inis.append(rel.replace("\\", "/"))
@@ -1962,7 +1971,7 @@ def build_fix_dat_and_mods_order() -> dict:
         "",
     ]
     mods_order_out = RELEASES_DIR / "mods_order_handheld.txt"
-    mods_order_out.write_text("\n".join(mods_order_lines), encoding="ascii")
+    mods_order_out.write_text("\n".join(mods_order_lines), encoding="ascii", newline="\n")
 
     return {
         "fix_dat_path": str(fix_dat_path),
@@ -2017,7 +2026,7 @@ def main():
         rep = run_audit()
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8")
+        out_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
         print(f"Audit complete -> {out_path}")
         print(f"AUD-01: {rep['AUD-01']['total_winning_int']} .int scripts, {rep['AUD-01']['non_identical_overrides']} non-identical overrides")
         print(f"AUD-02: {rep['AUD-02']['winning_gvar_count']} GVARs, {len(rep['AUD-02']['oob_gvar_refs'])} OOB GVAR refs, {len(rep['AUD-02']['mvar_count_changes_across_mods'])} MVAR count changes")
@@ -2036,7 +2045,7 @@ def main():
     if args.build_fix or args.build_fix_only:
         build_res = build_fix_dat_and_mods_order()
         if AUDIT_WORK.is_dir():
-            (AUDIT_WORK / "fix_build_result.json").write_text(json.dumps(build_res, indent=2, ensure_ascii=False), encoding="utf-8")
+            (AUDIT_WORK / "fix_build_result.json").write_text(json.dumps(build_res, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
         print(f"Fix DAT built: {build_res['fix_dat_path']} ({build_res['fix_dat_size']} bytes, {build_res['fix_dat_entries']} files)")
         print(f"DAT2 self-test: {build_res['verify_msg']}")
         print(f"mods_order_handheld.txt: {build_res['mods_order_path']}")

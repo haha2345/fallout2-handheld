@@ -114,7 +114,7 @@
 
 ### AUD-08：`maps.txt` 与 `elevators.ini` 校验
 
-- `data\data\maps.txt`：共 173 张地图（ID `0..172`），无重复 ID，纯 ASCII。仅 5 个原版/RPU 占位空条目（`v15entb.map`, `ncrex.map`, `bhrndmnt.map`, `07desert.map`, `epamain.map`）无对应 `.map` 文件（正常历史占位）。
+- `data\maps.txt`：共 173 张地图（ID `0..172`），无重复 ID，纯 ASCII。仅 5 个原版/RPU 占位空条目（`v15entb.map`, `ncrex.map`, `bhrndmnt.map`, `07desert.map`, `epamain.map`）无对应 `.map` 文件（正常历史占位）。
 - `mods\elevators.ini`：纯 ASCII，全部 `ID1..ID4` 均在 `0..172` 合法范围内，0 处错误。
 
 ---

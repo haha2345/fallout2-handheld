@@ -156,7 +156,7 @@ if (Test-Path $ModsOrderPath) {
 
 $GameRemoteDir = $ModsRemoteDir -replace '/mods$',''
 if (Test-Path $OverlayDir) {
-    Write-Host "Pushing physical GBK .ini and walkthrough overlay to $GameRemoteDir..." -ForegroundColor Cyan
+    Write-Host "Pushing physical GBK .ini (ddraw.ini, mods/*.ini) and handheld_guide.txt overlay to $GameRemoteDir..." -ForegroundColor Cyan
     $ddrawIni = Join-Path $OverlayDir "ddraw.ini"
     if (Test-Path $ddrawIni) {
         $remoteDdraw = "$GameRemoteDir/ddraw.ini"
@@ -187,20 +187,20 @@ if ($pushedRemoteFiles.Count -gt 0) {
     & $adb @adbArgs shell "chmod a+rw $chmodTargets 2>/dev/null || true" | Out-Null
 }
 
-Write-Host "Cleaning stale loose .msg shadows under $GameRemoteDir/data/text..." -ForegroundColor Cyan
-$stalePaths = @(
-    "$GameRemoteDir/data/text/CHS/dialog/VCCasidy.msg",
-    "$GameRemoteDir/data/text/CHS/dialog/vccasidy.msg",
-    "$GameRemoteDir/data/text/chs/dialog/VCCasidy.msg",
-    "$GameRemoteDir/data/text/chs/dialog/vccasidy.msg",
-    "$GameRemoteDir/data/text/CHS/dialog/ectrappr.msg",
-    "$GameRemoteDir/data/text/chs/dialog/ectrappr.msg",
-    "$GameRemoteDir/data/text/CHS/game/map.msg",
-    "$GameRemoteDir/data/text/chs/game/map.msg",
-    "$GameRemoteDir/data/text/CHS/game/scrname.msg",
-    "$GameRemoteDir/data/text/chs/game/scrname.msg"
+Write-Host "Cleaning stale loose .msg shadows under $GameRemoteDir/data/text (case-insensitive CHS/chs/Chs/chinese)..." -ForegroundColor Cyan
+$qGameRemoteDir = ConvertTo-ShSingleQuoted $GameRemoteDir
+$staleCleanup = (
+    "set -e; if [ -d $qGameRemoteDir ]; then cd -- $qGameRemoteDir; " +
+    'for d in [Dd][Aa][Tt][Aa]/[Tt][Ee][Xx][Tt]/[Cc][Hh][Ss] [Dd][Aa][Tt][Aa]/[Tt][Ee][Xx][Tt]/[Cc][Hh][Ii][Nn][Ee][Ss][Ee]; do ' +
+    '[ -d $d ] || continue; ' +
+    'for f in ' +
+    '$d/[Dd][Ii][Aa][Ll][Oo][Gg]/[Vv][Cc][Cc][Aa][Ss][Ii][Dd][Yy].[Mm][Ss][Gg] ' +
+    '$d/[Dd][Ii][Aa][Ll][Oo][Gg]/[Ee][Cc][Tt][Rr][Aa][Pp][Pp][Rr].[Mm][Ss][Gg] ' +
+    '$d/[Gg][Aa][Mm][Ee]/[Mm][Aa][Pp].[Mm][Ss][Gg] ' +
+    '$d/[Gg][Aa][Mm][Ee]/[Ss][Cc][Rr][Nn][Aa][Mm][Ee].[Mm][Ss][Gg]; do ' +
+    'if [ -f $f ]; then rm -f -- $f; fi; ' +
+    'done; done; fi; true'
 )
-$staleCleanup = "rm -f " + (($stalePaths | ForEach-Object { ConvertTo-ShSingleQuoted $_ }) -join " ")
 & $adb @adbArgs shell $staleCleanup | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "Failed to clean stale loose .msg files under '$GameRemoteDir/data/text' (adb shell exit code $LASTEXITCODE)"
