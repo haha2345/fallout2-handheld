@@ -80,8 +80,45 @@ static void settingsRead(const char* section, const char* key, double& value)
     }
 }
 
+static constexpr size_t kMaxPidCsvConfigBytes = 1536;
+
+static void clampPidCsvLength(std::string& value, const char* section, const char* key)
+{
+    if (value.size() <= kMaxPidCsvConfigBytes) {
+        return;
+    }
+    if (value[kMaxPidCsvConfigBytes] == ',') {
+        value.resize(kMaxPidCsvConfigBytes);
+    } else {
+        size_t lastComma = value.rfind(',', kMaxPidCsvConfigBytes - 1);
+        if (lastComma == std::string::npos) {
+            value.clear();
+        } else {
+            value.resize(lastComma);
+        }
+    }
+    while (!value.empty() && value.back() == ',') {
+        value.pop_back();
+    }
+    debugPrint("config value %s.%s exceeded %zu bytes and was truncated at PID boundary to %zu bytes.\n",
+        section, key, kMaxPidCsvConfigBytes, value.size());
+}
+
+static bool isPidCsvSetting(const char* section, const char* key)
+{
+    return section != nullptr && key != nullptr
+        && compat_stricmp(section, "handheld") == 0
+        && (compat_stricmp(key, "locked_item_pids") == 0 || compat_stricmp(key, "junk_item_pids") == 0);
+}
+
 static void settingsWrite(const char* section, const char* key, const std::string& value)
 {
+    if (isPidCsvSetting(section, key) && value.size() > kMaxPidCsvConfigBytes) {
+        std::string safeValue = value;
+        clampPidCsvLength(safeValue, section, key);
+        configSetString(&gGameConfig, section, key, safeValue.c_str());
+        return;
+    }
     configSetString(&gGameConfig, section, key, value.c_str());
 }
 
@@ -475,8 +512,8 @@ void initSettingsRegistry(bool isMapper)
     SETTING_P(hud_minimap_size, clamp(0, 2));
     SETTING(gamepad_remap);
     SETTING(item_lock_junk);
-    SETTING(locked_item_pids);
-    SETTING(junk_item_pids);
+    SETTING_P(locked_item_pids, clampPidCsvLength);
+    SETTING_P(junk_item_pids, clampPidCsvLength);
     SETTING(combat_move_undo);
     SETTING(worldmap_speed_ctrl);
     SETTING_P(worldmap_speed, clamp(1, 3));
@@ -575,6 +612,8 @@ void settingsMarkCommandLineOverride(const char* section, const char* key)
 
 void settingsWriteToConfig(bool onlyAdd)
 {
+    clampPidCsvLength(settings.handheld.locked_item_pids, "handheld", "locked_item_pids");
+    clampPidCsvLength(settings.handheld.junk_item_pids, "handheld", "junk_item_pids");
     for (const auto& entry : settingsRegistry) {
         if (entry.restartValue.has_value()) {
             const auto& descriptor = entry.descriptor;

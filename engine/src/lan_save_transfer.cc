@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <initializer_list>
 #include <map>
 #include <random>
 #include <set>
@@ -686,24 +687,27 @@ bool extractZipEntries(
             return false;
         }
 
-        // Parse group & relative path safely (reject '..')
-        if (rawPath.find("..") != std::string::npos) {
-            continue;
-        }
+        // Parse group & relative path safely (reject any ".." path segment without
+        // blocking legitimate filenames that contain ".." as a substring).
         std::vector<std::string> segs;
+        bool hasTraversalSegment = false;
         std::size_t p = 0;
         while (p < rawPath.size()) {
             std::size_t sl = rawPath.find('/', p);
             std::string seg = sl == std::string::npos ? rawPath.substr(p) : rawPath.substr(p, sl - p);
+            if (seg == "..") {
+                hasTraversalSegment = true;
+                break;
+            }
             if (!seg.empty()) {
-                segs.push_back(seg);
+                segs.push_back(std::move(seg));
             }
             if (sl == std::string::npos) {
                 break;
             }
             p = sl + 1;
         }
-        if (segs.empty()) {
+        if (hasTraversalSegment || segs.empty()) {
             continue;
         }
 
@@ -977,6 +981,45 @@ namespace {
         return out;
     }
 
+    std::string formatCeMessageLiteral(
+        const char* pattern,
+        std::initializer_list<const char*> strArgs,
+        std::initializer_list<int> intArgs)
+    {
+        if (pattern == nullptr) {
+            return std::string();
+        }
+        std::string out;
+        out.reserve(std::strlen(pattern) + 32);
+        auto strIt = strArgs.begin();
+        auto intIt = intArgs.begin();
+        for (const char* p = pattern; *p != '\0'; ++p) {
+            if (*p == '%' && p[1] != '\0') {
+                char spec = p[1];
+                if (spec == '%') {
+                    out.push_back('%');
+                    ++p;
+                    continue;
+                }
+                if (spec == 's' && strIt != strArgs.end()) {
+                    const char* s = *strIt++;
+                    if (s != nullptr) {
+                        out.append(s);
+                    }
+                    ++p;
+                    continue;
+                }
+                if (spec == 'd' && intIt != intArgs.end()) {
+                    out.append(std::to_string(*intIt++));
+                    ++p;
+                    continue;
+                }
+            }
+            out.push_back(*p);
+        }
+        return out;
+    }
+
     std::string slotDirectoryPath(int slot)
     {
         std::string saveDat = lsgMobileSaveDatPath(slot);
@@ -1090,17 +1133,18 @@ namespace {
             char slotFolder[32];
             std::snprintf(slotFolder, sizeof(slotFolder), "SLOT%02d/", slot + 1);
 
+            constexpr std::size_t kMaxZipU16Limit = 65535u;
             for (const std::string& relPath : relFiles) {
-                if (central.size() >= 0xFFFFu) {
+                if (central.size() >= kMaxZipU16Limit) {
+                    return false;
+                }
+                std::string entryName = std::string(slotFolder) + relPath;
+                if (entryName.size() > kMaxZipU16Limit) {
                     return false;
                 }
                 std::string fullPath = dir + "/" + relPath;
                 std::vector<std::uint8_t> data;
                 if (!readWholeBinaryFile(fullPath, &data)) {
-                    continue;
-                }
-                std::string entryName = std::string(slotFolder) + relPath;
-                if (entryName.size() > 0xFFFFu) {
                     continue;
                 }
                 std::size_t overhead = 30u + 46u + entryName.size() * 2u + 256u;
@@ -1137,7 +1181,7 @@ namespace {
             }
         }
 
-        if (central.empty()) {
+        if (central.empty() || central.size() > 65535u) {
             return false;
         }
 
@@ -1406,6 +1450,10 @@ namespace {
         std::vector<std::uint8_t> qrModules;
         int handledRequests = 0;
         std::string lastEvent;
+        int cachedSaveCount = 0;
+        std::uint32_t lastSaveCountMs = 0;
+        bool saveCountDirty = true;
+        static constexpr std::uint32_t kSaveCountCacheMs = 1000u;
 
 #if defined(_WIN32)
         bool wsaStarted = false;
@@ -1487,6 +1535,17 @@ namespace {
             ip = detectLanIpv4();
             url = "http://" + ip + ":" + std::to_string(port) + "/?k=" + pin;
             handheldEncodeQrMatrix(url, &qrSize, &qrModules);
+            saveCountDirty = true;
+        }
+
+        int getCachedSaveCount(std::uint32_t nowMs)
+        {
+            if (saveCountDirty || static_cast<std::uint32_t>(nowMs - lastSaveCountMs) >= kSaveCountCacheMs) {
+                cachedSaveCount = static_cast<int>(lsgAllSaveDatPaths().size());
+                lastSaveCountMs = nowMs;
+                saveCountDirty = false;
+            }
+            return cachedSaveCount;
         }
 
         void stopServer()
@@ -1649,12 +1708,12 @@ namespace {
                 releaseInputBuffer(c);
                 int count = extracted ? writeImportedSlotGroups(slotGroups, &err) : 0;
                 if (count > 0) {
+                    saveCountDirty = true;
                     _gsound_med_butt_press(-1, 0);
-                    char msg[192];
-                    std::snprintf(msg, sizeof(msg), muiText(1612, "Imported %d save slot(s) via Wi-Fi"), count);
+                    std::string msg = formatCeMessageLiteral(muiText(1612, "Imported %d save slot(s) via Wi-Fi"), {}, { count });
                     lastEvent = msg;
-                    muiNotify(msg, MuiNoticeKind::Log);
-                    setHttpResponse(c, 200, "OK", "text/plain; charset=utf-8", u32ToUtf8(muiDecodeGameText(msg)));
+                    muiNotify(msg.c_str(), MuiNoticeKind::Log);
+                    setHttpResponse(c, 200, "OK", "text/plain; charset=utf-8", u32ToUtf8(muiDecodeGameText(msg.c_str())));
                 } else {
                     soundPlayFile("iisxxxx1");
                     setHttpResponse(c, 400, "Bad Request", "text/plain; charset=utf-8", "Import failed: " + err);
@@ -1921,10 +1980,12 @@ namespace {
             muiDrawTextAligned(urlText, urlBox.inset(ui.dp(8.0f), 0.0f), muiFitTextSize(urlText, urlBox.w - ui.dp(16.0f), ui.dp(14.5f), ui.dp(10.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
             y = urlBox.bottom() + ui.dp(10.0f);
 
-            int saveCount = static_cast<int>(lsgAllSaveDatPaths().size());
-            char pinLine[160];
-            std::snprintf(pinLine, sizeof(pinLine), muiText(1608, "Access PIN: %s   |   Active Saves: %d"), pin.c_str(), saveCount);
-            std::u32string pinU32 = muiDecodeGameText(pinLine);
+            int saveCount = getCachedSaveCount(static_cast<std::uint32_t>(SDL_GetTicks()));
+            std::string pinLine = formatCeMessageLiteral(
+                muiText(1608, "Access PIN: %s   |   Active Saves: %d"),
+                { pin.c_str() },
+                { saveCount });
+            std::u32string pinU32 = muiDecodeGameText(pinLine.c_str());
             muiDrawTextAligned(pinU32, { rightX, y, rightW, ui.dp(22.0f) }, muiFitTextSize(pinU32, rightW, ui.dp(12.5f), ui.dp(10.0f)), skin ? kSkinCrtGreenBright : theme.text, MuiAlign::Start, MuiAlign::Center);
             y += ui.dp(26.0f);
 
@@ -1936,9 +1997,11 @@ namespace {
             } else if (handledRequests == 0) {
                 statusU32 = muiDecodeGameText(muiText(1609, "Status: Waiting for browser connection..."));
             } else {
-                char stBuf[256];
-                std::snprintf(stBuf, sizeof(stBuf), muiText(1610, "Status: Connected (%d req) - %s"), handledRequests, lastEvent.c_str());
-                statusU32 = muiDecodeGameText(stBuf);
+                std::string stBuf = formatCeMessageLiteral(
+                    muiText(1610, "Status: Connected (%d req) - %s"),
+                    { lastEvent.c_str() },
+                    { handledRequests });
+                statusU32 = muiDecodeGameText(stBuf.c_str());
                 statusCol = kSkinAmber;
             }
             for (const std::u32string& ln : muiWrapText(statusU32, rightW, ui.dp(12.0f))) {

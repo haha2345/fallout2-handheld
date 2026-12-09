@@ -141,6 +141,23 @@ namespace {
 
     FontManager gChsFontManager;
 
+    struct SavedFontCallbacks {
+        bool valid = false;
+        int font = -1;
+        FontManagerDrawTextProc* drawText = nullptr;
+        FontManagerGetLineHeightProc* getLineHeight = nullptr;
+        FontManagerGetStringWidthProc* getStringWidth = nullptr;
+        FontManagerGetCharacterWidthProc* getCharacterWidth = nullptr;
+        FontManagerGetMonospacedStringWidthProc* getMonospacedStringWidth = nullptr;
+        FontManagerGetLetterSpacingProc* getLetterSpacing = nullptr;
+        FontManagerGetBufferSizeProc* getBufferSize = nullptr;
+        FontManagerGetMonospacedCharacterWidth* getMonospacedCharacterWidth = nullptr;
+        FontManagerWordWrapProc* wordWrap = nullptr;
+    };
+
+    SavedFontCallbacks gPrevFontCallbacks;
+    int gChsFontManagerCountAfterAdd = -1;
+
     bool languageUsesCjk()
     {
         const char* language = settings.system.language.c_str();
@@ -930,7 +947,7 @@ int chsFontsInit()
     if (languageUsesTraditionalChinese()) {
         packs[packCount++] = { kChtConfigPath, kChtFontDir, false };
         packs[packCount++] = { kChtLegacyConfigPath, kChtLegacyFontDir, false };
-    } else {
+    } else if (languageUsesCjk()) {
         packs[packCount++] = { kChsConfigPath, kChsFontDir, false };
     }
     packs[packCount++] = { kChsLegacyConfigPath, kChsLegacyFontDir, false };
@@ -943,6 +960,19 @@ int chsFontsInit()
         debugPrint("CHS: no usable Chinese font pack\n");
         return -1; // No Chinese font pack installed - stock behaviour.
     }
+
+    SavedFontCallbacks prevCallbacks;
+    prevCallbacks.valid = true;
+    prevCallbacks.font = gCurrentFont;
+    prevCallbacks.drawText = fontDrawTextPtr;
+    prevCallbacks.getLineHeight = fontGetLineHeight;
+    prevCallbacks.getStringWidth = fontGetStringWidth;
+    prevCallbacks.getCharacterWidth = fontGetCharacterWidth;
+    prevCallbacks.getMonospacedStringWidth = fontGetMonospacedStringWidth;
+    prevCallbacks.getLetterSpacing = fontGetLetterSpacing;
+    prevCallbacks.getBufferSize = fontGetBufferSize;
+    prevCallbacks.getMonospacedCharacterWidth = fontGetMonospacedCharacterWidth;
+    prevCallbacks.wordWrap = fontWordWrap;
 
     gChsFontManager = {
         kChsFontBase,
@@ -965,6 +995,8 @@ int chsFontsInit()
         return -1;
     }
 
+    gPrevFontCallbacks = prevCallbacks;
+    gChsFontManagerCountAfterAdd = gFontManagersCount;
     gChsActive = true;
     debugPrint("CHS: Chinese TrueType fonts enabled (encoding %s, dir %s, file %s)\n",
         gChsEncoding == CjkEncoding::Utf8 ? "UTF-8" : (gChsEncoding == CjkEncoding::Big5 ? "Big5" : "GBK"),
@@ -979,6 +1011,60 @@ void chsFontsExit()
         return;
     }
     gChsActive = false;
+
+    if (gChsFontManagerCountAfterAdd > 0 && gFontManagersCount == gChsFontManagerCountAfterAdd) {
+        gFontManagersCount--;
+    }
+    gChsFontManagerCountAfterAdd = -1;
+
+    bool callbacksPointToChs = (fontDrawTextPtr == chsDrawImpl)
+        || (fontGetLineHeight == chsGetLineHeightImpl)
+        || (fontGetStringWidth == chsGetStringWidthImpl)
+        || (fontGetCharacterWidth == chsGetCharacterWidthImpl)
+        || (fontGetMonospacedStringWidth == chsGetMonospacedStringWidthImpl)
+        || (fontGetLetterSpacing == chsGetLetterSpacingImpl)
+        || (fontGetBufferSize == chsGetBufferSizeImpl)
+        || (fontGetMonospacedCharacterWidth == chsGetMonospacedCharacterWidthImpl)
+        || (fontWordWrap == chsWordWrap);
+
+    if (callbacksPointToChs) {
+        if (gPrevFontCallbacks.valid && gPrevFontCallbacks.font >= 0 && gPrevFontCallbacks.font < kChsFontBase) {
+            fontSetCurrent(gPrevFontCallbacks.font);
+        }
+        if (fontDrawTextPtr == chsDrawImpl) {
+            fontDrawTextPtr = (gPrevFontCallbacks.valid && gPrevFontCallbacks.drawText != chsDrawImpl) ? gPrevFontCallbacks.drawText : nullptr;
+        }
+        if (fontGetLineHeight == chsGetLineHeightImpl) {
+            fontGetLineHeight = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getLineHeight != chsGetLineHeightImpl) ? gPrevFontCallbacks.getLineHeight : nullptr;
+        }
+        if (fontGetStringWidth == chsGetStringWidthImpl) {
+            fontGetStringWidth = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getStringWidth != chsGetStringWidthImpl) ? gPrevFontCallbacks.getStringWidth : nullptr;
+        }
+        if (fontGetCharacterWidth == chsGetCharacterWidthImpl) {
+            fontGetCharacterWidth = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getCharacterWidth != chsGetCharacterWidthImpl) ? gPrevFontCallbacks.getCharacterWidth : nullptr;
+        }
+        if (fontGetMonospacedStringWidth == chsGetMonospacedStringWidthImpl) {
+            fontGetMonospacedStringWidth = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getMonospacedStringWidth != chsGetMonospacedStringWidthImpl) ? gPrevFontCallbacks.getMonospacedStringWidth : nullptr;
+        }
+        if (fontGetLetterSpacing == chsGetLetterSpacingImpl) {
+            fontGetLetterSpacing = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getLetterSpacing != chsGetLetterSpacingImpl) ? gPrevFontCallbacks.getLetterSpacing : nullptr;
+        }
+        if (fontGetBufferSize == chsGetBufferSizeImpl) {
+            fontGetBufferSize = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getBufferSize != chsGetBufferSizeImpl) ? gPrevFontCallbacks.getBufferSize : nullptr;
+        }
+        if (fontGetMonospacedCharacterWidth == chsGetMonospacedCharacterWidthImpl) {
+            fontGetMonospacedCharacterWidth = (gPrevFontCallbacks.valid && gPrevFontCallbacks.getMonospacedCharacterWidth != chsGetMonospacedCharacterWidthImpl) ? gPrevFontCallbacks.getMonospacedCharacterWidth : nullptr;
+        }
+        if (fontWordWrap == chsWordWrap) {
+            fontWordWrap = (gPrevFontCallbacks.valid && gPrevFontCallbacks.wordWrap != chsWordWrap) ? gPrevFontCallbacks.wordWrap : nullptr;
+        }
+        if (gCurrentFont >= kChsFontBase && gCurrentFont <= kChsFontMax) {
+            gCurrentFont = (gPrevFontCallbacks.valid && gPrevFontCallbacks.font < kChsFontBase) ? gPrevFontCallbacks.font : -1;
+        }
+    }
+
+    gPrevFontCallbacks = SavedFontCallbacks {};
+    gChsFontManager = FontManager {};
     releaseFonts();
 }
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <exception>
 #include <mutex>
 #include <string>
@@ -1023,7 +1024,7 @@ namespace {
         }
 
         float half = (bottomRow.w - gap) / 2.0f;
-        bool copied = copiedTime != 0 && ui.now - copiedTime < 2000;
+        bool copied = copiedTime != 0 && static_cast<uint32_t>(ui.now - copiedTime) < 2000u;
         if (ui.button("report.copy", { bottomRow.x, bottomRow.y, half, buttonHeight }, copied ? text(kTextCopied, "Copied") : text(kTextCopy, "Copy the text"))) {
             copyText(report.text);
             copiedTime = ui.now != 0 ? ui.now : 1;
@@ -1505,7 +1506,7 @@ namespace {
         Uint32 lastFlush = gLastSessionLogFlushMs.load(std::memory_order_relaxed);
         if (immediate
             || gPendingSessionLogLines.size() >= kSessionLogFlushBatch
-            || now - lastFlush >= kSessionLogFlushIntervalMs) {
+            || static_cast<uint32_t>(now - lastFlush) >= kSessionLogFlushIntervalMs) {
             flushSessionLogLocked();
         }
     }
@@ -1725,19 +1726,8 @@ namespace {
         return state->count >= state->maxCount ? _URC_END_OF_STACK : _URC_NO_REASON;
     }
 
-    void writeFdAll(const char* path, const char* data, size_t len)
+    void writeOpenFdAll(int fd, const char* data, size_t len)
     {
-        if (path == nullptr || path[0] == '\0' || len == 0) {
-            return;
-        }
-        int flags = O_WRONLY | O_CREAT | O_TRUNC;
-#ifdef O_NOFOLLOW
-        flags |= O_NOFOLLOW;
-#endif
-        int fd = open(path, flags, 0644);
-        if (fd < 0) {
-            return;
-        }
         size_t off = 0;
         while (off < len) {
             ssize_t written = write(fd, data + off, len - off);
@@ -1751,6 +1741,70 @@ namespace {
         }
         fsync(fd);
         close(fd);
+    }
+
+    void writeFdAll(const char* path, const char* data, size_t len)
+    {
+        if (path == nullptr || path[0] == '\0' || len == 0) {
+            return;
+        }
+        int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef O_NOFOLLOW
+        flags |= O_NOFOLLOW;
+#endif
+        int fd = open(path, flags, 0644);
+        if (fd < 0) {
+            return;
+        }
+        writeOpenFdAll(fd, data, len);
+    }
+
+    void writeUniqueCrashArchive(
+        const char* dir,
+        unsigned long long epochSec,
+        const char* data,
+        size_t len,
+        char* outChosenPath,
+        size_t outChosenCap)
+    {
+        if (outChosenPath != nullptr && outChosenCap > 0) {
+            outChosenPath[0] = '\0';
+        }
+        if (dir == nullptr || dir[0] == '\0' || data == nullptr || len == 0) {
+            return;
+        }
+
+        char candidate[580];
+        int flags = O_WRONLY | O_CREAT | O_EXCL;
+#ifdef O_NOFOLLOW
+        flags |= O_NOFOLLOW;
+#endif
+        for (int suffix = 0; suffix <= 9; ++suffix) {
+            SignalBuf pb { candidate, sizeof(candidate) - 1, 0, false };
+            pb.putStrN(dir, sizeof(gCrashPrivateDir) - 1);
+            pb.putStr("/native_crash_");
+            pb.putU64Dec(epochSec);
+            if (suffix > 0) {
+                pb.putChar('_');
+                pb.putU64Dec(static_cast<unsigned long long>(suffix));
+            }
+            pb.putStr(".log");
+            pb.data[pb.len] = '\0';
+            if (pb.truncated) {
+                return;
+            }
+            int fd = open(candidate, flags, 0644);
+            if (fd >= 0) {
+                writeOpenFdAll(fd, data, len);
+                if (outChosenPath != nullptr && pb.len < outChosenCap) {
+                    memcpy(outChosenPath, candidate, pb.len + 1);
+                }
+                return;
+            }
+            if (errno != EEXIST) {
+                return;
+            }
+        }
     }
 
     size_t formatCrashReport(
@@ -1816,31 +1870,34 @@ namespace {
         return sb.len;
     }
 
-    void flushCrashFiles(const char* data, size_t len, unsigned long long epochSec)
+    void flushCrashFiles(
+        const char* data,
+        size_t len,
+        unsigned long long epochSec,
+        char* privArchivePath,
+        size_t privArchiveCap,
+        char* pubArchivePath,
+        size_t pubArchiveCap,
+        bool createArchive)
     {
         writeFdAll(gCrashPrivatePendingPath, data, len);
         writeFdAll(gCrashPrivateLatestPath, data, len);
         writeFdAll(gCrashPublicLatestPath, data, len);
 
-        // Permanent timestamped archive file using fixed stack buffer.
-        char archivePath[580];
-        auto writeArchivePath = [&](const char* dir) {
-            if (dir == nullptr || dir[0] == '\0') {
-                return;
+        // Permanent timestamped archive file using fixed stack buffers.
+        // Phase 1 atomically claims a unique file with O_CREAT|O_EXCL (appending _1.._9
+        // on same-second collisions); Phase 2 updates that exact claimed archive.
+        if (createArchive) {
+            writeUniqueCrashArchive(gCrashPrivateDir, epochSec, data, len, privArchivePath, privArchiveCap);
+            writeUniqueCrashArchive(gCrashPublicDir, epochSec, data, len, pubArchivePath, pubArchiveCap);
+        } else {
+            if (privArchivePath != nullptr && privArchivePath[0] != '\0') {
+                writeFdAll(privArchivePath, data, len);
             }
-            SignalBuf pb { archivePath, sizeof(archivePath) - 1, 0, false };
-            pb.putStrN(dir, sizeof(gCrashPrivateDir) - 1);
-            pb.putStr("/native_crash_");
-            pb.putU64Dec(epochSec);
-            pb.putStr(".log");
-            pb.data[pb.len] = '\0';
-            if (pb.truncated) {
-                return;
+            if (pubArchivePath != nullptr && pubArchivePath[0] != '\0') {
+                writeFdAll(pubArchivePath, data, len);
             }
-            writeFdAll(archivePath, data, len);
-        };
-        writeArchivePath(gCrashPrivateDir);
-        writeArchivePath(gCrashPublicDir);
+        }
     }
 
     void writeCrashPayload(int sig, const siginfo_t* info, const char* customReason)
@@ -1849,10 +1906,13 @@ namespace {
         clock_gettime(CLOCK_REALTIME, &ts);
         unsigned long long epochSec = static_cast<unsigned long long>(ts.tv_sec);
 
+        char privArchivePath[580] = { 0 };
+        char pubArchivePath[580] = { 0 };
+
         // Phase 1 (strictly async-signal-safe): flush minimal header + recent events first
         // so crash evidence is preserved on disk even if stack unwinding faults or hangs.
         size_t minLen = formatCrashReport(sig, info, customReason, ts, nullptr, 0);
-        flushCrashFiles(gCrashReportOut, minLen, epochSec);
+        flushCrashFiles(gCrashReportOut, minLen, epochSec, privArchivePath, sizeof(privArchivePath), pubArchivePath, sizeof(pubArchivePath), true);
 
         // Phase 2 (best-effort raw PCs only, no dladdr): enrich crash files with raw return addresses.
         uintptr_t pcs[24] = {};
@@ -1860,7 +1920,7 @@ namespace {
         _Unwind_Backtrace(unwindCallback, &unwind);
         if (unwind.count > 0) {
             size_t fullLen = formatCrashReport(sig, info, customReason, ts, pcs, unwind.count);
-            flushCrashFiles(gCrashReportOut, fullLen, epochSec);
+            flushCrashFiles(gCrashReportOut, fullLen, epochSec, privArchivePath, sizeof(privArchivePath), pubArchivePath, sizeof(pubArchivePath), false);
         }
     }
 
@@ -2301,7 +2361,7 @@ void errorReportFrame()
     bool changed;
     {
         std::lock_guard<std::mutex> lock(gMutex);
-        if (gPlatformTextsDirty && now - gPlatformTextsTime >= kPlatformTextsMs) {
+        if (gPlatformTextsDirty && static_cast<uint32_t>(now - gPlatformTextsTime) >= kPlatformTextsMs) {
             rebuildPlatformTexts();
         }
         changed = gContextChanged;
@@ -2309,11 +2369,11 @@ void errorReportFrame()
 #ifdef __EMSCRIPTEN__
     publishWebState();
 #endif
-    if (changed && gRunningMarked && now - gLastRunningWrite >= kRunningWriteMs) {
+    if (changed && gRunningMarked && static_cast<uint32_t>(now - gLastRunningWrite) >= kRunningWriteMs) {
         writeRunning();
     }
     if (gPendingSessionLogCount.load(std::memory_order_relaxed) > 0
-        && now - gLastSessionLogFlushMs.load(std::memory_order_relaxed) >= kSessionLogFlushIntervalMs) {
+        && static_cast<uint32_t>(now - gLastSessionLogFlushMs.load(std::memory_order_relaxed)) >= kSessionLogFlushIntervalMs) {
         flushSessionLogs();
     }
 }

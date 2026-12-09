@@ -72,21 +72,47 @@ namespace {
         return length;
     }
 
-    bool isValidUtf8Run(const unsigned char* bytes)
+    struct Utf8RunCache {
+        const unsigned char* start = nullptr;
+        const unsigned char* stop = nullptr;
+        bool valid = false;
+    };
+
+    // Because UTF-8 lead bytes (0xC2..0xF4) and continuation bytes (0x80..0xBF)
+    // are disjoint, any valid UTF-8 start within a previously scanned interval
+    // [start, stop) follows the exact same chain to [stop]. Caching the last
+    // scanned interval guarantees O(N) total scanning across cjkDecodeString.
+    bool isValidUtf8Run(const unsigned char* bytes, Utf8RunCache* cache)
     {
+        if (cache != nullptr && cache->start != nullptr) {
+            if (cache->valid && bytes >= cache->start && bytes < cache->stop) {
+                return true;
+            }
+            if (!cache->valid && bytes >= cache->start && bytes <= cache->stop) {
+                return false;
+            }
+        }
+
         const unsigned char* cursor = bytes;
+        bool valid = true;
         while (*cursor >= 0x80) {
             char32_t cp = 0;
             int length = decodeUtf8(cursor, &cp);
             if (length <= 0) {
-                return false;
+                valid = false;
+                break;
             }
             cursor += length;
         }
-        return true;
+        if (cache != nullptr) {
+            cache->start = bytes;
+            cache->stop = cursor;
+            cache->valid = valid;
+        }
+        return valid;
     }
 
-    int decodeNext(const char* text, CjkEncoding encoding, char32_t* codepoint)
+    int decodeNext(const char* text, CjkEncoding encoding, char32_t* codepoint, Utf8RunCache* utf8RunCache = nullptr)
     {
         if (text == nullptr || *text == '\0') {
             *codepoint = 0;
@@ -107,7 +133,7 @@ namespace {
         // Only treat multi-byte UTF-8 (3+ bytes, >= U+0800) as UTF-8 inside a
         // GBK/Big5 stream when the contiguous non-ASCII run is valid UTF-8, so
         // 2-byte GBK pairs like "讯息" or "筛选" are never misread.
-        if (utf8Length >= 3 && isValidUtf8Run(bytes)) {
+        if (utf8Length >= 3 && isValidUtf8Run(bytes, utf8RunCache)) {
             return utf8Length;
         }
 
@@ -141,6 +167,9 @@ namespace {
 
     void appendUtf8(std::string* out, char32_t codepoint)
     {
+        if (codepoint > 0x10FFFF || (codepoint >= 0xD800 && codepoint <= 0xDFFF)) {
+            codepoint = kReplacementChar;
+        }
         if (codepoint < 0x80) {
             out->push_back(static_cast<char>(codepoint));
         } else if (codepoint < 0x800) {
@@ -224,10 +253,11 @@ std::u32string cjkDecodeString(const char* text, CjkEncoding encoding)
         ? CjkEncoding::Utf8
         : encoding;
 
+    Utf8RunCache utf8RunCache;
     const char* cursor = text;
     while (*cursor != '\0') {
         char32_t codepoint = 0;
-        int consumed = decodeNext(cursor, effectiveEncoding, &codepoint);
+        int consumed = decodeNext(cursor, effectiveEncoding, &codepoint, &utf8RunCache);
         if (consumed <= 0) {
             break;
         }

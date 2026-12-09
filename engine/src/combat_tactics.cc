@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -55,9 +56,9 @@ namespace fallout {
 
 namespace {
 
-    constexpr unsigned int kEndTurnHoldMs = 350;
-    constexpr unsigned int kCombatRadialHoldMs = 300;
-    constexpr unsigned int kAutoStepCooldownMs = 180;
+    constexpr std::uint32_t kEndTurnHoldMs = 350u;
+    constexpr std::uint32_t kCombatRadialHoldMs = 300u;
+    constexpr std::uint32_t kAutoStepCooldownMs = 180u;
     constexpr int kMaxPathRotations = 2000;
     constexpr int kBfsFallbackMaxSteps = 12;
 
@@ -117,7 +118,8 @@ namespace {
     bool gLbRbEndTurnFired = false;
     bool gLbHoldRadialFired = false;
     bool gRbHoldRadialFired = false;
-    unsigned int gLastAutoStepMs = 0;
+    bool gHasLastAutoStep = false;
+    std::uint32_t gLastAutoStepMs = 0;
     int gAutoConsecutiveAttackFailures = 0;
 
     int countInventoryTotalQuantity(const Object* obj, int depth = 0)
@@ -1106,6 +1108,7 @@ void combatTacticsReset()
     gLbRbEndTurnFired = false;
     gLbHoldRadialFired = false;
     gRbHoldRadialFired = false;
+    gHasLastAutoStep = false;
     gLastAutoStepMs = 0;
     gAutoConsecutiveAttackFailures = 0;
 }
@@ -1447,14 +1450,15 @@ void combatTacticsAutoStep()
     int hp = critterGetHitPoints(gDude);
     int maxHp = std::max(critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS), 1);
 
-    unsigned int now = SDL_GetTicks();
-    if (gLastAutoStepMs != 0 && now - gLastAutoStepMs < kAutoStepCooldownMs) {
+    std::uint32_t now = static_cast<std::uint32_t>(SDL_GetTicks());
+    if (gHasLastAutoStep && static_cast<std::uint32_t>(now - gLastAutoStepMs) < kAutoStepCooldownMs) {
         return;
     }
 
     // Style 3 (Defensive / Auto-Heal): automatically inject Stimpak when HP < 55%.
     if (style == 3 && hp * 100 < maxHp * 55) {
         if (tryAutoUseHealingItem()) {
+            gHasLastAutoStep = true;
             gLastAutoStepMs = now;
             return;
         }
@@ -1484,6 +1488,7 @@ void combatTacticsAutoStep()
             }
             interfaceGetCurrentHitMode(&hitMode, &aiming);
             if (ammoGetQuantity(weapon) > beforeQty || gDude->data.critter.combat.ap < beforeAp) {
+                gHasLastAutoStep = true;
                 gLastAutoStepMs = now;
                 return;
             }
@@ -1496,6 +1501,7 @@ void combatTacticsAutoStep()
         }
     }
 
+    gHasLastAutoStep = true;
     gLastAutoStepMs = now;
 
     Object* enemy = findBestEnemyForStyle(style);

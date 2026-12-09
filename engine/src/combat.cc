@@ -56,6 +56,7 @@
 #include "text_font.h"
 #include "tile.h"
 #include "touch_controls.h"
+#include "touch_hud.h"
 #include "trait.h"
 #include "window_manager.h"
 
@@ -3384,6 +3385,16 @@ static int _combat_input()
                                 if (calledShotSelectHitLocation(target, &hitLocation, hitMode) != -1) {
                                     _combat_attack(gDude, target, hitMode, hitLocation);
                                 }
+                            } else if (shotCheck == COMBAT_BAD_SHOT_NOT_ENOUGH_AP) {
+                                int actionPointsRequired = weaponGetActionPointCost(gDude, hitMode, true);
+                                MessageListItem messageListItem;
+                                messageListItem.num = 100; // You need %d action points.
+                                if (messageListGetItem(&gCombatMessageList, &messageListItem)) {
+                                    char formattedText[80];
+                                    snprintf(formattedText, sizeof(formattedText), messageListItem.text, actionPointsRequired);
+                                    displayMonitorAddMessage(formattedText);
+                                }
+                                explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
                             } else if ((shotCheck == COMBAT_BAD_SHOT_OUT_OF_RANGE || shotCheck == COMBAT_BAD_SHOT_AIM_BLOCKED)
                                 && settings.handheld.approach_attack) {
                                 combatTacticsAttack(target);
@@ -3406,7 +3417,9 @@ static int _combat_input()
             _combat_turn_run();
         }
 
-        if (gDude->data.critter.combat.ap <= 0 && _combat_free_move <= 0 && !combatTacticsCanUndoMove()) {
+        bool allowMoveUndoHold = (touchControlsIsEnabled() || touchHudIsEnabled() || gamepadIsActive())
+            && combatTacticsCanUndoMove();
+        if (gDude->data.critter.combat.ap <= 0 && _combat_free_move <= 0 && !allowMoveUndoHold) {
             break;
         }
 
