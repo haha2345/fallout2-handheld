@@ -1,0 +1,250 @@
+name: Android APK Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing strict semver tag to build and publish (e.g. v1.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Verify & Publish Android APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Resolve and validate release tag
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
+          else
+            TAG="${REF_NAME}"
+          fi
+          if [[ ! "${TAG}" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Invalid release tag '${TAG}'. Expected strict vMAJOR.MINOR.PATCH (e.g. v1.1.0)."
+            exit 1
+          fi
+          MAJOR=$((10#${BASH_REMATCH[1]}))
+          MINOR=$((10#${BASH_REMATCH[2]}))
+          PATCH=$((10#${BASH_REMATCH[3]}))
+          if (( MINOR >= 100 || PATCH >= 1000 || (MAJOR == 0 && MINOR == 0 && PATCH == 0) )); then
+            echo "::error::Release tag '${TAG}' out of supported versionCode range."
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          APK_NAME="Fallout2-Handheld-HF162D-v${VERSION}-arm64.apk"
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG} (artifact: ${APK_NAME})"
+
+      - name: Checkout target tag
+        uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Verify VERSION and engine/VERSION match tag
+        env:
+          EXPECTED_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ROOT_VER="$(tr -d '\r\n' < VERSION)"
+          ENGINE_VER="$(tr -d '\r\n' < engine/VERSION)"
+          if [ "${ROOT_VER}" != "${EXPECTED_VERSION}" ] || [ "${ENGINE_VER}" != "${EXPECTED_VERSION}" ]; then
+            echo "::error::Version mismatch: tag=${EXPECTED_VERSION}, VERSION=${ROOT_VER}, engine/VERSION=${ENGINE_VER}"
+            exit 1
+          fi
+          echo "VERSION and engine/VERSION match ${EXPECTED_VERSION}"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install Android SDK, Build-Tools, NDK and CMake
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "${SDKMANAGER}" --licenses >/dev/null
+          "${SDKMANAGER}" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.3.13750724" \
+            "cmake;3.22.1"
+
+      - name: Run Android JVM tests
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/android-game-language-test /tmp/android-update-test
+          javac -encoding UTF-8 -d /tmp/android-game-language-test \
+            -sourcepath engine/os/android/app/src/main/java \
+            engine/tests/android/GameLanguageTestMain.java
+          java -cp /tmp/android-game-language-test \
+            com.alexbatalov.fallout2ce.GameLanguageTestMain
+
+          javac -encoding UTF-8 -d /tmp/android-update-test \
+            -sourcepath engine/os/android/app/src/main/java \
+            engine/tests/android/UpdateReleaseCompatibilityTestMain.java
+          java -cp /tmp/android-update-test \
+            com.alexbatalov.fallout2ce.UpdateReleaseCompatibilityTestMain
+
+          (cd engine/os/android && bash ./gradlew --no-daemon testDebugUnitTest -PEXCLUDE_NATIVE_LIBS=true)
+
+      - name: Decode release signing secrets to temporary directory
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_FILE_BASE64 }}
+          PROPS_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PROPERTIES_FILE_BASE64 }}
+        run: |
+          python3 -B - <<'PY'
+          import base64
+          import os
+          import pathlib
+
+          keystore_b64 = os.environ.get("KEYSTORE_B64", "").strip()
+          props_b64 = os.environ.get("PROPS_B64", "").strip()
+          if not keystore_b64 or not props_b64:
+              raise SystemExit("Missing ANDROID_RELEASE_KEYSTORE_FILE_BASE64 or ANDROID_RELEASE_KEYSTORE_PROPERTIES_FILE_BASE64 secret.")
+
+          runner_temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          sign_dir = runner_temp / "android-signing"
+          sign_dir.mkdir(parents=True, exist_ok=True)
+          os.chmod(sign_dir, 0o700)
+
+          props_bytes = base64.b64decode(props_b64)
+          props_path = sign_dir / "release-keystore.properties"
+          props_path.write_bytes(props_bytes)
+          os.chmod(props_path, 0o600)
+
+          store_file_rel = None
+          for raw_line in props_bytes.decode("utf-8", errors="strict").splitlines():
+              line = raw_line.strip()
+              if not line or line.startswith("#") or line.startswith("!"):
+                  continue
+              if "=" in line:
+                  k, v = line.split("=", 1)
+              elif ":" in line:
+                  k, v = line.split(":", 1)
+              else:
+                  continue
+              if k.strip() == "storeFile":
+                  store_file_rel = v.strip().replace("\\", "/")
+                  break
+
+          if not store_file_rel:
+              raise SystemExit("release-keystore.properties is missing storeFile.")
+          rel_path = pathlib.PurePosixPath(store_file_rel)
+          if rel_path.is_absolute() or ".." in rel_path.parts or ":" in store_file_rel:
+              raise SystemExit("release-keystore.properties storeFile must be a safe relative path.")
+
+          keystore_path = (sign_dir / pathlib.Path(*rel_path.parts)).resolve()
+          sign_root = sign_dir.resolve()
+          if sign_root not in keystore_path.parents:
+              raise SystemExit("Resolved keystore path escapes temporary signing directory.")
+          keystore_path.parent.mkdir(parents=True, exist_ok=True)
+          keystore_path.write_bytes(base64.b64decode(keystore_b64))
+          os.chmod(keystore_path, 0o600)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"properties_path={props_path}\n")
+          print("Release signing material decoded to temporary directory.")
+          PY
+
+      - name: Build signed arm64 release APK
+        working-directory: engine/os/android
+        env:
+          RELEASE_KEYSTORE_PROPS: ${{ steps.signing.outputs.properties_path }}
+        run: |
+          set -euo pipefail
+          bash ./gradlew --no-daemon assembleRelease \
+            -PnativeBuildType=Release \
+            -PabiFilters=arm64-v8a \
+            "-Pfallout2ce.releaseKeystoreProperties=${RELEASE_KEYSTORE_PROPS}"
+
+      - name: Stage APK, verify signature, pin certificate and write SHA-256
+        id: artifacts
+        env:
+          APK_NAME: ${{ steps.meta.outputs.apk_name }}
+          EXPECTED_CERT_SHA256: '0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e'
+        run: |
+          set -euo pipefail
+          SRC_APK="engine/os/android/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "${SRC_APK}" ]; then
+            echo "::error::Release APK not found at ${SRC_APK}"
+            exit 1
+          fi
+
+          ARTIFACT_DIR="${RUNNER_TEMP}/release-artifacts"
+          mkdir -p "${ARTIFACT_DIR}"
+          APK_PATH="${ARTIFACT_DIR}/${APK_NAME}"
+          SHA_PATH="${APK_PATH}.sha256"
+          cp -f "${SRC_APK}" "${APK_PATH}"
+
+          APKSIGNER="${ANDROID_HOME}/build-tools/35.0.0/apksigner"
+          if [ ! -x "${APKSIGNER}" ]; then
+            APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
+          fi
+          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
+            echo "::error::apksigner not found under ${ANDROID_HOME}/build-tools"
+            exit 1
+          fi
+
+          VERIFY_OUT="$("${APKSIGNER}" verify --verbose --print-certs --min-sdk-version 24 "${APK_PATH}")"
+          echo "${VERIFY_OUT}"
+
+          ACTUAL_CERT_SHA256="$(printf '%s\n' "${VERIFY_OUT}" \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' \
+            | head -n 1 | tr 'A-F' 'a-f' | tr -d ':\r\n ')"
+          if [ -z "${ACTUAL_CERT_SHA256}" ]; then
+            echo "::error::Failed to parse Signer #1 certificate SHA-256 digest from apksigner output."
+            exit 1
+          fi
+          if [ "${ACTUAL_CERT_SHA256}" != "${EXPECTED_CERT_SHA256}" ]; then
+            echo "::error::Certificate SHA-256 mismatch! expected=${EXPECTED_CERT_SHA256}, actual=${ACTUAL_CERT_SHA256}"
+            exit 1
+          fi
+          echo "Release certificate SHA-256 pin verified: ${ACTUAL_CERT_SHA256}"
+
+          APK_SHA256="$(sha256sum "${APK_PATH}" | awk '{print $1}')"
+          printf '%s  %s\n' "${APK_SHA256}" "${APK_NAME}" > "${SHA_PATH}"
+          (cd "${ARTIFACT_DIR}" && sha256sum -c "${APK_NAME}.sha256")
+
+          echo "apk_path=${APK_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "sha256_path=${SHA_PATH}" >> "${GITHUB_OUTPUT}"
+
+      - name: Clean up temporary signing files
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/android-signing"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Fallout 2 Handheld ${{ steps.meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: |
+            ${{ steps.artifacts.outputs.apk_path }}
+            ${{ steps.artifacts.outputs.sha256_path }}

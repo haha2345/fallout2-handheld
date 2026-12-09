@@ -73,32 +73,29 @@ fallout2.cfg / TEXT 目录
 - `src/cjk_font_pack.cc`, `src/cjk_font_pack.h`
 - `src/game_language.cc`, `src/game_charset.cc`
 
-## 触控 UI
+## 手柄与触控 UI
 
-`touch_controls` 接收原始手势，地图操作直接进入 `player_commands`，不再经过
-“触控伪造鼠标再点击”的旧路径。移动 UI 由 `mui_*` 管理，固定 HUD 由
-`touch_hud.cc` 管理。详细演进见 [touch-architecture.md](touch-architecture.md)。
+`gamepad_input` 融合 `SDL_GameController` 与 Android KeyCode 双通道输入并自动与触控热切换；`touch_controls` 接收原始手势，地图操作直接进入 `player_commands`，不再经过“触控伪造鼠标再点击”的旧路径。移动 UI 由 `mui_*` 与 `mui_focus` 管理，固定 HUD 由 `touch_hud.cc` 管理。详细演进见 [touch-architecture.md](touch-architecture.md)。
 
 ## 更新链
 
-Android 更新只允许来自当前 fork：
+Android 更新只允许来自单仓库 `haha2345/fallout2-handheld`：
 
 ```text
-GitHub Releases
-  -> UpdateRelease 解析 vX.Y.Z-mobile.N-chs.N
-  -> 校验仓库、标签、资产名、大小和 SHA-256
+GitHub Releases (haha2345/fallout2-handheld)
+  -> UpdateRelease 解析严格 vMAJOR.MINOR.PATCH 标签
+  -> 校验仓库、标签、资产名 (Fallout2-Handheld-HF162D-v<ver>-arm64.apk)、大小和 SHA-256
   -> 下载 APK
   -> 校验摘要、包名、版本和签名证书
   -> 交给 Android PackageInstaller
 ```
 
-签名证书变化会阻止自动安装，这是预期安全行为。正式版本必须持续使用同一个
-专用 release key。
+签名证书变化会阻止自动安装，这是预期安全行为。正式版本必须持续使用同一个专用 release key（`CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）。
 
 ## 平台构建
 
-- `CMakeLists.txt`：桌面、Android native、iOS 和 Web 共用。
-- `os/android/app/build.gradle`：Gradle variant、ABI、签名和 `ce.dat` 资产（本地可通过主仓库 `tools/build_apk.ps1` 构建）。
+- `CMakeLists.txt`：桌面、Android native、iOS、Web 与 19 项 `ce_unit_tests` 共用。
+- `os/android/app/build.gradle`：Gradle variant、ABI、签名和 `ce.dat` 资产（本地可通过仓库根目录 `tools/build_apk.ps1` 构建，CI 通过根目录 `.github/workflows/android-release.yml` 发布）。
 - `os/web/build.py`：Emscripten 4.0.4、WASM32/Asyncify 和静态包。
 
 ## 非目标

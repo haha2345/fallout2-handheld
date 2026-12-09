@@ -86,7 +86,7 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
    - `lib/arm64-v8a/libfallout2-import.so`（`803,920 bytes`，`ELF64 LE EM_AARCH64`）
 3. `[PASS] Bundled CJK fonts verified`：`assets/ce.dat/fonts/cjk/` 完整内置 `MiSans-Medium.ttf`（`29,571` 字形）、`MiSansLatin-Medium.ttf`（`1,336` 字形）、`MiSansLatin-Demibold.ttf`、`MiSans-LICENSE.txt`、`font.ini`，且 **0 个 `NotoSans*` 残留文件**；
 4. `[PASS] ce.msg & Bundled Walkthrough verified`：267 条掌机 UI 字符串（ID `1300..1614`）在简/繁/英三语全部齐备，内置 19 章攻略（`17,863` 字）在 `MiSans-Medium.ttf` 中 **缺失字形数均为 0**；
-5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 已无 `signal_close_game`（`0x8127`）指令、64 个中文 `.msg`（`text\chs\*`）在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
+5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 偏移 `340..348` 已打上无条件跳转补丁（`c001000001de8004`，跳过启动强退分支）、64 个中文 `.msg`（`text\chs\*`）在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
 6. `[PASS] Physical GBK INI overlay verified`：`releases/handheld_overlay/` 下 7 个 `.ini` 文件均无 UTF-8 BOM 且通过 GBK 严格校验。
 
 ### 3.3 WSL2 Linux `ASan+UBSan`、CJK 与实景集成测试结果

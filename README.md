@@ -125,7 +125,7 @@ cd engine
 cmake -B out/build/linux-asan -G Ninja -DFALLOUT_DIAGNOSTICS=ON \
   -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
   -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
-cmake --build out/build/linux-asan -j
+cmake --build out/build/linux-asan --target ce_unit_tests -j
 ctest --test-dir out/build/linux-asan --output-on-failure
 python3 tests/script_serialization_test.py
 ```

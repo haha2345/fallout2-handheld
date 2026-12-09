@@ -1,21 +1,22 @@
-# Fallout 2 CE Mobile (F2 Touch, unofficial)
+# Fallout 2 Handheld Engine (`engine/`, based on Fallout 2 CE Mobile)
 
-[Русская версия](README.ru.md)
+[中文主仓说明](../README.md) · [Русская версия](README.ru.md)
 
-**A touch port for your own copy of Fallout 2.** Every screen of the game is rebuilt for fingers: no cursor, nothing to switch. An Android app, and a web app for iPhone and iPad that installs to the Home Screen and plays offline. Phones and tablets, in landscape. Built on [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce). Free. **Beta.**
+**The C++/Android engine subdirectory of [Fallout 2 Handheld](https://github.com/haha2345/fallout2-handheld)** (`v1.1.0`), tailored for **5.5" 1080p Android handhelds with built-in physical gamepads** and Android tablets, with full **HF 1.6.2D** (RPU 2.4.34 + Chinese integration) support. Built on [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce) and the upstream mobile touch port (`fallout2-ce-mobile`). Free.
 
-**[Android: download the APK](https://github.com/cloudxox/fallout2-ce-mobile-chs/releases/latest)** · **[iPhone and iPad: play.f2touch.com](https://play.f2touch.com)** · [Telegram](https://t.me/imbaner) · [YouTube](https://www.youtube.com/@imbaner_dev) · [Report a problem](https://github.com/cloudxox/fallout2-ce-mobile-chs/issues)
+**[Android: download the APK](https://github.com/haha2345/fallout2-handheld/releases/latest)** · **[Monorepo Guide](../README.md)** · **[Report a problem](https://github.com/haha2345/fallout2-handheld/issues)**
 
 This is an **unofficial, fan-made, modified version** of Fallout 2 CE. It is not affiliated with or endorsed by Microsoft, Bethesda Softworks, ZeniMax Media or Interplay. Fallout is a trademark of its owners. The app contains **no game data**: you need your own copy of Fallout 2 ([GOG](https://www.gog.com/game/fallout_2), [Steam](https://store.steampowered.com/app/38410), [Epic Games](https://store.epicgames.com/p/fallout-2)).
 
 ## Project documentation
 
+- [Monorepo guide & HF 1.6.2D setup](../README.md)
 - [Documentation index](docs/README.md)
 - [Project file map](docs/PROJECT_MAP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development and tests](docs/DEVELOPMENT.md)
 - [Android release and signing](docs/RELEASING.md)
-- [Current status and remaining device checks](docs/STATUS.md)
+- [Current status and verification](docs/STATUS.md)
 - [Agent instructions](AGENTS.md)
 
 ## In play
@@ -34,43 +35,32 @@ On top of CE (its engine, fixes and sfall compatibility are kept and updated fro
 - **Saves.** A save list sorted by when saves were made, quick saves that never overwrite manual ones (their number is a setting), "Continue" in the main menu, saves interrupted midway are restored, optional marks for saves made with other game files or mods.
 - **Android app.** The game's files are imported from a folder or any archive (.zip, .7z, .rar, .tar...) copied from a computer, with RPU and other mods and the saves; "Replace game" for new builds and mod updates; export and import of saves; verified updates from GitHub Releases.
 - **Web app** (iPhone, iPad, Android browsers): the same engine and touch UI in the browser. Installs to the Home Screen, plays offline, keeps the game and saves in the browser's storage, updates from the site.
-- **The port's own improvements** are settings (`[enhancements]` in `fallout2.cfg`; on Android in the app's own settings file, shared by its games).
+- **Gamepad & handheld UX.** Native dual-channel `SDL_GameController` + Android KeyCode gamepad input with Xbox/Switch (`ABXY` ↔ `BAYX`) layout toggle, rumble feedback, visual key remapping, 0ms automatic touch/gamepad switching, radial action/system wheels, approach-and-attack preview, combat move undo, equipment loadout presets, 19-chapter offline walkthrough, LAN QR save transfer, and offline crash/diagnostic logging.
+- **The port's own improvements** are settings (`[enhancements]` and `[handheld]` in `fallout2.cfg`; on Android in the app's own settings file, shared by its games).
 
 The full list of changes is the git history over upstream.
 
 ## Chinese (中文) support
 
-The single-screen Android app supports English, Simplified Chinese and
-Traditional Chinese:
+The Android handheld app supports English, Simplified Chinese and Traditional Chinese:
 
 - `[system] language=english`: English game and app interface.
-- `language=chinese` or `language=chs`: GBK with Noto Sans SC.
-- `language=cht` or `language=traditional-chinese`: Big5/CP950 with Noto
-  Sans TC.
+- `language=chinese` or `language=chs`: GBK with bundled `MiSans-Medium.ttf` and `MiSansLatin-*.ttf`.
+- `language=cht` or `language=traditional-chinese`: Big5/CP950 with bundled `MiSans-Medium.ttf` and `MiSansLatin-*.ttf`.
 
-The game data may keep the text in either `text/CHS` or
-`data/Text/CHS`; Simplified and Traditional spellings of the language name
-are normalized automatically. `fonts/chs/font.ini` and the flat
-`fonts/font.ini` are tried first, and an invalid external pack falls back to
-the bundled Noto fonts.
+The game data may keep the text in either `text/CHS` or `data/Text/CHS`; Simplified and Traditional spellings of the language name are normalized automatically. `fonts/chs/font.ini` and the flat `fonts/font.ini` are tried first, and an invalid external pack falls back to the bundled MiSans fonts (`8`-page `1024×1024` LRU glyph atlas).
 
-The launcher, game list, import screen and dialogs follow the selected
-game's language. Game text, save names, dialogue, message logs and the mobile
-UI use the matching decoder. Device-side verification of the supplied
-Simplified and Traditional packages is still required after installation.
-CJK line breaking never splits a two-byte character.
+The launcher, game list, import screen and dialogs follow the selected game's language. Game text, save names, dialogue, message logs and the handheld UI use the matching decoder. CJK line breaking never splits a two-byte character.
 
-The bundled Noto fonts are licensed under the SIL Open Font License 1.1.
-**Settings → Display → Game text size** enlarges Chinese dialogue and messages
-independently of the mobile interface. The default is 115%.
+The bundled MiSans fonts are licensed under the Xiaomi MiSans Font Intellectual Property License (`files/ce.dat/fonts/cjk/MiSans-LICENSE.txt`). **Settings → Display → Game text size** enlarges Chinese dialogue and messages independently of the handheld interface (default `130%`).
 
 ## Install on Android
 
-1. Download the APK from [Releases](https://github.com/cloudxox/fallout2-ce-mobile-chs/releases/latest) and install it. Android 7.0 or newer.
-2. Copy your Fallout 2 folder from a computer to the phone: as is, or as one archive (cable, cloud drive, messenger). Mods installed there (for example [RPU](https://github.com/BGforgeNet/Fallout2_Restoration_Project)) and saves come along.
+1. Download `Fallout2-Handheld-HF162D-v<ver>-arm64.apk` (e.g. `v1.1.0`) from [Releases](https://github.com/haha2345/fallout2-handheld/releases/latest) and install it. Android 7.0 or newer.
+2. Copy your Fallout 2 / HF 1.6.2D folder from a computer to the device: as is, or as one archive (cable, cloud drive, messenger). Mods installed there (for example [RPU](https://github.com/BGforgeNet/Fallout2_Restoration_Project)) and saves come along. For HF 1.6.2D fix-pack and overlay deployment, see the [root README](../README.md).
 3. Start the app and choose that folder or archive.
 
-Tested on a Redmi 15C (Android 16); players also run it on tablets (Alldocube). Later versions install over earlier ones when they use the same signing key; the game and saves stay. If a test build was installed after re-signing it with another key, uninstall that test build before installing the official APK.
+Verified on Android 15 tablets. Later versions install over earlier ones when they use the same signing key (`CN=Fallout 2 Handheld`); the game and saves stay. If an earlier test build was signed with a different key, uninstall that test build once before installing the official APK.
 
 ## Play on iPhone and iPad (web app)
 
@@ -84,7 +74,7 @@ On Android the web app runs in Chrome too (⋮ → Install app). Desktop browser
 
 ## Which game
 
-Plain Fallout 2 from GOG, Steam or Epic works, with or without mods. The game's language is taken from its own files, older translations included; if your copy doesn't work, please open an [issue](https://github.com/imbaner/fallout2-ce-mobile/issues).
+Plain Fallout 2 from GOG, Steam or Epic works, with or without mods. The game's language is taken from its own files, older translations included; if your copy doesn't work, please open an [issue](https://github.com/haha2345/fallout2-handheld/issues).
 
 **Recommended setup: Fallout 2 + [Restoration Project (RPU)](https://github.com/BGforgeNet/Fallout2_Restoration_Project) 2.4.34.** The port is played and tested with it. RPU relies on sfall, which this engine reimplements: Fallout 2: Community Engine, the continuation of the original Fallout 2 Community Edition. Install RPU into the game folder on a computer, then copy the folder (Android) or its .zip (web).
 
@@ -118,59 +108,45 @@ Full licenses are available separately, offline, in About.
 - Landscape only; portrait is planned.
 - iPhone and iPad: the web app only (no App Store app); it takes a .zip of the game.
 - Big mods: early support, not guaranteed.
-- No gamepad controls yet.
-- Made for phones and tablets; the desktop builds keep CE's original windows (`[touch] mobile_ui=0`) and are not the focus of this fork.
-- Mods with their own script windows are not covered by the touch UI (none of the popular ones use them).
+- Made for Android handhelds, phones and tablets; desktop builds keep CE's original windows (`[touch] mobile_ui=0`) and are not the primary release target.
+- Mods with their own script windows are not covered by the touch/handheld UI (none of the popular ones use them).
 
-## News and support
+## Support & upstream links
 
-- [Telegram](https://t.me/imbaner): developer news.
-- [YouTube](https://www.youtube.com/@imbaner_dev): videos and install guides.
-- [Issues](https://github.com/imbaner/fallout2-ce-mobile/issues): bugs and requests. Please write your device, the app version and the game or mod.
-- [Boosty](https://boosty.to/imbaner): an optional thank-you. Everything stays free; a thank-you gives no early builds, features or priority.
+- [Issues (Fallout 2 Handheld)](https://github.com/haha2345/fallout2-handheld/issues): bug reports and handheld requests. Attach the exported `diagnostic_*.log` from Settings → About when reporting crashes.
+- Upstream F2 Touch (`imbaner/fallout2-ce-mobile`): [Telegram](https://t.me/imbaner) · [YouTube](https://www.youtube.com/@imbaner_dev) · [Issues](https://github.com/imbaner/fallout2-ce-mobile/issues)
 
 ## Building
 
-Android: JDK 17, Android SDK with NDK 27.3.13750724.
+Android: JDK 17, Android SDK with NDK 27.3.13750724, CMake 3.22.1.
 
+From the monorepo root (recommended on Windows):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
+python -B tools\verify_release.py --require-sha256
 ```
-cd os/android
+
+Or directly via Gradle inside `engine/os/android`:
+
+```sh
+cd engine/os/android
 ./gradlew assembleRelease -PabiFilters=arm64-v8a
 ```
 
-A release build uses your own key when `fallout2ce.releaseKeystoreProperties`
-points to a properties file with `storeFile`, `storePassword`, `keyAlias`,
-and `keyPassword` (never commit it). Without it, the build falls back to the
-Android debug key so the APK is still signed and installable. The release
-workflow runs `apksigner verify` and refuses to publish an unsigned APK.
-Desktop builds are as upstream's (CMake).
+A release build uses your persistent key when `fallout2ce.releaseKeystoreProperties` points to a properties file with `storeFile`, `storePassword`, `keyAlias`, and `keyPassword` (or `engine/.android-signing/release-keystore.properties`, never commit it). Release builds refuse to silently fall back to the debug key unless `-Pfallout2ce.allowDebugReleaseSigning=true` is explicitly passed. Desktop builds are as upstream's (CMake).
 
-Official releases require a persistent key. Configure either
-`ANDROID_RELEASE_KEYSTORE_FILE_BASE64` plus
-`ANDROID_RELEASE_KEYSTORE_PROPERTIES_FILE_BASE64`, or the corresponding
-`ANDROID_DEBUG_*` pair, under repository Actions secrets. Reusing one key is
-what allows later APKs to install over earlier ones. The current dedicated
-Chinese single-screen release key has certificate SHA-256 fingerprint
-`0A:14:0D:6B:39:0F:FF:5A:31:A0:3D:AF:D8:F5:A3:81:AB:83:A1:EA:C0:E9:AF:33:32:76:29:85:88:37:CC:43`;
-the release workflow rejects an APK signed by any other identity.
+Official releases are built by the root workflow `.github/workflows/android-release.yml` on strict `vMAJOR.MINOR.PATCH` tags (incrementing `PATCH` for every release). Configure `ANDROID_RELEASE_KEYSTORE_FILE_BASE64` and `ANDROID_RELEASE_KEYSTORE_PROPERTIES_FILE_BASE64` under repository Actions secrets. Reusing one persistent key allows later APKs to install over earlier ones. The current release key (`CN=Fallout 2 Handheld`) has certificate SHA-256 fingerprint `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`; both the release workflow and `tools/verify_release.py` reject APKs signed by any other identity.
 
-The existing dual-screen repository's `THOR_KEYSTORE_B64` and
-`THOR_KEYSTORE_PASSWORD` secrets are also accepted. They use alias
-`fallout2thor`. Copying those secret values here lets both apps use the same
-keystore; their different package IDs still keep their installed data and
-upgrade chains separate.
-
-Because earlier test APKs were signed with temporary or MT-managed keys,
-uninstall that test build once before installing the first dedicated-key
-release. Subsequent dedicated-key releases install as normal updates.
+Because earlier test APKs may have been signed with temporary keys, uninstall any mismatched test build once before installing the first official release. Subsequent releases signed with the same key install as normal in-place updates.
 
 Web: see [the web build instructions](os/web/README.md) for the complete static app build and local RPU testing.
 
 ## License
 
-The engine is under the [Sustainable Use License](LICENSE.md), as upstream: free, non-commercial distribution only, with the license and notices kept. Third-party components: SDL 2, zlib, LodePNG (zlib license), libarchive (BSD), liblzma from XZ Utils (0BSD), stb (MIT / public domain), fpattern, Fallout Classic Dialog font (MIT), PT Mono font (SIL OFL 1.1); the web app also uses zip.js (BSD-3-Clause). The app shows all of them in Settings → About.
+The engine is under the [Sustainable Use License](LICENSE.md), as upstream: free, non-commercial distribution only, with the license and notices kept. Third-party components: SDL 2, zlib, LodePNG (zlib license), libarchive (BSD), liblzma from XZ Utils (0BSD), stb (MIT / public domain), fpattern, Xiaomi MiSans / MiSans Latin fonts (`files/ce.dat/fonts/cjk/MiSans-LICENSE.txt`), Fallout Classic Dialog font (MIT), PT Mono font (SIL OFL 1.1); the web app also uses zip.js (BSD-3-Clause). The app shows all of them in Settings → About.
 
-Credits: Alexander Batalov and the Fallout 2 CE contributors for the engine; the sfall, RPU and Inventory Filter authors, whose features are reimplemented here by their behavior (no code taken).
+Credits: Alexander Batalov and the Fallout 2 CE contributors for the engine; `imbaner/fallout2-ce-mobile` and Chinese community mobile-port contributors; the sfall, RPU and Inventory Filter authors, whose features are reimplemented here by their behavior (no code taken).
 
 ---
 

@@ -1,44 +1,33 @@
 # 项目状态
 
-更新时间：2026-12-02
+更新时间：2026-12-09
+
+完整构建、集成测试与真机验收记录见根目录权威报告 [BUILD_AND_TEST_REPORT.md](../../docs/BUILD_AND_TEST_REPORT.md)。
 
 ## 当前发布
 
 | 项目 | 状态 |
 |---|---|
-| Release | [`v1.3.0-mobile.13-chs.2`](https://github.com/cloudxox/fallout2-ce-mobile-chs/releases/tag/v1.3.0-mobile.13-chs.2) |
-| Android variant | `release`, arm64-v8a |
-| versionName | `1.3.0-mobile.13` |
-| APK SHA-256 | `61d3a04fb28c62fa6884d4ddd057d7f1144381efc6da2a3b6445d996c5991cb3` |
-| 证书 SHA-256 | `0A:14:0D:6B:39:0F:FF:5A:31:A0:3D:AF:D8:F5:A3:81:AB:83:A1:EA:C0:E9:AF:33:32:76:29:85:88:37:CC:43` |
-
-发布运行：
-[46902202260](https://github.com/cloudxox/fallout2-ce-mobile-chs/actions/runs/46902202260)
+| 仓库 | [`haha2345/fallout2-handheld`](https://github.com/haha2345/fallout2-handheld)（统一单仓库，`engine/` 为引擎子目录） |
+| 当前版本 | `v1.1.0`（`versionName=1.1.0`, `versionCode=10101000`；发版统一递增 `PATCH`） |
+| Release 产物 | `Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` + `.sha256`（[GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases)） |
+| Android variant | `release`, `arm64-v8a` |
+| 证书 SHA-256 | `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`（`CN=Fallout 2 Handheld`） |
+| CI / 发布工作流 | 仓库根目录 `.github/workflows/ci.yml` 与 `.github/workflows/android-release.yml` |
 
 ## 已验证
 
-- C++ CJK 编码、字体覆盖、字体包回退和游戏语言测试通过。
-- JVM 语言/更新兼容测试在 CI 通过。
-- Android `testDebugUnitTest` 在 CI 通过。
-- arm64 `assembleRelease` 在 CI 通过。
-- `apksigner verify` 通过，签名方案为 APK Signature Scheme v2。
-- APK 证书指纹与发布 workflow 的固定指纹一致。
-- Release 已发布，APK 与 `.sha256` 附件均存在。
-- 提供的简体归档识别为 `chs`，`data/Text/CHS`。
-- 提供的繁体归档识别为 `cht`，`master.dat` 内包含 `TEXT\CHT`。
-- 导入计划：简体 16,542 个文件，繁体 69 个文件。
+- CMake 全量 19 项 C++ 单元测试（`ce_unit_tests`，含 `message_dbcs_test`、`lan_save_transfer_test` 与 5 项 CJK/语言测试）在 Linux ASan/UBSan 下全部通过。
+- `tests/script_serialization_test.py` 序列化回归测试全部通过。
+- `os/web` Python 单元测试（含音频混音、帧率限制、触控中断）全部通过。
+- JVM 兼容测试（`GameLanguageTestMain`、`UpdateReleaseCompatibilityTestMain`）与 Android JUnit 单元测试通过。
+- 离线验收 `python -B tools/verify_release.py --require-sha256` 通过：APK Signature Scheme v2（`min-sdk 24`）与证书 SHA-256 指纹一致、ARM64 ELF64 `.so` 校验通过、内置 `MiSans-Medium.ttf`/`MiSansLatin-*.ttf`（0 NotoSans 残留）、三语 `ce.msg` 与 19 章攻略零缺字、`zz_hf162d_handheld_fix.dat` 跳转补丁与 7 个 GBK `.ini` 覆盖层全部通过。
+- Android 15 平板真机实测完成：HF 1.6.2D + 28 Mods 导入启动、MiSans 中文渲染、战斗辅助（走近攻击预演/纯移动撤销/VATS 靶框）、对话/背包/交易/装备预设、Pip-Boy 19 章攻略、局域网二维码传档及离线崩溃/诊断日志分享均已验证通过。
 
-## 尚待真实设备确认
+## 尚待真实设备继续验证
 
-CI 和本地测试不能证明以下项目：
-
-- 简体中文在实际手机上是否完全无问号、无乱码。
-- 繁体中文导入后是否不再闪退。
-- 所有原生 Activity 是否都随游戏语言显示简体或繁体。
-- 新签名 APK 在用户手机上是否可直接安装并覆盖后续同签名版本。
-- 音频、触控帧率、设备字形和厂商 ROM 特例。
-
-在用户完成手机测试前，本状态页不会把这些问题标记为“已解决”。
+- 带实体内置物理手柄的 5.5" 掌机真机深度体验（摇杆步链手感、`LB`/`RB` 切换、长按 `R3` 放大镜及马达震动反馈）。
+- 繁体中文（`cht`）压缩包在真实设备上的端到端导入与长流程回归。
 
 ## 真机失败时所需证据
 
@@ -47,13 +36,13 @@ CI 和本地测试不能证明以下项目：
 1. 失败发生在导入、首次启动、菜单还是读档。
 2. 失败步骤的截图或短视频。
 3. 设备型号、Android 版本和 CPU ABI。
-4. 安装目录顶层与 `TEXT`/`Text` 结构。
-5. `fallout2.cfg` 中 `[system] language` 的准确值。
-6. 干净复现后的 `adb logcat -d -v threadtime`。
+4. 通过 **设定 → 关于 → 分享诊断日志** 导出的 `diagnostic_*.log`（或 `/sdcard/Android/media/io.github.imbaner.fallout2ce/logs/` 下日志）。
+5. 安装目录顶层与 `TEXT`/`Text` 结构、`fallout2.cfg` 中 `[system] language` 准确值。
+6. 若连接电脑，干净复现后的 `adb logcat -d -v threadtime`。
 
 ## 本地维护边界
 
-- `dist/` 是可清理的本地 APK 副本；正式交付以 GitHub Release 为准。
-- `fallout2ce-dualscreen-chs/` 是独立仓库，不在本仓库提交。
-- `.android-signing/` 是 Git 忽略的签名材料，必须离线备份。
+- `dist/`、`out/`、`../audit_work/`、`../game_packages/` 与本地 `../releases/*.{apk,apk.sha256,dat}` 为本地可清理产物，严禁提交；正式交付以 GitHub Release 为准。
+- `fallout2ce-dualscreen-chs/`（如本地存在）是独立仓库，不在本仓库提交。
+- `engine/.android-signing/` 是 Git 忽略的签名材料，必须离线备份且严禁读取打印或提交。
 - 本机没有 Docker 时不能运行 `fix_formatting.sh --check`；该事实不应被隐藏。

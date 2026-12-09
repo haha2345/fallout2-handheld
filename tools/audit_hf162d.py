@@ -14,6 +14,7 @@ import json
 import os
 import re
 import struct
+import sys
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
@@ -161,19 +162,19 @@ SFALL_OPCODES: Dict[int, str] = {
     0x81AB: "set_perk_level_mod",
     0x81AC: "get_ini_setting",
     0x81AD: "get_shader_version",
-    0x81AE: "get_shader_texture",
+    0x81AE: "set_shader_mode",
     0x81AF: "get_game_mode",
-    0x81B0: "get_uptime",
-    0x81B1: "set_stat_max",
-    0x81B2: "set_stat_min",
-    0x81B3: "set_car_current_town",
-    0x81B4: "set_pc_stat_max",
-    0x81B5: "set_pc_stat_min",
-    0x81B6: "set_npc_stat_max",
-    0x81B7: "set_npc_stat_min",
-    0x81B8: "set_fake_perk",
-    0x81B9: "write_byte",
-    0x81BA: "write_short",
+    0x81B0: "force_graphics_refresh",
+    0x81B1: "get_shader_texture",
+    0x81B2: "set_shader_texture",
+    0x81B3: "get_uptime",
+    0x81B4: "set_stat_max",
+    0x81B5: "set_stat_min",
+    0x81B6: "set_car_current_town",
+    0x81B7: "set_pc_stat_max",
+    0x81B8: "set_pc_stat_min",
+    0x81B9: "set_npc_stat_max",
+    0x81BA: "set_npc_stat_min",
     0x81BB: "set_fake_perk",
     0x81BC: "set_fake_trait",
     0x81BD: "set_selectable_perk",
@@ -194,19 +195,19 @@ SFALL_OPCODES: Dict[int, str] = {
     0x81CC: "apply_heaveho_fix",
     0x81CD: "set_swiftlearner_mod",
     0x81CE: "set_hp_per_level_mod",
-    0x81CF: "write_int",
-    0x81D0: "write_string",
-    0x81D1: "call_offset_v0",
-    0x81D2: "call_offset_v1",
-    0x81D3: "call_offset_v2",
-    0x81D4: "call_offset_v3",
-    0x81D5: "call_offset_v4",
-    0x81D6: "show_iface_tag",
-    0x81D7: "hide_iface_tag",
-    0x81D8: "is_iface_tag_active",
-    0x81D9: "get_unspent_ap_bonus",
-    0x81DA: "set_unspent_ap_bonus",
-    0x81DB: "get_unspent_ap_perk_bonus",
+    0x81CF: "write_byte",
+    0x81D0: "write_short",
+    0x81D1: "write_int",
+    0x81D2: "call_offset_v0",
+    0x81D3: "call_offset_v1",
+    0x81D4: "call_offset_v2",
+    0x81D5: "call_offset_v3",
+    0x81D6: "call_offset_v4",
+    0x81D7: "call_offset_r0",
+    0x81D8: "call_offset_r1",
+    0x81D9: "call_offset_r2",
+    0x81DA: "call_offset_r3",
+    0x81DB: "call_offset_r4",
     0x81DC: "show_iface_tag",
     0x81DD: "hide_iface_tag",
     0x81DE: "is_iface_tag_active",
@@ -315,8 +316,8 @@ SFALL_OPCODES: Dict[int, str] = {
     0x8245: "get_available_skill_points",
     0x8246: "mod_skill_points_per_level",
     0x8247: "set_perk_freq",
-    0x8248: "get_last_attacker",
-    0x8249: "get_last_target",
+    0x8248: "get_last_target",
+    0x8249: "get_last_attacker",
     0x824A: "block_combat",
     0x824B: "tile_under_cursor",
     0x824C: "gdialog_get_barter_mod",
@@ -325,16 +326,13 @@ SFALL_OPCODES: Dict[int, str] = {
     0x824F: "strlen",
     0x8250: "sprintf",
     0x8251: "charcode",
-    0x8252: "floor2",
     0x8253: "typeof",
     0x8254: "save_array",
     0x8255: "load_array",
     0x8256: "array_key",
     0x8257: "arrayexpr",
-    0x8258: "reg_anim_animate_and_hide",
-    0x8259: "reg_anim_combat_check",
     0x825A: "reg_anim_destroy",
-    0x825B: "reg_anim_animate_and_move",
+    0x825B: "reg_anim_animate_and_hide",
     0x825C: "reg_anim_combat_check",
     0x825D: "reg_anim_light",
     0x825E: "reg_anim_change_fid",
@@ -347,9 +345,6 @@ SFALL_OPCODES: Dict[int, str] = {
     0x8265: "exponent",
     0x8266: "ceil",
     0x8267: "round",
-    0x8268: "div",
-    0x8269: "set_shader_mode",
-    0x826A: "get_game_mode",
     0x826B: "message_str_game",
     0x826C: "sneak_success",
     0x826D: "tile_light",
@@ -433,6 +428,7 @@ CE_UNSUPPORTED_OPCODES: Set[str] = {
     "read_byte", "read_short", "read_int", "read_string",
     "write_byte", "write_short", "write_int", "write_string",
     "call_offset_v0", "call_offset_v1", "call_offset_v2", "call_offset_v3", "call_offset_v4",
+    "call_offset_r0", "call_offset_r1", "call_offset_r2", "call_offset_r3", "call_offset_r4",
     "load_shader", "free_shader", "activate_shader", "deactivate_shader",
     "set_shader_int", "set_shader_float", "set_shader_vector", "set_shader_mode",
     "get_shader_version", "get_shader_texture", "set_shader_texture",
@@ -1474,14 +1470,18 @@ def run_audit() -> dict:
             s = line.strip()
             if not s or s.startswith(";") or s.startswith("#"):
                 continue
-            if s.startswith("["):
-                if not s.endswith("]"):
+            # Match engine/src/config.cc: strip inline ';' / '#' comments before section/key checks.
+            code = s.split(";", 1)[0].split("#", 1)[0].strip()
+            if not code:
+                continue
+            if code.startswith("["):
+                if not code.endswith("]"):
                     syntax_issues.append(f"L{ln_no}: Malformed section header: {s!r}")
                 else:
-                    if s.count("[") > 1 or s.count("]") > 1:
+                    if code.count("[") > 1 or code.count("]") > 1:
                         syntax_issues.append(f"L{ln_no}: Multiple brackets in section header: {s!r}")
-                    sections_seen[s[1:-1].strip()] += 1
-            elif "=" not in s:
+                    sections_seen[code[1:-1].strip()] += 1
+            elif "=" not in code:
                 syntax_issues.append(f"L{ln_no}: Non-comment line without '=': {s[:60]!r}")
         dup_secs = [k for k, c in sections_seen.items() if c > 1]
         if dup_secs:
@@ -1553,7 +1553,7 @@ def run_audit() -> dict:
     return report
 
 
-def encode_gbk_safe(text: str) -> bytes:
+def encode_gbk_safe(text: str, source_label: str = "") -> bytes:
     """Encode text as pure GBK without BOM, normalizing non-GBK punctuation/rare chars safely."""
     repl = {
         "\u2014": "—",
@@ -1567,13 +1567,21 @@ def encode_gbk_safe(text: str) -> bytes:
     for k, v in repl.items():
         text = text.replace(k, v)
     out_chars = []
+    replaced: List[str] = []
     for ch in text:
         try:
             ch.encode("gbk")
             out_chars.append(ch)
         except UnicodeEncodeError:
-            # Try common Traditional->Simplified or fallback ASCII/space
+            replaced.append(ch)
             out_chars.append("?")
+    if replaced:
+        sample = ", ".join(f"{c!r}(U+{ord(c):04X})" for c in dict.fromkeys(replaced))
+        label = source_label or "text"
+        print(
+            f"[WARN] encode_gbk_safe({label}): replaced {len(replaced)} non-GBK char(s) with '?': {sample}",
+            file=sys.stderr,
+        )
     return "".join(out_chars).encode("gbk")
 
 
@@ -1774,8 +1782,7 @@ def build_fix_dat_and_mods_order() -> dict:
             # Only emit into fix DAT if we actually fixed something or encoding needed conversion
             if actions or enc_iss or extra:
                 orig_rel = lyr.orig_path(mk)
-                # Normalize text\CHS\... to text\chs\... (DAT2 lookup is case-insensitive, lowercase is clean)
-                dat_payloads[orig_rel] = encode_gbk_safe(cleaned_txt)
+                dat_payloads[orig_rel] = encode_gbk_safe(cleaned_txt, source_label=orig_rel)
                 fix_log.append({
                     "file": orig_rel,
                     "source_layer": lyr.name,
@@ -1785,13 +1792,17 @@ def build_fix_dat_and_mods_order() -> dict:
                     "actions_sample": actions[:6],
                 })
 
+    missing_inis: List[str] = []
+
     # 2. Fix mods/npcarmor.ini (replace missing HFCABL 16777372 with hfcmbtb 16777376)
     npcarmor_p = resolve_source_file("mods/npcarmor.ini")
     if npcarmor_p.exists():
-        txt = npcarmor_p.read_text(encoding="gb18030", errors="replace")
+        _, txt, _ = detect_encoding_and_decode(npcarmor_p.read_bytes())
         new_txt = txt.replace("CombatMk3=16777372", "CombatMk3=16777376 ; [HF162D-Fix] HFCABL missing, fallback to hfcmbtb")
-        dat_payloads["mods\\npcarmor.ini"] = encode_gbk_safe(new_txt)
+        dat_payloads["mods\\npcarmor.ini"] = encode_gbk_safe(new_txt, source_label="mods\\npcarmor.ini")
         fix_log.append({"file": "mods\\npcarmor.ini", "actions_sample": ["Replaced missing HFCABL FID 16777372 -> 16777376 (hfcmbtb) on [7],[8],[9],[10],[14]"]})
+    else:
+        missing_inis.append("mods/npcarmor.ini")
 
     # 3. Fix mods/sfall-mods.ini (fix malformed section headers + UTF-8 -> GBK + Key=0 to avoid conflict with fo2tweaks highlighting)
     sfall_mods_p = resolve_source_file("mods/sfall-mods.ini")
@@ -1802,16 +1813,20 @@ def build_fix_dat_and_mods_order() -> dict:
         txt = re.sub(r"^Key=42\b", "Key=0 ; [HF162D-Fix] Disabled to avoid double-highlighting conflict with fo2tweaks", txt, flags=re.MULTILINE)
         txt = re.sub(r"^OutlineColorContainers=4\b", "OutlineColorContainers=32\r\nOutlineColorContainersEmpty=4", txt, flags=re.MULTILINE)
         txt = re.sub(r"^OutlineColorCorpses=4\b", "OutlineColorCorpses=32\r\nOutlineColorCorpsesEmpty=4", txt, flags=re.MULTILINE)
-        dat_payloads["mods\\sfall-mods.ini"] = encode_gbk_safe(txt)
+        dat_payloads["mods\\sfall-mods.ini"] = encode_gbk_safe(txt, source_label="mods\\sfall-mods.ini")
         fix_log.append({"file": "mods\\sfall-mods.ini", "actions_sample": ["Fixed section headers with ';'", "Converted UTF-8 -> GBK", "Set Highlighting Key=0", "Differentiated non-empty (32) vs empty (4) container/corpse outlines"]})
+    else:
+        missing_inis.append("mods/sfall-mods.ini")
 
     # 4. Fix mods/fo2tweaks.ini (disable CE-incompatible improved_grenades=0, convert UTF-8 -> GBK)
     fo2tw_p = resolve_source_file("mods/fo2tweaks.ini")
     if fo2tw_p.exists():
         _, txt, _ = detect_encoding_and_decode(fo2tw_p.read_bytes())
         txt = re.sub(r"^improved_grenades=1\b", "improved_grenades=0 ; [HF162D-Fix] Disabled HOOK_TARGETOBJECT/HOOK_ONEXPLOSION unsupported in CE", txt, flags=re.MULTILINE)
-        dat_payloads["mods\\fo2tweaks.ini"] = encode_gbk_safe(txt)
+        dat_payloads["mods\\fo2tweaks.ini"] = encode_gbk_safe(txt, source_label="mods\\fo2tweaks.ini")
         fix_log.append({"file": "mods\\fo2tweaks.ini", "actions_sample": ["Disabled improved_grenades=0 (CE unsupported hooks)", "Converted UTF-8 -> GBK"]})
+    else:
+        missing_inis.append("mods/fo2tweaks.ini")
 
     # 5. Convert UTF-8 INI files (ddraw.ini, rpu.ini, upu.ini, party_orders.ini) to clean GBK without BOM
     for rel, src in [
@@ -1822,22 +1837,48 @@ def build_fix_dat_and_mods_order() -> dict:
     ]:
         if src.exists():
             _, txt, _ = detect_encoding_and_decode(src.read_bytes())
-            dat_payloads[rel] = encode_gbk_safe(txt)
+            dat_payloads[rel] = encode_gbk_safe(txt, source_label=rel)
             fix_log.append({"file": rel, "actions_sample": ["Converted UTF-8 -> clean GBK (no BOM)"]})
+        else:
+            missing_inis.append(rel.replace("\\", "/"))
+
+    if missing_inis:
+        raise FileNotFoundError(
+            f"Missing required HF 1.6.2D INI file(s) under {HF162A_DIR}: {', '.join(missing_inis)}"
+        )
 
     # 6. Patch scripts\glochkzf.int (from rpu_chinese_simplified.dat) to prevent fatal startup exit on Fallout2-CE
-    if "scripts\\glochkzf.int" in rpu_chs_lyr.list_keys():
-        gk_bytes = bytearray(rpu_chs_lyr.read_bytes("scripts\\glochkzf.int"))
-        # Verify exact bytes at offset 340: c0 01 00 00 01 de 81 a3 (c001(478) + eax_available)
-        if gk_bytes[340:348] == bytes.fromhex("c001000001de81a3"):
-            # Replace eax_available (81 a3) with unconditional jump (80 04) to offset 478 (set_global_script_repeat(0))
-            gk_bytes[346:348] = bytes.fromhex("8004")
-            dat_payloads["scripts\\glochkzf.int"] = bytes(gk_bytes)
-            fix_log.append({
-                "file": "scripts\\glochkzf.int",
-                "source_layer": rpu_chs_lyr.name,
-                "actions_sample": ["Patched offset 346: eax_available (81a3) -> jmp (8004) to 478 (disables call_offset_v2/signal_close_game startup exit on CE)"],
-            })
+    if "scripts\\glochkzf.int" not in rpu_chs_lyr.list_keys():
+        raise RuntimeError(
+            "rpu_chinese_simplified.dat is missing scripts\\glochkzf.int; "
+            "cannot build CE startup-exit fix pack safely."
+        )
+    gk_bytes = bytearray(rpu_chs_lyr.read_bytes("scripts\\glochkzf.int"))
+    unpatched_sig = bytes.fromhex("c001000001de81a3")
+    patched_sig = bytes.fromhex("c001000001de8004")
+    # Verify exact bytes at offset 340: c0 01 00 00 01 de 81 a3 (c001(478) + eax_available)
+    if len(gk_bytes) >= 348 and gk_bytes[340:348] == unpatched_sig:
+        # Replace eax_available (81 a3) with unconditional jump (80 04) to offset 478 (set_global_script_repeat(0))
+        gk_bytes[346:348] = bytes.fromhex("8004")
+        dat_payloads["scripts\\glochkzf.int"] = bytes(gk_bytes)
+        fix_log.append({
+            "file": "scripts\\glochkzf.int",
+            "source_layer": rpu_chs_lyr.name,
+            "actions_sample": ["Patched offset 346: eax_available (81a3) -> jmp (8004) to 478 (disables call_offset_v2/signal_close_game startup exit on CE)"],
+        })
+    elif len(gk_bytes) >= 348 and gk_bytes[340:348] == patched_sig:
+        dat_payloads["scripts\\glochkzf.int"] = bytes(gk_bytes)
+        fix_log.append({
+            "file": "scripts\\glochkzf.int",
+            "source_layer": rpu_chs_lyr.name,
+            "actions_sample": ["Verified offset 340..348 already patched with jmp (c001000001de8004)"],
+        })
+    else:
+        actual_sig = gk_bytes[340:348].hex() if len(gk_bytes) >= 348 else f"<len={len(gk_bytes)}>"
+        raise RuntimeError(
+            "scripts\\glochkzf.int bytecode signature mismatch at [340:348]: "
+            f"expected {unpatched_sig.hex()} (unpatched) or {patched_sig.hex()} (patched), got {actual_sig}"
+        )
 
     fix_dat_path = RELEASES_DIR / "zz_hf162d_handheld_fix.dat"
     write_dat2(fix_dat_path, dat_payloads)
@@ -1969,6 +2010,8 @@ def main():
             f"[ERROR] Game directory not found: {HF162A_DIR}\n"
             "Pass --game-dir \"<path to your HF 1.6.2D Fallout 2 folder>\" --build-fix-only"
         )
+    if args.patch_dir is not None and not HF162D_DIR.is_dir():
+        raise SystemExit(f"[ERROR] Patch directory not found: {HF162D_DIR}")
 
     if not args.build_fix_only:
         rep = run_audit()

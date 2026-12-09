@@ -2,15 +2,26 @@
 
 ## 环境原则
 
-Android SDK/NDK、模拟器或 Android Studio 不是默认安装项。用户没有明确要求
-时，Android 构建交给 GitHub Actions；本机只运行已经具备依赖的测试。
+开发者在已安装 JDK 17、Android SDK、NDK `27.3.13750724` 与 CMake `3.22.1` 的本机上，可通过仓库根目录 `tools/build_apk.ps1` 本地构建 APK（见 [../../README.md](../../README.md)），也可交由根目录 `.github/workflows/{ci,android-release}.yml` 在 GitHub Actions 上执行。除非用户明确要求，Agent 不得在本机擅自安装 Android SDK/NDK、模拟器或 Android Studio，只运行当前已具备依赖的测试。
 
-快速 C++ 测试只需要支持 C++17 的编译器。Java 测试需要 JDK 17；Android
-打包还需要 Android SDK、NDK `27.3.13750724` 和 Java 17。
+快速 C++ 测试只需要支持 C++17 的编译器（完整 `ce_unit_tests` 需 CMake + Ninja + SDL2/zlib）。Java 测试需要 JDK 17；Android 打包还需要 Android SDK、NDK `27.3.13750724`、CMake `3.22.1` 和 Java 17。
 
 ## 快速测试
 
-### CJK 与语言
+### CMake 全量 19 项 C++ 单元测试（ASan + UBSan）
+
+在 `engine/` 目录下执行（包含 `message_dbcs_test`、`lan_save_transfer_test` 与 5 项 CJK/语言测试在内共 19 项）：
+
+```sh
+cmake -S . -B out/build/linux-asan -G Ninja -DFALLOUT_DIAGNOSTICS=ON \
+  -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+cmake --build out/build/linux-asan --target ce_unit_tests -j
+ctest --test-dir out/build/linux-asan --output-on-failure
+python3 tests/script_serialization_test.py
+```
+
+### 独立 CJK 与语言快测（无需 CMake）
 
 ```sh
 set -e
@@ -73,10 +84,17 @@ bash ./gradlew --no-daemon testDebugUnitTest
 
 ## Android 构建
 
-CI 使用的正式 arm64 命令：
+Windows 本地推荐在仓库根目录使用一键脚本并运行离线验签：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
+python -B tools\verify_release.py --require-sha256
+```
+
+CI（仓库根目录 `.github/workflows/android-release.yml`）使用的正式 arm64 命令：
 
 ```sh
-cd os/android
+cd engine/os/android
 ./gradlew assembleRelease \
   -PnativeBuildType=Release \
   -PabiFilters=arm64-v8a
@@ -85,15 +103,12 @@ cd os/android
 输出：
 
 ```text
-os/android/app/build/outputs/apk/release/app-release.apk
+engine/os/android/app/build/outputs/apk/release/app-release.apk
 ```
 
-Gradle 会优先读取 `os/android/release-keystore.properties`。本地私钥应放在
-仓库外，或使用被忽略的 `.android-signing/`，并通过 Gradle 属性指定。不要把
-密码写进仓库。
+Gradle 会优先读取 `-Pfallout2ce.releaseKeystoreProperties`，其次检查 `engine/os/android/release-keystore.properties` 与被忽略的 `engine/.android-signing/release-keystore.properties`（严禁把密钥或密码提交进仓库）。未配置签名时，`release` 构建默认报错拦截，仅当显式传入 `-Pfallout2ce.allowDebugReleaseSigning=true` 时才允许回退 debug 签名。
 
-`phone` variant 使用 Release 原生优化和带诊断的测试包名；发布使用
-`release` variant。
+`phone` variant 使用 Release 原生优化和 `.debug` 测试包名；正式发布使用 `release` variant。
 
 ## 桌面 C++ 构建
 
@@ -156,12 +171,12 @@ C++ 使用 clang-format 18，通过 Docker 包装：
 4. 扫描私钥、密码、本机绝对路径、个人文件名、日志和构建产物是否进入暂存区。
 5. 推送前确认没有修改 `dist/` 或独立双屏仓库。
 
-公开仓库提交前至少运行：
+公开仓库提交前至少在仓库根目录运行：
 
 ```sh
 git diff --cached --name-only
 git grep -nE '/Users/|/home/|BEGIN (OPENSSH|PRIVATE)|ghp_|github_pat_' -- \
-  ':!os/web/vendor'
+  ':!engine/os/web/vendor'
 ```
 
 匹配结果需要逐条判断；通用示例路径可以保留，真实用户名、游戏包名、设备日志、

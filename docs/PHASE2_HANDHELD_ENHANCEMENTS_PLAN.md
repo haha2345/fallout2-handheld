@@ -160,4 +160,4 @@
 3. **引擎编译与自动化回归**：
    - WSL2 `linux-asan`（开启 AddressSanitizer）完整编译零警告，且 `ctest` 全部测试套 100% 通过。
 4. **Android Release 打包与产物校验**：
-   - 运行 `tools/build_apk.ps1` 编译并签名 `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk`，更新 `.sha256` 校验文件，并通过 `python tools/verify_release.py` 全量校验。
+   - 运行 `tools/build_apk.ps1` 编译并签名 `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk`，更新 `.sha256` 校验文件，并通过 `python tools/verify_release.py` 全量校验。

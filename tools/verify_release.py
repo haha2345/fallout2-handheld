@@ -5,21 +5,25 @@ Verifies without a physical Android device:
   1. APK v1/v2/v3 signature via Android SDK apksigner.
   2. ARM64 ELF64 native shared libraries (libfallout2-ce.so, libfallout2-import.so).
   3. Bundled MiSans assets inside assets/ce.dat/fonts/cjk/ and absence of NotoSans*.
-  4. All ce.msg localization IDs (1300..1614) across english/chinese/cht and 100%
-     glyph coverage in MiSans-Medium.ttf via pure-Python TrueType cmap parsing,
-     plus the bundled 19-chapter UTF-8 walkthrough (handheld_guide.txt).
+  4. All ce.msg localization IDs across english/chinese/cht (bidirectional
+     parity, duplicate-ID detection, and 100% glyph coverage in
+     MiSans-Medium.ttf via pure-Python TrueType cmap parsing), plus the bundled
+     19-chapter UTF-8 walkthrough (handheld_guide.txt).
   5. Integrity of zz_hf162d_handheld_fix.dat (db.cc case-insensitive ASCII sort,
-     zlib decompression, zero signal_close_game opcode in glochkzf.int,
-     mods_order_handheld.txt load ordering including P0 mods, and physical GBK
-     .ini overlay in releases/handheld_overlay/).
+     zlib decompression, verified startup-exit jump patch at offset 340..348 in
+     glochkzf.int, mods_order_handheld.txt load ordering including P0 mods, and
+     physical GBK .ini + UTF-8 handheld_guide.txt overlay in
+     releases/handheld_overlay/).
 """
 
 from __future__ import annotations
 
 import argparse
 import glob
+import hashlib
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -30,6 +34,12 @@ from typing import Dict, Iterable, List, Set, Tuple
 
 
 MSG_LINE_RE = re.compile(r"\{(\d+)\}\{([^}]*)\}\{(.*?)\}", re.DOTALL)
+MSG_COMMENT_LINE_RE = re.compile(r"(?m)^[ \t]*#.*$")
+CERT_SHA256_RE = re.compile(r"(?im)^\s*Signer #1 certificate SHA-256 digest:\s*([0-9a-f:]+)\s*$")
+DEFAULT_RELEASE_CERT_SHA256 = "0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e"
+GLOCHKZF_PATCHED_BYTES = bytes.fromhex("c001000001de8004")
+# CJK-only Yes/No localization entries in ce.msg verified by chinese_ui_localization_test.cc.
+KNOWN_CJK_ONLY_CE_MSG_IDS = frozenset({1180, 1181})
 
 
 def parse_ttf_cmap(font_bytes: bytes) -> Set[int]:
@@ -101,40 +111,94 @@ def parse_ttf_cmap(font_bytes: bytes) -> Set[int]:
     return codepoints
 
 
-def parse_msg_entries(raw_bytes: bytes, encoding: str) -> Dict[int, str]:
-    """Parses Fallout 2 .msg text bytes using exact runtime encoding."""
+def parse_msg_entries(raw_bytes: bytes, encoding: str, label: str = "ce.msg") -> Dict[int, str]:
+    """Parses Fallout 2 .msg text bytes using exact runtime encoding, skipping '#' comments."""
     text = raw_bytes.decode(encoding, errors="strict")
+    uncommented = MSG_COMMENT_LINE_RE.sub("", text)
     entries: Dict[int, str] = {}
-    for m in MSG_LINE_RE.finditer(text):
-        entries[int(m.group(1))] = m.group(3)
+    duplicates: List[int] = []
+    for m in MSG_LINE_RE.finditer(uncommented):
+        msg_id = int(m.group(1))
+        if msg_id in entries:
+            duplicates.append(msg_id)
+        entries[msg_id] = m.group(3)
+    if duplicates:
+        raise AssertionError(f"{label} contains duplicate message IDs: {sorted(set(duplicates))[:10]}")
     return entries
 
 
+def _build_tools_version_key(path_str: str) -> Tuple[int, ...]:
+    parent_name = Path(path_str).parent.name
+    nums = [int(part) for part in re.findall(r"\d+", parent_name)]
+    return tuple(nums)
+
+
+def _normalize_sha256(digest: str) -> str:
+    return re.sub(r"[:\s]", "", digest).lower()
+
+
+def extract_signer_sha256(sig_out: str) -> str:
+    m = CERT_SHA256_RE.search(sig_out)
+    if not m:
+        raise AssertionError("apksigner output did not include 'Signer #1 certificate SHA-256 digest'")
+    return _normalize_sha256(m.group(1))
+
+
 def check_apk_signature(apk_path: Path, sdk_dir: Path | None) -> str:
-    """Runs apksigner verify --verbose against the release APK."""
+    """Runs apksigner verify --min-sdk-version 24 --verbose --print-certs against the APK."""
+    sdk_roots: List[Path] = []
+    if sdk_dir is not None:
+        sdk_roots.append(sdk_dir)
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        env_sdk = os.environ.get(env_key)
+        if env_sdk:
+            sdk_roots.append(Path(env_sdk))
+    if os.name == "nt":
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        if local_appdata:
+            sdk_roots.append(Path(local_appdata) / "Android" / "Sdk")
+
     candidates: List[str] = []
-    if sdk_dir is not None and (sdk_dir / "build-tools").is_dir():
-        candidates.extend(
-            sorted(glob.glob(str(sdk_dir / "build-tools" / "*" / "apksigner*")), reverse=True)
-        )
-    env_sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-    if env_sdk:
-        candidates.extend(
-            sorted(glob.glob(os.path.join(env_sdk, "build-tools", "*", "apksigner*")), reverse=True)
-        )
+    seen_roots: Set[Path] = set()
+    for root in sdk_roots:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            resolved = root
+        if resolved in seen_roots:
+            continue
+        seen_roots.add(resolved)
+        bt_dir = resolved / "build-tools"
+        if bt_dir.is_dir():
+            matched = glob.glob(str(bt_dir / "*" / "apksigner*"))
+            matched.sort(key=_build_tools_version_key, reverse=True)
+            candidates.extend(matched)
+
+    for cmd_name in (("apksigner.bat", "apksigner.exe", "apksigner") if os.name == "nt" else ("apksigner",)):
+        found = shutil.which(cmd_name)
+        if found:
+            candidates.append(found)
 
     apksigner = None
     for c in candidates:
-        if os.path.isfile(c) and (os.name != "nt" or c.lower().endswith(".bat")):
-            apksigner = c
-            break
-    if apksigner is None and candidates:
-        apksigner = candidates[0]
+        if not os.path.isfile(c):
+            continue
+        if os.name == "nt":
+            if c.lower().endswith((".bat", ".exe")):
+                apksigner = c
+                break
+        else:
+            if not c.lower().endswith((".bat", ".exe")) and os.access(c, os.X_OK):
+                apksigner = c
+                break
     if apksigner is None:
-        raise FileNotFoundError("Could not find apksigner under Android SDK build-tools")
+        raise FileNotFoundError(
+            "Could not find executable apksigner under --sdk-dir, ANDROID_HOME, "
+            "ANDROID_SDK_ROOT, LOCALAPPDATA\\Android\\Sdk, or PATH"
+        )
 
     proc = subprocess.run(
-        [apksigner, "verify", "--verbose", "--print-certs", str(apk_path)],
+        [apksigner, "verify", "--min-sdk-version", "24", "--verbose", "--print-certs", str(apk_path)],
         capture_output=True,
         text=True,
         check=False,
@@ -142,6 +206,33 @@ def check_apk_signature(apk_path: Path, sdk_dir: Path | None) -> str:
     if proc.returncode != 0:
         raise RuntimeError(f"apksigner failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
     return proc.stdout.strip()
+
+
+def verify_apk_sha256_sidecar(apk_path: Path, require_sidecar: bool) -> str | None:
+    """Verifies sibling <apk>.sha256 sidecar if present (or fails when required)."""
+    sidecar = Path(f"{apk_path}.sha256")
+    if not sidecar.is_file():
+        if require_sidecar:
+            raise AssertionError(f"Missing APK SHA-256 sidecar file: {sidecar}")
+        return None
+    lines = [ln.strip() for ln in sidecar.read_text(encoding="ascii").splitlines() if ln.strip()]
+    if not lines:
+        raise AssertionError(f"Empty APK SHA-256 sidecar file: {sidecar}")
+    m = re.match(r"^([0-9a-fA-F]{64})\s+\*?(.+)$", lines[0])
+    if not m:
+        raise AssertionError(f"Malformed APK SHA-256 sidecar entry in {sidecar}: {lines[0]!r}")
+    recorded_hash = m.group(1).lower()
+    recorded_name = m.group(2).strip()
+    if recorded_name != apk_path.name:
+        raise AssertionError(
+            f"APK SHA-256 sidecar filename mismatch: sidecar has {recorded_name!r}, APK is {apk_path.name!r}"
+        )
+    actual_hash = hashlib.sha256(apk_path.read_bytes()).hexdigest().lower()
+    if actual_hash != recorded_hash:
+        raise AssertionError(
+            f"APK SHA-256 mismatch against {sidecar.name}: actual={actual_hash}, recorded={recorded_hash}"
+        )
+    return actual_hash
 
 
 def verify_elf64_aarch64(elf_bytes: bytes, label: str) -> None:
@@ -213,13 +304,14 @@ def read_project_version(root_dir: Path) -> str:
     if not ver_file.is_file():
         raise AssertionError(f"Missing root VERSION file: {ver_file}")
     ver = ver_file.read_text(encoding="utf-8").strip()
-    if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-handheld\.[0-9]+)?$", ver):
-        raise AssertionError(f"Invalid VERSION format: {ver!r}")
+    if not re.match(r"^[0-9]+\.[0-9]+\.[0-9]+$", ver):
+        raise AssertionError(f"Invalid VERSION format (expected MAJOR.MINOR.PATCH): {ver!r}")
     engine_ver_file = root_dir / "engine" / "VERSION"
-    if engine_ver_file.is_file():
-        eng_ver = engine_ver_file.read_text(encoding="utf-8").strip()
-        if eng_ver != ver:
-            raise AssertionError(f"VERSION mismatch: root={ver!r} vs engine={eng_ver!r}")
+    if not engine_ver_file.is_file():
+        raise AssertionError(f"Missing engine VERSION file: {engine_ver_file}")
+    eng_ver = engine_ver_file.read_text(encoding="utf-8").strip()
+    if eng_ver != ver:
+        raise AssertionError(f"VERSION mismatch: root={ver!r} vs engine={eng_ver!r}")
     return ver
 
 
@@ -242,7 +334,31 @@ def main() -> int:
         type=Path,
         default=Path(__file__).resolve().parents[1] / "releases" / "mods_order_handheld.txt",
     )
+    parser.add_argument(
+        "--overlay-dir",
+        type=Path,
+        default=None,
+        help="Path to handheld_overlay directory (defaults to <fix-dat parent>/handheld_overlay)",
+    )
     parser.add_argument("--sdk-dir", type=Path, default=None)
+    parser.add_argument(
+        "--expected-cert-sha256",
+        default=None,
+        help=(
+            "Expected Signer #1 certificate SHA-256 hex digest "
+            f"(defaults to release cert {DEFAULT_RELEASE_CERT_SHA256}; pass '' or --skip-cert-pin to skip)"
+        ),
+    )
+    parser.add_argument(
+        "--skip-cert-pin",
+        action="store_true",
+        help="Explicitly skip Signer #1 certificate SHA-256 fingerprint pinning",
+    )
+    parser.add_argument(
+        "--require-sha256",
+        action="store_true",
+        help="Require sibling <apk>.sha256 sidecar file to exist and match",
+    )
     parser.add_argument(
         "--allow-debug-cert",
         action="store_true",
@@ -254,7 +370,7 @@ def main() -> int:
         print(f"[FAIL] Missing APK: {args.apk}", file=sys.stderr)
         return 1
 
-    # 1. APK signature
+    # 1. APK signature, certificate SHA-256 pin & sidecar checksum
     sig_out = check_apk_signature(args.apk, args.sdk_dir)
     if not args.allow_debug_cert and "CN=Android Debug" in sig_out:
         raise AssertionError(
@@ -262,10 +378,42 @@ def main() -> int:
             "Configure a persistent release keystore in engine/.android-signing/release-keystore.properties "
             "(or pass --allow-debug-cert for local debug builds)."
         )
-    sig_lines = [ln for ln in sig_out.splitlines() if "Verifies" in ln or "Verified using" in ln or "Signer #1 certificate" in ln]
-    print("[PASS] APK Signature Verified:")
-    for ln in sig_lines[:6]:
+    actual_cert_sha256 = extract_signer_sha256(sig_out)
+    pinned_cert: str | None
+    if args.skip_cert_pin or args.expected_cert_sha256 == "":
+        pinned_cert = None
+    elif args.expected_cert_sha256 is not None:
+        pinned_cert = _normalize_sha256(args.expected_cert_sha256)
+    elif args.allow_debug_cert:
+        pinned_cert = None
+    else:
+        pinned_cert = DEFAULT_RELEASE_CERT_SHA256
+
+    if pinned_cert is not None:
+        if not re.fullmatch(r"[0-9a-f]{64}", pinned_cert):
+            raise AssertionError(f"Invalid --expected-cert-sha256 digest: {args.expected_cert_sha256!r}")
+        if actual_cert_sha256 != pinned_cert:
+            raise AssertionError(
+                f"APK Signer #1 certificate SHA-256 mismatch: got {actual_cert_sha256}, expected {pinned_cert}"
+            )
+
+    sig_lines = [
+        ln
+        for ln in sig_out.splitlines()
+        if ln.strip() == "Verifies"
+        or "Verified using" in ln
+        or "Signer #1 certificate DN:" in ln
+        or "Signer #1 certificate SHA-256 digest:" in ln
+    ]
+    print("[PASS] APK Signature Verified (min-sdk 24):")
+    for ln in sig_lines:
         print(f"       {ln.strip()}")
+    if pinned_cert is not None:
+        print(f"[PASS] Signer #1 certificate SHA-256 pin matched: {actual_cert_sha256}")
+
+    sidecar_hash = verify_apk_sha256_sidecar(args.apk, args.require_sha256)
+    if sidecar_hash is not None:
+        print(f"[PASS] APK SHA-256 sidecar verified: {sidecar_hash}")
 
     with zipfile.ZipFile(args.apk, "r") as zf:
         names = set(zf.namelist())
@@ -306,7 +454,7 @@ def main() -> int:
             f"MiSansLatin-Medium={len(latin_cps)} glyphs, 0 NotoSans* files"
         )
 
-        # 4. ce.msg encoding, completeness (1300..1614), and 100% glyph coverage
+        # 4. ce.msg encoding, full bidirectional/duplicate-ID parity, and 100% glyph coverage
         lang_encodings = {
             "english": "cp1252",
             "chinese": "gb18030",
@@ -317,14 +465,28 @@ def main() -> int:
             msg_path = f"assets/ce.dat/text/{lang}/game/ce.msg"
             if msg_path not in names:
                 raise AssertionError(f"APK missing {msg_path}")
-            parsed_msgs[lang] = parse_msg_entries(zf.read(msg_path), enc)
+            parsed_msgs[lang] = parse_msg_entries(zf.read(msg_path), enc, label=msg_path)
 
-        eng_handheld_ids = {i for i in parsed_msgs["english"] if 1300 <= i <= 1614}
-        for lang in ("chinese", "cht"):
-            lang_handheld_ids = {i for i in parsed_msgs[lang] if 1300 <= i <= 1614}
-            missing_ids = sorted(eng_handheld_ids - lang_handheld_ids)
+        eng_ids = set(parsed_msgs["english"])
+        chs_ids = set(parsed_msgs["chinese"])
+        cht_ids = set(parsed_msgs["cht"])
+        if chs_ids != cht_ids:
+            raise AssertionError(
+                f"chinese/cht ce.msg ID mismatch: chs-only={sorted(chs_ids - cht_ids)[:10]}, "
+                f"cht-only={sorted(cht_ids - chs_ids)[:10]}"
+            )
+        for lang, lang_ids in (("chinese", chs_ids), ("cht", cht_ids)):
+            missing_ids = sorted(eng_ids - lang_ids)
             if missing_ids:
-                raise AssertionError(f"{lang}/game/ce.msg missing handheld IDs: {missing_ids}")
+                raise AssertionError(f"{lang}/game/ce.msg missing IDs present in english: {missing_ids[:20]}")
+            unexpected_extra = sorted((lang_ids - eng_ids) - KNOWN_CJK_ONLY_CE_MSG_IDS)
+            if unexpected_extra:
+                raise AssertionError(
+                    f"{lang}/game/ce.msg has unexpected extra IDs missing from english: {unexpected_extra[:20]}"
+                )
+
+        eng_handheld_ids = {i for i in eng_ids if i >= 1300}
+        known_extra = sorted((chs_ids - eng_ids) & KNOWN_CJK_ONLY_CE_MSG_IDS)
 
         missing_glyphs: List[Tuple[str, int, str]] = []
         for lang in ("chinese", "cht"):
@@ -338,9 +500,10 @@ def main() -> int:
 
         if missing_glyphs:
             raise AssertionError(f"Missing MiSans glyphs in ce.msg: {missing_glyphs[:10]}")
+        extra_note = f", CJK-only allowlisted IDs={known_extra}" if known_extra else ""
         print(
             f"[PASS] ce.msg verified across english/chinese/cht "
-            f"({len(eng_handheld_ids)} handheld IDs in 1300..1614, 0 missing glyphs)"
+            f"({len(eng_ids)} aligned IDs incl. {len(eng_handheld_ids)} >=1300{extra_note}, 0 duplicates, 0 missing glyphs)"
         )
 
         guide_asset = "assets/ce.dat/text/chinese/game/handheld_guide.txt"
@@ -353,9 +516,10 @@ def main() -> int:
         guide_missing = [ch for ch in guide_txt if ord(ch) >= 0x20 and ord(ch) not in supported_cps]
         if guide_missing:
             raise AssertionError(f"Bundled walkthrough has missing MiSans glyphs: {guide_missing[:10]}")
+        guide_norm = guide_txt.replace("\r\n", "\n")
         print(
             f"[PASS] Bundled walkthrough verified: {len(guide_chapters)} chapters, "
-            f"{len(guide_txt):,} chars, 0 missing glyphs"
+            f"{len(guide_norm):,} chars (LF-normalized), 0 missing glyphs"
         )
 
     # 5. DAT fix pack & mods_order verification
@@ -367,9 +531,14 @@ def main() -> int:
     glochkzf = entry_map.get("scripts\\glochkzf.int")
     if glochkzf is None:
         raise AssertionError("Fix DAT missing scripts\\glochkzf.int")
-    # Opcode 0x8127 = signal_close_game in sfall bytecode; ensure patched script removed it.
-    if b"\x81\x27" in glochkzf:
-        raise AssertionError("scripts\\glochkzf.int still contains signal_close_game opcode 0x8127")
+    # audit_hf162d.py patches offset 346..348 from eax_available (0x81a3) to unconditional jmp (0x8004)
+    # to offset 478 (0x01de), bypassing the call_offset_v2 + sfall_func0("signal_close_game") startup-exit branch.
+    if len(glochkzf) < 348 or glochkzf[340:348] != GLOCHKZF_PATCHED_BYTES:
+        actual_patch = glochkzf[340:348].hex() if len(glochkzf) >= 348 else f"<len={len(glochkzf)}>"
+        raise AssertionError(
+            "scripts\\glochkzf.int missing startup-exit jump patch at [340:348]: "
+            f"expected {GLOCHKZF_PATCHED_BYTES.hex()}, got {actual_patch}"
+        )
 
     dat_missing_glyphs: List[Tuple[str, str]] = []
     checked_dat_msgs = 0
@@ -394,6 +563,11 @@ def main() -> int:
         for ln in args.mods_order.read_text(encoding="utf-8").splitlines()
         if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith(";")
     ]
+    if not order_lines:
+        raise AssertionError(f"mods_order file contains no active mods: {args.mods_order}")
+    for req_th in ("talking_heads_audio.dat", "talking_heads.dat"):
+        if req_th not in order_lines:
+            raise AssertionError(f"mods_order_handheld.txt missing required Talking Heads entry: {req_th}")
     if order_lines.index("talking_heads_audio.dat") >= order_lines.index("talking_heads.dat"):
         raise AssertionError("mods_order_handheld.txt must load talking_heads.dat AFTER talking_heads_audio.dat")
     for required_p0 in ("wm_chs_v0.5.dat", "dogmet.dat", "z_up_video.dat", "d_car.dat"):
@@ -402,8 +576,8 @@ def main() -> int:
     if order_lines[-1] != "zz_hf162d_handheld_fix.dat":
         raise AssertionError(f"mods_order_handheld.txt must load zz_hf162d_handheld_fix.dat last, got {order_lines[-1]}")
 
-    # 6. Physical GBK INI overlay verification
-    overlay_dir = args.fix_dat.parent / "handheld_overlay"
+    # 6. Physical GBK INI & UTF-8 walkthrough overlay verification
+    overlay_dir = args.overlay_dir if args.overlay_dir is not None else (args.fix_dat.parent / "handheld_overlay")
     expected_inis = [
         "ddraw.ini",
         "mods/npcarmor.ini",
@@ -431,11 +605,33 @@ def main() -> int:
             if "[Highlighting] ;" not in ini_txt or "[CombatControl] ;" not in ini_txt:
                 raise AssertionError("Overlay sfall-mods.ini missing fixed ';' comment headers")
 
+    overlay_guide = overlay_dir / "handheld_guide.txt"
+    if not overlay_guide.is_file():
+        raise AssertionError(f"Missing overlay walkthrough file: {overlay_guide}")
+    raw_overlay_guide = overlay_guide.read_bytes()
+    if raw_overlay_guide.startswith(b"\xef\xbb\xbf"):
+        raise AssertionError(f"Overlay walkthrough has UTF-8 BOM: {overlay_guide}")
+    overlay_guide_txt = raw_overlay_guide.decode("utf-8", errors="strict")
+    overlay_chapters = [ln for ln in overlay_guide_txt.splitlines() if ln.startswith("# ")]
+    if len(overlay_chapters) < 19:
+        raise AssertionError(f"Overlay walkthrough has fewer than 19 chapters: {len(overlay_chapters)}")
+    overlay_missing = [ch for ch in overlay_guide_txt if ord(ch) >= 0x20 and ord(ch) not in supported_cps]
+    if overlay_missing:
+        raise AssertionError(f"Overlay walkthrough has missing MiSans glyphs: {overlay_missing[:10]}")
+    if overlay_guide_txt.replace("\r\n", "\n") != guide_norm:
+        raise AssertionError(
+            f"Overlay walkthrough {overlay_guide} does not match bundled {guide_asset} (ignoring CRLF/LF)"
+        )
+
     print(
         f"[PASS] DAT fix pack verified: {len(dat_entries)} sorted entries, zlib OK, "
-        f"glochkzf.int safe, {checked_dat_msgs} CHS .msg verified (0 missing MiSans glyphs), mods_order valid (incl. P0 mods)"
+        f"glochkzf.int jump patch [340:348]={GLOCHKZF_PATCHED_BYTES.hex()} OK, "
+        f"{checked_dat_msgs} CHS .msg verified (0 missing MiSans glyphs), mods_order valid (incl. P0 mods)"
     )
-    print(f"[PASS] Physical GBK INI overlay verified: {len(expected_inis)} files in {overlay_dir}")
+    print(
+        f"[PASS] Physical overlay verified: {len(expected_inis)} GBK INIs + "
+        f"handheld_guide.txt ({len(overlay_chapters)} chapters, synced with ce.dat) in {overlay_dir}"
+    )
     print(f"[PASS] Release APK size: {args.apk.stat().st_size:,} bytes ({args.apk.stat().st_size / (1024 * 1024):.2f} MiB)")
     return 0
 

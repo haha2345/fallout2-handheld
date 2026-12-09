@@ -1,0 +1,135 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cpp-tests:
+    name: C++ & Web Unit Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            libsdl2-dev \
+            zlib1g-dev \
+            python3
+
+      - name: Configure and build engine unit tests (ASan + UBSan)
+        run: |
+          cmake -S engine -B build/ci-tests -G Ninja \
+            -DFALLOUT_VENDORED=OFF \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+          cmake --build build/ci-tests --target ce_unit_tests -j"$(nproc)"
+
+      - name: Run CMake unit tests
+        run: ctest --test-dir build/ci-tests --output-on-failure
+
+      - name: Run script serialization regression test
+        working-directory: engine
+        run: python3 tests/script_serialization_test.py
+
+      - name: Run web/native Python unit tests
+        working-directory: engine
+        run: python3 -B -m unittest discover -s os/web -p 'test_*.py' -v
+
+  android-jvm-tests:
+    name: Android JVM Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK Platform 35 is installed
+        run: |
+          set -euo pipefail
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "${SDKMANAGER}" --licenses >/dev/null
+          "${SDKMANAGER}" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Gradle debug unit tests
+        working-directory: engine/os/android
+        run: bash ./gradlew --no-daemon testDebugUnitTest -PEXCLUDE_NATIVE_LIBS=true
+
+      - name: Run standalone Android JVM compatibility tests
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/android-game-language-test /tmp/android-update-test
+          javac -encoding UTF-8 -d /tmp/android-game-language-test \
+            -sourcepath engine/os/android/app/src/main/java \
+            engine/tests/android/GameLanguageTestMain.java
+          java -cp /tmp/android-game-language-test \
+            com.alexbatalov.fallout2ce.GameLanguageTestMain
+
+          javac -encoding UTF-8 -d /tmp/android-update-test \
+            -sourcepath engine/os/android/app/src/main/java \
+            engine/tests/android/UpdateReleaseCompatibilityTestMain.java
+          java -cp /tmp/android-update-test \
+            com.alexbatalov.fallout2ce.UpdateReleaseCompatibilityTestMain
+
+  tools-check:
+    name: Tools & Version Hygiene
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check VERSION consistency and tools Python syntax
+        run: |
+          python3 -B - <<'PY'
+          import ast
+          import pathlib
+          import py_compile
+          import re
+          import tempfile
+
+          root_ver = pathlib.Path("VERSION").read_text(encoding="utf-8").strip()
+          engine_ver = pathlib.Path("engine/VERSION").read_text(encoding="utf-8").strip()
+          if root_ver != engine_ver:
+              raise SystemExit(f"VERSION mismatch: root={root_ver!r}, engine={engine_ver!r}")
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", root_ver):
+              raise SystemExit(f"Invalid VERSION {root_ver!r}: expected strict MAJOR.MINOR.PATCH")
+          print(f"VERSION check OK: {root_ver}")
+
+          py_files = sorted(pathlib.Path("tools").glob("*.py"))
+          if not py_files:
+              raise SystemExit("No Python files found under tools/")
+          with tempfile.TemporaryDirectory() as tmp:
+              for path in py_files:
+                  src = path.read_text(encoding="utf-8")
+                  ast.parse(src, filename=str(path))
+                  cfile = pathlib.Path(tmp) / f"{path.stem}.pyc"
+                  py_compile.compile(str(path), cfile=str(cfile), doraise=True)
+                  print(f"Python syntax OK: {path}")
+          PY
+
+      - name: Smoke check release verifier CLI
+        run: python3 -B tools/verify_release.py --help >/dev/null

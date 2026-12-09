@@ -1,10 +1,10 @@
-# Fallout 2 CE Mobile (F2 Touch, неофициальная)
+# Движок Fallout 2 Handheld (`engine/`, на базе Fallout 2 CE Mobile)
 
-[English version](README.md)
+[English version](README.md) · [Основное руководство (中文)](../README.md)
 
-**Сенсорный порт для вашей копии Fallout 2.** Все экраны игры переделаны под пальцы: без курсора, ничего не нужно переключать. Приложение для Android и веб-приложение для iPhone и iPad, которое ставится на экран «Домой» и работает без интернета. Телефоны и планшеты, альбомная ориентация. Основан на [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce). Бесплатно. **Бета.**
+**Подкаталог движка C++/Android единого репозитория [Fallout 2 Handheld](https://github.com/haha2345/fallout2-handheld)** (`v1.1.0`), оптимизированный для портативных консолей Android 5.5" 1080p с физическим геймпадом и планшетов Android (с полной адаптацией **HF 1.6.2D**). Основан на [Fallout 2: Community Engine](https://github.com/fallout2-ce/fallout2-ce) и мобильном порте `fallout2-ce-mobile`. Бесплатно.
 
-**[Android: скачать APK](https://github.com/imbaner/fallout2-ce-mobile/releases/latest)** · **[iPhone и iPad: play.f2touch.com](https://play.f2touch.com)** · [Telegram](https://t.me/imbaner) · [YouTube](https://www.youtube.com/@imbaner_dev) · [Сообщить об ошибке](https://github.com/imbaner/fallout2-ce-mobile/issues)
+**[Android: скачать APK](https://github.com/haha2345/fallout2-handheld/releases/latest)** · **[Руководство репозитория](../README.md)** · **[Сообщить об ошибке](https://github.com/haha2345/fallout2-handheld/issues)**
 
 Это **неофициальная любительская изменённая версия** Fallout 2 CE. Она не связана с Microsoft, Bethesda Softworks, ZeniMax Media и Interplay и не одобрена ими. Fallout — товарный знак его владельцев. В приложении **нет данных игры**: нужна ваша собственная копия Fallout 2 ([GOG](https://www.gog.com/game/fallout_2), [Steam](https://store.steampowered.com/app/38410), [Epic Games](https://store.epicgames.com/p/fallout-2)).
 
@@ -24,17 +24,18 @@
 - **Сохранения.** Список по времени создания, быстрые сохранения никогда не затирают обычные (их число — настройка), «Продолжить» в главном меню, восстановление прерванной записи, отметки сохранений, сделанных с другими файлами игры или модами.
 - **Приложение Android.** Файлы игры импортируются из папки или любого архива (.zip, .7z, .rar, .tar…), скопированных с компьютера, вместе с RPU, другими модами и сохранениями; «Заменить игру» для новых сборок и обновления модов; экспорт и импорт сохранений; проверенные обновления из GitHub Releases.
 - **Веб-приложение** (iPhone, iPad, браузеры на Android): тот же движок и тот же сенсорный интерфейс в браузере. Ставится на экран «Домой», работает без интернета, хранит игру и сохранения в хранилище браузера, обновляется с сайта.
-- **Собственные улучшения порта** включаются в настройках (`[enhancements]` в `fallout2.cfg`; на Android — в собственном файле настроек приложения, общем для всех его игр).
+- **Геймпад и функции портативных консолей.** Нативная двухканальная поддержка `SDL_GameController` + Android KeyCode с переключением раскладок Xbox/Switch (`ABXY` ↔ `BAYX`), виброоткликом, визуальным переназначением кнопок, мгновенным автопереключением геймпад/сенсор, встроенными шрифтами `MiSans` / `MiSansLatin`, тактическими улучшениями, беспроводной передачей сохранений по QR-коду в LAN и офлайн-журналами диагностики.
+- **Собственные улучшения порта** включаются в настройках (`[enhancements]` и `[handheld]` в `fallout2.cfg`; на Android — в собственном файле настроек приложения, общем для всех его игр).
 
 Полный список изменений — история git поверх оригинала.
 
 ## Установка на Android
 
-1. Скачайте APK в [Releases](https://github.com/imbaner/fallout2-ce-mobile/releases/latest) и установите: `-arm64.apk`, а для старых 32-битных телефонов `-armv7.apk`. Android 7.0 и новее.
-2. Скопируйте папку Fallout 2 с компьютера на телефон: как есть или одним архивом (по кабелю, через облачный диск, мессенджер). Установленные моды (например, [RPU](https://github.com/BGforgeNet/Fallout2_Restoration_Project)) и сохранения перенесутся вместе с ней.
+1. Скачайте `Fallout2-Handheld-HF162D-v<ver>-arm64.apk` в [Releases](https://github.com/haha2345/fallout2-handheld/releases/latest) и установите. Android 7.0 и новее.
+2. Скопируйте папку Fallout 2 / HF 1.6.2D с компьютера на устройство: как есть или одним архивом (по кабелю, через облачный диск, мессенджер). Установленные моды (например, [RPU](https://github.com/BGforgeNet/Fallout2_Restoration_Project)) и сохранения перенесутся вместе с ней; инструкция по патчу HF 1.6.2D — в [корневом README](../README.md).
 3. Запустите приложение и выберите эту папку или архив.
 
-Проверено на Redmi 15C (Android 16); игроки запускают и на планшетах (Alldocube). Новые версии ставятся поверх старых, игра и сохранения остаются.
+Проверено на планшетах Android 15. Новые версии с тем же ключом подписи ставятся поверх старых, игра и сохранения остаются.
 
 ## Игра на iPhone и iPad (веб-приложение)
 
@@ -48,7 +49,7 @@
 
 ## Какая игра подойдёт
 
-Обычный Fallout 2 из GOG, Steam или Epic, с модами и без. Язык игры берётся из её собственных файлов, включая старые переводы; если ваша копия не работает, напишите в [Issues](https://github.com/imbaner/fallout2-ce-mobile/issues).
+Обычный Fallout 2 из GOG, Steam или Epic, с модами и без. Язык игры берётся из её собственных файлов, включая старые переводы; если ваша копия не работает, напишите в [Issues](https://github.com/haha2345/fallout2-handheld/issues).
 
 **Рекомендуемый набор: Fallout 2 + [Restoration Project (RPU)](https://github.com/BGforgeNet/Fallout2_Restoration_Project) 2.4.34.** Порт играется и проверяется именно с ним. RPU опирается на sfall, который этот движок воспроизводит: Fallout 2: Community Engine — продолжение оригинального Fallout 2 Community Edition. Установите RPU в папку игры на компьютере, затем скопируйте папку (Android) или её .zip (веб).
 
@@ -82,32 +83,29 @@
 - Только альбомная ориентация, портретная в планах.
 - iPhone и iPad: только веб-приложение (не App Store); игра загружается в него одним .zip.
 - Большие моды: поддержка ранняя, не гарантирована.
-- Геймпады пока не поддерживаются.
-- Сделано для телефонов и планшетов; сборки для компьютеров сохраняют исходные окна CE (`[touch] mobile_ui=0`) и не главная цель форка.
+- Сделано для портативных консолей Android, телефонов и планшетов; сборки для компьютеров сохраняют исходные окна CE (`[touch] mobile_ui=0`) и не главная цель форка.
 - Моды со своими окнами скриптов не поддержаны сенсорным интерфейсом (популярные их не используют).
 
-## Новости и поддержка
+## Поддержка и ссылки апстрима
 
-- [Telegram](https://t.me/imbaner): новости разработки.
-- [YouTube](https://www.youtube.com/@imbaner_dev): видео и инструкции по установке.
-- [Issues](https://github.com/imbaner/fallout2-ce-mobile/issues): ошибки и пожелания. Укажите устройство, версию приложения и игру или мод.
-- [Boosty](https://boosty.to/imbaner): необязательная благодарность. Всё остаётся бесплатным; благодарность не даёт ранних сборок, функций или приоритета.
+- [Issues (Fallout 2 Handheld)](https://github.com/haha2345/fallout2-handheld/issues): ошибки и пожелания (прикладывайте экспортированный `diagnostic_*.log` из «Настройки → О программе»).
+- Апстрим F2 Touch (`imbaner/fallout2-ce-mobile`): [Telegram](https://t.me/imbaner) · [YouTube](https://www.youtube.com/@imbaner_dev) · [Issues](https://github.com/imbaner/fallout2-ce-mobile/issues)
 
 ## Сборка
 
-Android: JDK 17, Android SDK с NDK 27.3.13750724.
+Android: JDK 17, Android SDK с NDK 27.3.13750724, CMake 3.22.1. Рекомендуемый сценарий сборки из корня репозитория — `tools/build_apk.ps1` и `tools/verify_release.py` (см. [корневой README](../README.md)), либо напрямую через Gradle:
 
 ```
-cd os/android
+cd engine/os/android
 ./gradlew assembleRelease -PabiFilters=arm64-v8a
 ```
 
-Релизная сборка подписывается вашим ключом: свойство Gradle `fallout2ce.releaseKeystoreProperties` указывает на файл с `storeFile`, `storePassword`, `keyAlias`, `keyPassword` (никогда не кладите его в репозиторий). Сборки для компьютеров — как в оригинале (CMake).
+Релизная сборка подписывается постоянным ключом (`fallout2ce.releaseKeystoreProperties` или `engine/.android-signing/release-keystore.properties`, никогда не кладите его в репозиторий; без ключа релизная сборка не откатывается молча к debug-подписи, если явно не передано `-Pfallout2ce.allowDebugReleaseSigning=true`). Официальные релизы собираются корневым workflow `.github/workflows/android-release.yml` по тегам `vMAJOR.MINOR.PATCH` с проверкой отпечатка сертификата SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`. Сборки для компьютеров — как в оригинале (CMake).
 
 Веб: [инструкция веб-сборки](os/web/README.md) описывает создание полного статического приложения и локальную проверку с RPU.
 
 ## Лицензия
 
-Движок — под [Sustainable Use License](LICENSE.md), как и оригинал: распространение только бесплатное и некоммерческое, с сохранением лицензии и уведомлений. Сторонние компоненты: SDL 2, zlib, LodePNG (лицензия zlib), libarchive (BSD), liblzma из XZ Utils (0BSD), stb (MIT / общественное достояние), fpattern, шрифты Fallout Classic Dialog (MIT) и PT Mono (SIL OFL 1.1); веб-приложение также использует zip.js (BSD-3-Clause). Приложение показывает их все в «Настройки → О программе».
+Движок — под [Sustainable Use License](LICENSE.md), как и оригинал: распространение только бесплатное и некоммерческое, с сохранением лицензии и уведомлений. Сторонние компоненты: SDL 2, zlib, LodePNG (лицензия zlib), libarchive (BSD), liblzma из XZ Utils (0BSD), stb (MIT / общественное достояние), fpattern, шрифты Xiaomi MiSans / MiSans Latin (`files/ce.dat/fonts/cjk/MiSans-LICENSE.txt`), Fallout Classic Dialog (MIT) и PT Mono (SIL OFL 1.1); веб-приложение также использует zip.js (BSD-3-Clause). Приложение показывает их все в «Настройки → О программе».
 
-Благодарности: Александру Баталову и участникам Fallout 2 CE — за движок; авторам sfall, RPU и Inventory Filter — их возможности сделаны здесь заново по поведению, без заимствования кода.
+Благодарности: Александру Баталову и участникам Fallout 2 CE — за движок; авторам `imbaner/fallout2-ce-mobile` и китайского мобильного порта; авторам sfall, RPU и Inventory Filter — их возможности сделаны здесь заново по поведению, без заимствования кода.

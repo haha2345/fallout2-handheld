@@ -1,9 +1,55 @@
+# Local audit scratch & game data packages
 audit_work/
+game_packages/
+/dist/
+/out/
+
+# Built release binaries & archives
 releases/*.apk
 releases/*.apk.sha256
 releases/*.dat
 releases/*.7z
-game_packages/
+releases/*.zip
+releases/*.rar
+
+# Signing material, credentials & local properties (never commit)
+.android-signing/
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pem
+*release-keystore*.properties
+*debug-keystore*.properties
+local.properties
+.env
+.env.*
+
+# Device logs, local saves & temporary artifacts
+*.log
+fallout-logcat*.txt
+logcat*.txt
+*.sav
+SAVE.DAT
+save.dat
+
+# Personal AI configs & private notes
+.claude
+.cursor
+.codex
+.gemini
+.agents
+.windsurf
+.opencode
+.continue/
+.aider*
+CLAUDE.md
+GEMINI.md
+.mcp.json
+opencode.json
+docs-private/
+
+# Python & OS metadata
 __pycache__/
 *.pyc
 .DS_Store
