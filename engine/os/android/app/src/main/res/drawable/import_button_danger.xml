@@ -8,6 +8,13 @@
             <corners android:radius="6dp" />
         </shape>
     </item>
+    <item android:state_focused="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/import_danger_pressed" />
+            <stroke android:width="2dp" android:color="@color/import_danger_text" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
     <item>
         <shape android:shape="rectangle">
             <solid android:color="@color/import_danger" />

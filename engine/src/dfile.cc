@@ -943,7 +943,21 @@ static bool dbaseParseZip(DBase* dbase, FILE* stream, int& errorFlags)
 // 0x4E5D9C dfile_fopen_helper
 static DFile* dfileOpenInternal(DBase* dbase, const char* filePath, const char* mode, DFile* dfile)
 {
-    DBaseEntry* entry = (DBaseEntry*)bsearch(filePath, dbase->entries, dbase->entriesLength, sizeof(*dbase->entries), dbaseFindEntryByFilePath);
+    char normalizedPath[COMPAT_MAX_PATH];
+    const char* lookupPath = filePath;
+    if (filePath != nullptr && strchr(filePath, '/') != nullptr) {
+        int written = snprintf(normalizedPath, sizeof(normalizedPath), "%s", filePath);
+        if (written >= 0 && static_cast<size_t>(written) < sizeof(normalizedPath)) {
+            for (char* p = normalizedPath; *p != '\0'; p++) {
+                if (*p == '/') {
+                    *p = '\\';
+                }
+            }
+            lookupPath = normalizedPath;
+        }
+    }
+
+    DBaseEntry* entry = (DBaseEntry*)bsearch(lookupPath, dbase->entries, dbase->entriesLength, sizeof(*dbase->entries), dbaseFindEntryByFilePath);
     if (entry == nullptr) {
         goto err;
     }

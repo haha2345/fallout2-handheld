@@ -165,12 +165,12 @@ int textFontLoad(int font)
     char path[COMPAT_MAX_PATH];
 
     // Try set language path first
-    snprintf(path, sizeof(path), "text/%s/font%d.fon", settings.system.language.c_str(), font);
+    snprintf(path, sizeof(path), "text\\%s\\font%d.fon", settings.system.language.c_str(), font);
     stream = fileOpen(path, "rb");
 
     // Fallback to English if needed
     if (stream == nullptr && compat_stricmp(settings.system.language.c_str(), ENGLISH) != 0) {
-        snprintf(path, sizeof(path), "text/%s/font%d.fon", ENGLISH, font);
+        snprintf(path, sizeof(path), "text\\%s\\font%d.fon", ENGLISH, font);
         stream = fileOpen(path, "rb");
     }
 

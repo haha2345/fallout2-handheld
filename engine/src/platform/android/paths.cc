@@ -185,8 +185,20 @@ const std::string& androidGameDataFolder()
 std::string androidAppFile(const char* name)
 {
     const char* folder = SDL_AndroidGetExternalStoragePath();
-    if (folder == nullptr) {
+    if (folder == nullptr || folder[0] == '\0') {
+        folder = SDL_AndroidGetInternalStoragePath();
+    }
+    if (folder == nullptr || folder[0] == '\0') {
         return name;
+    }
+    return std::string(folder) + "/" + name;
+}
+
+std::string androidInternalAppFile(const char* name)
+{
+    const char* folder = SDL_AndroidGetInternalStoragePath();
+    if (folder == nullptr || folder[0] == '\0') {
+        return std::string();
     }
     return std::string(folder) + "/" + name;
 }

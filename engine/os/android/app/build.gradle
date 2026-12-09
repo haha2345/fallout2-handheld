@@ -330,6 +330,8 @@ android {
             tasks["merge${variantCap}Assets"]
                 .dependsOn(syncCheckTaskName)
         }
+        tasks["merge${variantCap}Assets"]
+            .dependsOn('bundleCeDat')
     }
 
     if (!project.hasProperty('EXCLUDE_NATIVE_LIBS')) {

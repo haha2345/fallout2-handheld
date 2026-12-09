@@ -1,3 +1,54 @@
+# Re-run CMake configure automatically whenever HEAD, the active branch ref, or
+# packed-refs change so generated/platform/git_version.h never embeds a stale hash.
+execute_process(
+    COMMAND git rev-parse --git-path HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE _GIT_HEAD_PATH
+    ERROR_QUIET
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+)
+if(_GIT_HEAD_PATH)
+    get_filename_component(_GIT_HEAD_ABS "${_GIT_HEAD_PATH}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+    if(EXISTS "${_GIT_HEAD_ABS}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_GIT_HEAD_ABS}")
+    endif()
+    execute_process(
+        COMMAND git rev-parse --symbolic-full-name HEAD
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE _GIT_SYM_REF
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(_GIT_SYM_REF AND NOT _GIT_SYM_REF STREQUAL "HEAD")
+        execute_process(
+            COMMAND git rev-parse --git-path "${_GIT_SYM_REF}"
+            WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+            OUTPUT_VARIABLE _GIT_REF_PATH
+            ERROR_QUIET
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
+        if(_GIT_REF_PATH)
+            get_filename_component(_GIT_REF_ABS "${_GIT_REF_PATH}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+            if(EXISTS "${_GIT_REF_ABS}")
+                set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_GIT_REF_ABS}")
+            endif()
+        endif()
+    endif()
+    execute_process(
+        COMMAND git rev-parse --git-path packed-refs
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        OUTPUT_VARIABLE _GIT_PACKED_REFS
+        ERROR_QUIET
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+    )
+    if(_GIT_PACKED_REFS)
+        get_filename_component(_GIT_PACKED_REFS_ABS "${_GIT_PACKED_REFS}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
+        if(EXISTS "${_GIT_PACKED_REFS_ABS}")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_GIT_PACKED_REFS_ABS}")
+        endif()
+    endif()
+endif()
+
 # Get author name
 execute_process(
     COMMAND git log -1 --pretty=format:%an

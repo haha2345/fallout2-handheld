@@ -15,9 +15,14 @@ const std::string& androidGameFolder();
 // (save_records.h, save_compatibility.h).
 const std::string& androidGameDataFolder();
 
-// [name] in the app's own folder, shared by all its games: the engine's data
-// (ce.dat) and the marks of a run (error_report.h).
+// [name] in the app's own external folder, shared by all its games: the marks
+// of a run (error_report.h, game_card.cc) and legacy external ce.dat fallback.
 std::string androidAppFile(const char* name);
+
+// [name] in the app's private internal storage (`getFilesDir()`, pure ext4/f2fs
+// without Android Scoped Storage FUSE), used as the primary location for bundled
+// read-only engine assets such as `ce.dat`.
+std::string androidInternalAppFile(const char* name);
 
 // Private offline log folder (`getExternalFilesDir/logs`) and user-visible log
 // mirror (`getExternalMediaDirs/logs`), or empty if unavailable.

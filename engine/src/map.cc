@@ -829,7 +829,11 @@ const char* mapBuildDataSavePath(const char* relativePath)
     // Ensure the directory portion exists.
     char dir[COMPAT_MAX_PATH];
     snprintf(dir, sizeof(dir), "%s", path);
-    char* separator = strrchr(dir, '\\');
+    char* backSep = strrchr(dir, '\\');
+    char* fwdSep = strrchr(dir, '/');
+    char* separator = (backSep != nullptr && fwdSep != nullptr)
+        ? (backSep > fwdSep ? backSep : fwdSep)
+        : (backSep != nullptr ? backSep : fwdSep);
     if (separator != nullptr) {
         *separator = '\0';
         compat_mkdir_recursive(dir);

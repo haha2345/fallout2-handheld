@@ -169,12 +169,12 @@ static int interfaceFontLoad(int font_index)
     File* stream = nullptr;
 
     // Try set language path first
-    snprintf(path, sizeof(path), "text/%s/font%d.aaf", settings.system.language.c_str(), font_index);
+    snprintf(path, sizeof(path), "text\\%s\\font%d.aaf", settings.system.language.c_str(), font_index);
     stream = fileOpen(path, "rb");
 
     // Fallback to English if needed
     if (stream == nullptr && compat_stricmp(settings.system.language.c_str(), ENGLISH) != 0) {
-        snprintf(path, sizeof(path), "text/%s/font%d.aaf", ENGLISH, font_index);
+        snprintf(path, sizeof(path), "text\\%s\\font%d.aaf", ENGLISH, font_index);
         stream = fileOpen(path, "rb");
     }
 

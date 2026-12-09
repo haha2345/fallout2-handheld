@@ -223,9 +223,10 @@ namespace {
         if (chsActive) {
             int size = 0;
             const unsigned char* data = chsFontData(&size);
-            if (data != nullptr && size > 0) {
+            if (data != nullptr && size > 12) {
                 gCjkFont.data.assign(data, data + size);
-                if (stbtt_InitFont(&gCjkFont.info, gCjkFont.data.data(), stbtt_GetFontOffsetForIndex(gCjkFont.data.data(), 0))) {
+                int fontOffset = stbtt_GetFontOffsetForIndex(gCjkFont.data.data(), 0);
+                if (fontOffset >= 0 && stbtt_InitFont(&gCjkFont.info, gCjkFont.data.data(), fontOffset)) {
                     gCjkFont.loaded = true;
                     gCjkFont.failed = false;
                     return &gCjkFont;
@@ -252,7 +253,10 @@ namespace {
         size_t read = fileRead(gCjkFont.data.data(), 1, static_cast<size_t>(size), stream);
         fileClose(stream);
 
-        if (static_cast<int>(read) != size || !stbtt_InitFont(&gCjkFont.info, gCjkFont.data.data(), stbtt_GetFontOffsetForIndex(gCjkFont.data.data(), 0))) {
+        int cjkFontOffset = (static_cast<int>(read) == size && size > 12)
+            ? stbtt_GetFontOffsetForIndex(gCjkFont.data.data(), 0)
+            : -1;
+        if (cjkFontOffset < 0 || !stbtt_InitFont(&gCjkFont.info, gCjkFont.data.data(), cjkFontOffset)) {
             debugPrint("MUI: can't read CJK font %s\n", kFallbackCjkFontPath);
             gCjkFont.data.clear();
             gCjkFont.failed = true;
@@ -293,7 +297,10 @@ namespace {
         size_t read = fileRead(font.data.data(), 1, static_cast<size_t>(size), stream);
         fileClose(stream);
 
-        if (static_cast<int>(read) != size || !stbtt_InitFont(&font.info, font.data.data(), stbtt_GetFontOffsetForIndex(font.data.data(), 0))) {
+        int fontOffset = (static_cast<int>(read) == size && size > 12)
+            ? stbtt_GetFontOffsetForIndex(font.data.data(), 0)
+            : -1;
+        if (fontOffset < 0 || !stbtt_InitFont(&font.info, font.data.data(), fontOffset)) {
             debugPrint("MUI: can't read font %s\n", path);
             font.data.clear();
             font.failed = true;

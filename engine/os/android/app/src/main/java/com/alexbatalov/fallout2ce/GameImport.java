@@ -93,14 +93,24 @@ final class GameImport {
         }
     }
 
+    interface CancelCheck {
+        boolean isCancelled();
+    }
+
     // A folder chosen through the system's picker (`ACTION_OPEN_DOCUMENT_TREE`).
     static final class FolderSource extends Source {
         private final ContentResolver resolver;
         private final Uri tree;
+        private final CancelCheck cancelCheck;
 
         FolderSource(ContentResolver resolver, Uri tree) {
+            this(resolver, tree, null);
+        }
+
+        FolderSource(ContentResolver resolver, Uri tree, CancelCheck cancelCheck) {
             this.resolver = resolver;
             this.tree = tree;
+            this.cancelCheck = cancelCheck;
         }
 
         @Override
@@ -112,6 +122,9 @@ final class GameImport {
 
         // One query per folder (the DocumentFile helpers ask per property).
         private void listChildren(String documentId, String prefix, List<Entry> entries) throws IOException {
+            if (cancelCheck != null && cancelCheck.isCancelled()) {
+                throw new CancelledException();
+            }
             Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, documentId);
             String[] projection = {
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -126,10 +139,18 @@ final class GameImport {
                     throw new IOException("can't list " + prefix);
                 }
                 while (cursor.moveToNext()) {
+                    if (cancelCheck != null && cancelCheck.isCancelled()) {
+                        throw new CancelledException();
+                    }
                     String id = cursor.getString(0);
                     String name = cursor.getString(1);
                     String mime = cursor.getString(2);
                     long size = cursor.isNull(3) ? 0 : cursor.getLong(3);
+                    if (id == null || name == null || name.isEmpty()
+                            || name.equals(".") || name.equals("..")
+                            || name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+                        continue;
+                    }
                     if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                         folders.add(new String[] { id, prefix + name + "/" });
                     } else {

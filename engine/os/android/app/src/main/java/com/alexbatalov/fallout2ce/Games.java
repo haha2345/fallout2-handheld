@@ -1,6 +1,7 @@
 package com.alexbatalov.fallout2ce;
 
 import android.content.Context;
+import android.os.Environment;
 import android.util.Log;
 
 import java.io.File;
@@ -263,11 +264,20 @@ final class Games {
                 registry.remove(key(id, field));
             }
             File folder = trashTarget(game.folder.getParentFile(), id);
-            if (game.folder.exists() && !game.folder.renameTo(folder)) {
-                throw new IOException("not moved away: " + id);
+            boolean movedFolder = false;
+            if (game.folder.exists()) {
+                if (!game.folder.renameTo(folder)) {
+                    throw new IOException("not moved away: " + id);
+                }
+                movedFolder = true;
             }
             File dataFolder = trashTarget(new File(data, GAMES), id);
             if (game.data.exists() && !game.data.renameTo(dataFolder)) {
+                if (movedFolder) {
+                    // Roll back the game folder move so registry and disk stay consistent.
+                    //noinspection ResultOfMethodCallIgnored
+                    folder.renameTo(game.folder);
+                }
                 throw new IOException("records not moved away: " + id);
             }
             if (id.equals(registry.getProperty(KEY_CURRENT))) {
@@ -477,19 +487,19 @@ final class Games {
         }
     }
 
-    // The app's media folder (Android/media/<app>): the app writes it as its
-    // own, other apps with access to all files read it. Null: none.
+    // The app's primary media folder (Android/media/<app>): the app writes it
+    // as its own, other apps with access to all files read it. Locked to index 0
+    // (primary emulated storage) when mounted so removable microSD cards never
+    // silently split or fork open game folders. Null: none.
     static File mediaFolder(Context context) {
         File[] folders = context.getExternalMediaDirs();
-        if (folders == null) {
+        if (folders == null || folders.length == 0 || folders[0] == null) {
             return null;
         }
-        for (File folder : folders) {
-            if (folder != null) {
-                return folder;
-            }
+        if (!Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState(folders[0]))) {
+            return null;
         }
-        return null;
+        return folders[0];
     }
 
     // The game of [id] is in the open folder (`setOpen`).

@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <string.h>
 
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -50,6 +51,7 @@ typedef struct CompatDirectoryCacheEntry {
 } CompatDirectoryCacheEntry;
 
 static constexpr size_t kCompatDirectoryEntryCacheMaxSize = 1024;
+static std::recursive_mutex compatDirectoryCacheMutex;
 static std::unordered_map<std::string, CompatDirectoryCacheEntry> compatDirectoryEntryCache;
 // CE: Directories found missing (a game's data/art, data/proto... when all of
 // it is in its archives): not looked for again until one is made here.
@@ -65,6 +67,7 @@ static std::string compatLowercase(std::string value)
 
 void compatDirectoryEntryCacheClear()
 {
+    std::lock_guard<std::recursive_mutex> lock(compatDirectoryCacheMutex);
     compatDirectoryEntryCache.clear();
     compatMissingDirectories.clear();
 }
@@ -136,6 +139,7 @@ static CompatDirectoryCacheEntry* compatDirectoryEntryCacheGet(const std::string
 // time made the next path re-list every directory from the root.
 static void compatDirectoryEntryCacheUpdate(const char* nativePath, bool exists)
 {
+    std::lock_guard<std::recursive_mutex> lock(compatDirectoryCacheMutex);
     std::string path = compatAbsolutePath(nativePath);
     while (path.size() > 1 && path.back() == '/') {
         path.pop_back();
@@ -404,26 +408,56 @@ int compat_mkdir(const char* path)
 
 int compat_mkdir_recursive(const char* path)
 {
-    char drive[COMPAT_MAX_DRIVE];
-    compat_splitpath(path, drive, nullptr, nullptr, nullptr);
+    if (path == nullptr || path[0] == '\0') {
+        errno = EINVAL;
+        return -1;
+    }
 
     char pathCopy[COMPAT_MAX_PATH];
-    strcpy(pathCopy, path);
+    int written = snprintf(pathCopy, sizeof(pathCopy), "%s", path);
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(pathCopy)) {
+        errno = ENAMETOOLONG;
+        return -1;
+    }
+
+    char drive[COMPAT_MAX_DRIVE];
+    compat_splitpath(pathCopy, drive, nullptr, nullptr, nullptr);
 
     // Skip drive root (e.g. "C:\\" or leading "/") to avoid mkdir("") or mkdir("C:").
     char* sep = pathCopy + strlen(drive);
-    if (*sep == '\\' || *sep == '/') sep++;
+    while (*sep == '\\' || *sep == '/') {
+        sep++;
+    }
+    bool isAbsolute = (pathCopy[0] == '/' || pathCopy[0] == '\\' || drive[0] != '\0');
     for (; *sep != '\0'; sep++) {
         if (*sep == '\\' || *sep == '/') {
             char saved = *sep;
             *sep = '\0';
             if (compat_mkdir(pathCopy) < 0) {
-                break;
+                int err = errno;
+                bool existingDir = (err == EEXIST) && compat_is_dir(pathCopy);
+                // On Android/POSIX, leading system ancestors in an absolute path
+                // (e.g. "/storage", "/storage/emulated/0/Android/data") may return
+                // EACCES/EROFS/EPERM even though writable child directories exist.
+                bool traverseOnlyAncestor = isAbsolute
+                    && (err == EACCES || err == EROFS || err == EPERM || err == EISDIR);
+                if (!existingDir && !traverseOnlyAncestor) {
+                    errno = err;
+                    return -1;
+                }
             }
             *sep = saved;
+            while (sep[1] == '\\' || sep[1] == '/') {
+                sep++;
+            }
         }
     }
-    return compat_mkdir(path);
+
+    int rc = compat_mkdir(pathCopy);
+    if (rc < 0 && errno == EEXIST && compat_is_dir(pathCopy)) {
+        return 0;
+    }
+    return rc;
 }
 
 bool compat_is_dir(const char* path)
@@ -632,10 +666,12 @@ void compat_resolve_path(char* path)
 // changes the game's directories while it runs, except the saves').
 static bool compatResolvePath(char* path)
 {
+    std::lock_guard<std::recursive_mutex> lock(compatDirectoryCacheMutex);
     char* pch = path;
     // Keys from the root: a relative path from the working directory.
     std::string directoryPath;
-    if (pch[0] == '/') {
+    bool isAbsolute = (pch[0] == '/');
+    if (isAbsolute) {
         // For absolute paths, anchor at the deepest cached or readable parent
         // directory instead of walking top-down from "/". On Android 11-16
         // (Scoped Storage FUSE and SELinux), ancestor directories like "/",
@@ -702,6 +738,17 @@ static bool compatResolvePath(char* path)
         if (name == ".") {
             return;
         }
+        if (name == "..") {
+            if (directoryPath.size() > 1) {
+                size_t slash = directoryPath.find_last_of('/');
+                if (slash == std::string::npos || slash == 0) {
+                    directoryPath = "/";
+                } else {
+                    directoryPath.resize(slash);
+                }
+            }
+            return;
+        }
         if (directoryPath == "/") {
             directoryPath += name;
         } else {
@@ -744,8 +791,32 @@ static bool compatResolvePath(char* path)
         }
 
         std::string component(pch, length);
-        auto cacheEntry = directoryCacheEntry->entries.find(compatLowercase(component));
+        if (component == "." || component == "..") {
+            if (sep == nullptr) {
+                break;
+            }
+            appendDirectoryComponent(component);
+            pch = sep + 1;
+            continue;
+        }
+
+        std::string lower = compatLowercase(component);
+        auto cacheEntry = directoryCacheEntry->entries.find(lower);
         if (cacheEntry == directoryCacheEntry->entries.end()) {
+            // If an absolute-path anchor landed on a FUSE-filtered empty
+            // directory (only "." and ".." visible in readdir()), verify the
+            // direct child via access() before declaring it absent.
+            if (isAbsolute && sep != nullptr && directoryCacheEntry->entries.size() <= 2) {
+                std::string candidate = (directoryPath == "/")
+                    ? ("/" + component)
+                    : (directoryPath + "/" + component);
+                if (access(candidate.c_str(), F_OK) == 0) {
+                    directoryCacheEntry->entries.emplace(std::move(lower), component);
+                    appendDirectoryComponent(component);
+                    pch = sep + 1;
+                    continue;
+                }
+            }
             return false;
         }
 

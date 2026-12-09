@@ -114,18 +114,67 @@ if (-not $SkipApk) {
     }
 }
 
-if (-not $ModsRemoteDir) {
-    $game1Dir = "/sdcard/Android/data/$PackageId/files/games/1"
-    $qGame1Dir = ConvertTo-ShSingleQuoted $game1Dir
-    $hasGame1 = (& $adb @adbArgs shell "[ -d $qGame1Dir ] && echo 1 || echo 0" 2>$null) -join ""
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to probe remote game directory '$game1Dir' (adb shell exit code $LASTEXITCODE)"
+function Push-RemoteFile {
+    param(
+        [Parameter(Mandatory = $true)][string]$LocalPath,
+        [Parameter(Mandatory = $true)][string]$RemotePath
+    )
+    $remoteParent = ($RemotePath -replace '/[^/]+$', '')
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        if ($remoteParent) {
+            $qParent = ConvertTo-ShSingleQuoted $remoteParent
+            & $adb @adbArgs shell "mkdir -p $qParent" 2>$null | Out-Null
+        }
+        $pushOut = & $adb @adbArgs push $LocalPath $RemotePath 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            return
+        }
+        # Android 11-13 FUSE can reject direct `adb push` into /sdcard/Android/data
+        # with `remote secure_mkdirs failed: Operation not permitted`. Fall back to
+        # staging via /data/local/tmp and copying inside the shell session.
+        $leaf = [System.IO.Path]::GetFileName($LocalPath)
+        $stagePath = "/data/local/tmp/_f2_deploy_$PID`_$leaf"
+        $qStage = ConvertTo-ShSingleQuoted $stagePath
+        $qDest = ConvertTo-ShSingleQuoted $RemotePath
+        $stageOut = & $adb @adbArgs push $LocalPath $stagePath 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to push $LocalPath (direct error: $($pushOut -join ' '); stage error: $($stageOut -join ' '))"
+        }
+        $cpOut = & $adb @adbArgs shell "cp -f $qStage $qDest; rc=`$?; rm -f $qStage; exit `$rc" 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to copy staged file '$stagePath' to '$RemotePath' (cp error: $($cpOut -join ' '); direct error: $($pushOut -join ' '))"
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
-    if ($hasGame1.Trim() -eq "1") {
-        $ModsRemoteDir = "$game1Dir/mods"
+}
+
+if (-not $ModsRemoteDir) {
+    $dataGame1 = "/sdcard/Android/data/$PackageId/files/games/1"
+    $mediaGame1 = "/sdcard/Android/media/$PackageId/games/1"
+    $probeCandidates = @($dataGame1, $mediaGame1)
+    $resolvedGameDir = ""
+    foreach ($cand in $probeCandidates) {
+        $qCand = ConvertTo-ShSingleQuoted $cand
+        $hasData = (& $adb @adbArgs shell "[ -f $qCand/master.dat -o -f $qCand/MASTER.DAT -o -f $qCand/fallout2.cfg ] && echo 2 || ([ -d $qCand ] && echo 1 || echo 0)" 2>$null) -join ""
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to probe remote game directory '$cand' (adb shell exit code $LASTEXITCODE)"
+        }
+        $code = $hasData.Trim()
+        if ($code -eq "2") {
+            $resolvedGameDir = $cand
+            break
+        } elseif ($code -eq "1" -and -not $resolvedGameDir) {
+            $resolvedGameDir = $cand
+        }
+    }
+    if ($resolvedGameDir) {
+        $ModsRemoteDir = "$resolvedGameDir/mods"
     } else {
-        Write-Host "Note: $game1Dir does not exist yet. On Android 11+ (Scoped Storage/FUSE), launch the app once before deploying files via ADB so the app owns games/1." -ForegroundColor Yellow
-        $ModsRemoteDir = "/sdcard/Android/data/$PackageId/files/mods"
+        Write-Host "Note: Neither $dataGame1 nor $mediaGame1 exists yet. On Android 11+ (Scoped Storage/FUSE), launch the app once before deploying files via ADB so the app creates its game folder." -ForegroundColor Yellow
+        $ModsRemoteDir = "$dataGame1/mods"
     }
 }
 $ModsRemoteDir = $ModsRemoteDir.TrimEnd('/')
@@ -143,40 +192,40 @@ if ($LASTEXITCODE -ne 0) {
 }
 if (Test-Path $FixDatPath) {
     $remoteFixDat = "$ModsRemoteDir/zz_hf162d_handheld_fix.dat"
-    & $adb @adbArgs push $FixDatPath $remoteFixDat
-    if ($LASTEXITCODE -ne 0) { throw "Failed to push zz_hf162d_handheld_fix.dat" }
+    Push-RemoteFile -LocalPath $FixDatPath -RemotePath $remoteFixDat
     $pushedRemoteFiles.Add($remoteFixDat)
 }
 if (Test-Path $ModsOrderPath) {
     $remoteModsOrder = "$ModsRemoteDir/mods_order.txt"
-    & $adb @adbArgs push $ModsOrderPath $remoteModsOrder
-    if ($LASTEXITCODE -ne 0) { throw "Failed to push mods_order.txt" }
+    Push-RemoteFile -LocalPath $ModsOrderPath -RemotePath $remoteModsOrder
     $pushedRemoteFiles.Add($remoteModsOrder)
 }
 
-$GameRemoteDir = $ModsRemoteDir -replace '/mods$',''
+$GameRemoteDir = if ($ModsRemoteDir -match '/mods$') {
+    $ModsRemoteDir -replace '/mods$', ''
+} else {
+    Write-Warning "-ModsRemoteDir ('$ModsRemoteDir') does not end with '/mods'; using its parent directory for ddraw.ini and handheld_guide.txt."
+    ($ModsRemoteDir -replace '/[^/]+$', '')
+}
 if (Test-Path $OverlayDir) {
     Write-Host "Pushing physical GBK .ini (ddraw.ini, mods/*.ini) and handheld_guide.txt overlay to $GameRemoteDir..." -ForegroundColor Cyan
     $ddrawIni = Join-Path $OverlayDir "ddraw.ini"
     if (Test-Path $ddrawIni) {
         $remoteDdraw = "$GameRemoteDir/ddraw.ini"
-        & $adb @adbArgs push $ddrawIni $remoteDdraw
-        if ($LASTEXITCODE -ne 0) { throw "Failed to push ddraw.ini" }
+        Push-RemoteFile -LocalPath $ddrawIni -RemotePath $remoteDdraw
         $pushedRemoteFiles.Add($remoteDdraw)
     }
     $guideTxt = Join-Path $OverlayDir "handheld_guide.txt"
     if (Test-Path $guideTxt) {
         $remoteGuide = "$GameRemoteDir/handheld_guide.txt"
-        & $adb @adbArgs push $guideTxt $remoteGuide
-        if ($LASTEXITCODE -ne 0) { throw "Failed to push handheld_guide.txt" }
+        Push-RemoteFile -LocalPath $guideTxt -RemotePath $remoteGuide
         $pushedRemoteFiles.Add($remoteGuide)
     }
     $modsOverlayDir = Join-Path $OverlayDir "mods"
     if (Test-Path $modsOverlayDir) {
         Get-ChildItem $modsOverlayDir -File -Filter "*.ini" | ForEach-Object {
             $remoteIni = "$ModsRemoteDir/$($_.Name)"
-            & $adb @adbArgs push $_.FullName $remoteIni
-            if ($LASTEXITCODE -ne 0) { throw "Failed to push $($_.Name)" }
+            Push-RemoteFile -LocalPath $_.FullName -RemotePath $remoteIni
             $pushedRemoteFiles.Add($remoteIni)
         }
     }
@@ -210,5 +259,5 @@ Write-Host "Deployment complete." -ForegroundColor Green
 
 if ($Logcat) {
     Write-Host "Streaming Fallout2-CE / CJK / Gamepad logs (Ctrl+C to stop)..." -ForegroundColor Yellow
-    & $adb @adbArgs logcat -s "SDL:V" "SDL/APP:V" "fallout2:V" "fallout2-ce:V" "*:E"
+    & $adb @adbArgs logcat -s "SDL:V" "SDL/APP:V" "Fallout2:V" "Games:V" "F2CrashLog:V" "ImportActivity:V" "GamesActivity:V" "FalloutUpdate:V" "fallout2-ce:V" "*:E"
 }

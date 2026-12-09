@@ -17,6 +17,7 @@ import android.text.format.Formatter;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -166,6 +167,15 @@ public class GamesActivity extends Activity {
 
     private boolean isInactive() {
         return isFinishing() || isDestroyed();
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            onBackPressed();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
@@ -348,9 +358,15 @@ public class GamesActivity extends Activity {
     private void reload() {
         final long generation = loadGeneration.incrementAndGet();
         new Thread(() -> {
-            List<Games.Info> loaded;
             try {
                 Games.tidy(this);
+            } catch (IOException e) {
+                // Transient FUSE cleanup errors on an unrelated folder must not
+                // hide installed games or kick the player to ImportActivity.
+                Log.w(TAG, "tidy games failed", e);
+            }
+            List<Games.Info> loaded;
+            try {
                 loaded = Games.list(this);
             } catch (IOException e) {
                 Log.w(TAG, "no list of games", e);
@@ -437,7 +453,8 @@ public class GamesActivity extends Activity {
         if (found.language == null || found.language.isEmpty()) {
             found.language = "english";
         }
-        File[] mods = new File(folder, "mods").listFiles();
+        File modsDir = findChildIgnoreCase(folder, "mods");
+        File[] mods = modsDir != null ? modsDir.listFiles() : null;
         if (mods != null) {
             for (File mod : mods) {
                 String name = mod.getName();
@@ -454,6 +471,22 @@ public class GamesActivity extends Activity {
             found.thumbnail = thumbnail(found.picture, 320);
         }
         return found;
+    }
+
+    private static File findChildIgnoreCase(File parent, String targetName) {
+        File direct = new File(parent, targetName);
+        if (direct.isDirectory()) {
+            return direct;
+        }
+        File[] entries = parent.listFiles();
+        if (entries != null) {
+            for (File entry : entries) {
+                if (entry.isDirectory() && entry.getName().equalsIgnoreCase(targetName)) {
+                    return entry;
+                }
+            }
+        }
+        return null;
     }
 
     // [file] no wider than [width] (a power of two smaller).

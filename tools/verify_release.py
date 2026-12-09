@@ -210,6 +210,86 @@ def check_apk_signature(apk_path: Path, sdk_dir: Path | None) -> str:
     return proc.stdout.strip()
 
 
+def find_sdk_build_tool(tool_name: str, sdk_dir: Path | None) -> str | None:
+    """Finds an executable Android SDK build-tool (e.g. aapt2, apksigner)."""
+    sdk_roots: List[Path] = []
+    if sdk_dir is not None:
+        sdk_roots.append(sdk_dir)
+    for env_key in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        env_sdk = os.environ.get(env_key)
+        if env_sdk:
+            sdk_roots.append(Path(env_sdk))
+    if os.name == "nt":
+        local_appdata = os.environ.get("LOCALAPPDATA")
+        if local_appdata:
+            sdk_roots.append(Path(local_appdata) / "Android" / "Sdk")
+
+    candidates: List[str] = []
+    seen_roots: Set[Path] = set()
+    for root in sdk_roots:
+        try:
+            resolved = root.resolve()
+        except OSError:
+            resolved = root
+        if resolved in seen_roots:
+            continue
+        seen_roots.add(resolved)
+        bt_dir = resolved / "build-tools"
+        if bt_dir.is_dir():
+            matched = glob.glob(str(bt_dir / "*" / f"{tool_name}*"))
+            matched.sort(key=_build_tools_version_key, reverse=True)
+            candidates.extend(matched)
+
+    cmd_names = (f"{tool_name}.bat", f"{tool_name}.exe", tool_name) if os.name == "nt" else (tool_name,)
+    for cmd_name in cmd_names:
+        found = shutil.which(cmd_name)
+        if found:
+            candidates.append(found)
+
+    for c in candidates:
+        if not os.path.isfile(c):
+            continue
+        if os.name == "nt":
+            if c.lower().endswith((".bat", ".exe")):
+                return c
+        else:
+            if not c.lower().endswith((".bat", ".exe")) and os.access(c, os.X_OK):
+                return c
+    return None
+
+
+def verify_apk_badging(apk_path: Path, app_version: str, allow_debug: bool, sdk_dir: Path | None) -> None:
+    """Verifies APK manifest package name, versionCode, versionName, and debuggable flag via aapt2."""
+    aapt2 = find_sdk_build_tool("aapt2", sdk_dir)
+    if aapt2 is None:
+        raise FileNotFoundError("Could not find executable aapt2 under Android SDK build-tools or PATH")
+    proc = subprocess.run(
+        [aapt2, "dump", "badging", str(apk_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"aapt2 dump badging failed ({proc.returncode}):\n{proc.stdout}\n{proc.stderr}")
+    out = proc.stdout
+    pkg_match = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", out)
+    if not pkg_match:
+        raise AssertionError(f"Could not parse package header from aapt2 dump badging:\n{out[:300]}")
+    pkg_name, ver_code_str, ver_name = pkg_match.groups()
+    expected_pkg = "io.github.imbaner.fallout2ce.debug" if allow_debug else "io.github.imbaner.fallout2ce"
+    if not allow_debug and pkg_name != expected_pkg:
+        raise AssertionError(f"Unexpected release package name: got {pkg_name!r}, expected {expected_pkg!r}")
+    if ver_name != app_version:
+        raise AssertionError(f"APK versionName mismatch: got {ver_name!r}, expected {app_version!r}")
+    major, minor, patch = (int(x) for x in app_version.split("."))
+    expected_code = 10000000 + major * 100000 + minor * 1000 + patch
+    if int(ver_code_str) != expected_code:
+        raise AssertionError(f"APK versionCode mismatch: got {ver_code_str}, expected {expected_code}")
+    if not allow_debug and "application-debuggable" in out:
+        raise AssertionError("Release APK unexpectedly has android:debuggable='true'")
+    print(f"[PASS] APK Manifest badging verified: package={pkg_name}, versionName={ver_name}, versionCode={ver_code_str}")
+
+
 def verify_apk_sha256_sidecar(apk_path: Path, require_sidecar: bool) -> str | None:
     """Verifies sibling <apk>.sha256 sidecar if present (or fails when required)."""
     sidecar = Path(f"{apk_path}.sha256")
@@ -387,6 +467,11 @@ def main() -> int:
         action="store_true",
         help="Allow CN=Android Debug signer certificate (for local debug/phone builds only)",
     )
+    parser.add_argument(
+        "--skip-git-hash",
+        action="store_true",
+        help="Skip verifying that libfallout2-ce.so embeds the current git HEAD short hash",
+    )
     args = parser.parse_args()
 
     if not args.apk.is_file():
@@ -438,19 +523,57 @@ def main() -> int:
     if sidecar_hash is not None:
         print(f"[PASS] APK SHA-256 sidecar verified: {sidecar_hash}")
 
+    verify_apk_badging(args.apk, app_version, args.allow_debug_cert, args.sdk_dir)
+
+    head_short_hash: str | None = None
+    if not args.skip_git_hash:
+        git_proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=str(Path(__file__).resolve().parents[1]),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if git_proc.returncode == 0 and git_proc.stdout.strip():
+            head_short_hash = git_proc.stdout.strip()
+
     with zipfile.ZipFile(args.apk, "r") as zf:
         names = set(zf.namelist())
 
-        # 2. Native ARM64 .so binaries & embedded app version
+        # 2. Native ARM64 .so binaries, embedded app version & git HEAD hash
         for so_name in ("lib/arm64-v8a/libfallout2-ce.so", "lib/arm64-v8a/libfallout2-import.so"):
             if so_name not in names:
                 raise AssertionError(f"APK missing native library: {so_name}")
             so_bytes = zf.read(so_name)
             verify_elf64_aarch64(so_bytes, so_name)
-            if so_name.endswith("libfallout2-ce.so") and app_version.encode("ascii") not in so_bytes:
-                raise AssertionError(f"{so_name} does not contain embedded FALLOUT_APP_VERSION {app_version!r}")
+            if so_name.endswith("libfallout2-ce.so"):
+                if app_version.encode("ascii") not in so_bytes:
+                    raise AssertionError(f"{so_name} does not contain embedded FALLOUT_APP_VERSION {app_version!r}")
+                if head_short_hash is not None and head_short_hash.encode("ascii") not in so_bytes:
+                    raise AssertionError(
+                        f"{so_name} does not contain current git HEAD hash {head_short_hash!r} "
+                        "(stale generated/platform/git_version.h? Rebuild APK or pass --skip-git-hash)"
+                    )
             print(f"[PASS] ELF64 AArch64 verified: {so_name} ({len(so_bytes):,} bytes)")
-        print(f"[PASS] Project version verified: v{app_version} (VERSION synced & embedded in libfallout2-ce.so)")
+        hash_note = f", HEAD={head_short_hash}" if head_short_hash else ""
+        print(f"[PASS] Project version verified: v{app_version}{hash_note} (VERSION synced & embedded in libfallout2-ce.so)")
+
+        # 2b. Full assets/ce.dat parity against source tree engine/files/ce.dat
+        src_ce_dat = Path(__file__).resolve().parents[1] / "engine" / "files" / "ce.dat"
+        if src_ce_dat.is_dir():
+            expected_ce_assets = {
+                "assets/ce.dat/" + p.relative_to(src_ce_dat).as_posix()
+                for p in src_ce_dat.rglob("*")
+                if p.is_file()
+            }
+            actual_ce_assets = {n for n in names if n.startswith("assets/ce.dat/") and not n.endswith("/")}
+            missing_ce = sorted(expected_ce_assets - actual_ce_assets)
+            if missing_ce:
+                raise AssertionError(f"APK assets/ce.dat missing {len(missing_ce)} source file(s): {missing_ce[:10]}")
+            empty_ce = [n for n in sorted(expected_ce_assets) if zf.getinfo(n).file_size == 0]
+            if empty_ce:
+                raise AssertionError(f"APK assets/ce.dat contains 0-byte file(s): {empty_ce[:10]}")
+            print(f"[PASS] Full assets/ce.dat parity verified: {len(expected_ce_assets)}/{len(expected_ce_assets)} files non-empty")
 
         # 3. Font assets & zero NotoSans*
         required_cjk_assets = [
@@ -472,9 +595,11 @@ def main() -> int:
         supported_cps = parse_ttf_cmap(misans_bytes)
         latin_bytes = zf.read("assets/ce.dat/fonts/cjk/MiSansLatin-Medium.ttf")
         latin_cps = parse_ttf_cmap(latin_bytes)
+        demibold_bytes = zf.read("assets/ce.dat/fonts/cjk/MiSansLatin-Demibold.ttf")
+        demibold_cps = parse_ttf_cmap(demibold_bytes)
         print(
             f"[PASS] Bundled CJK fonts verified: MiSans-Medium={len(supported_cps)} glyphs, "
-            f"MiSansLatin-Medium={len(latin_cps)} glyphs, 0 NotoSans* files"
+            f"MiSansLatin-Medium={len(latin_cps)} glyphs, MiSansLatin-Demibold={len(demibold_cps)} glyphs, 0 NotoSans* files"
         )
 
         # 4. ce.msg encoding, full bidirectional/duplicate-ID parity, and 100% glyph coverage
@@ -534,7 +659,7 @@ def main() -> int:
             raise AssertionError(f"APK missing bundled walkthrough: {guide_asset}")
         guide_txt = zf.read(guide_asset).decode("utf-8")
         guide_chapters = [ln for ln in guide_txt.splitlines() if ln.startswith("# ")]
-        if len(guide_chapters) < 18:
+        if len(guide_chapters) < 19:
             raise AssertionError(f"Bundled walkthrough has too few chapters: {len(guide_chapters)}")
         guide_missing = [ch for ch in guide_txt if ord(ch) >= 0x20 and ord(ch) not in supported_cps]
         if guide_missing:

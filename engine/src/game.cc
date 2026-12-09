@@ -1422,9 +1422,15 @@ static void TryLoadBaseCEMod()
 #endif
 
 #ifdef __ANDROID__
-    // CE: The app's own, shared by its games (each in a folder of its own).
+    // CE: Prefer private internal storage (`getFilesDir()/ce.dat`, native
+    // ext4/f2fs with zero Android Scoped Storage FUSE overhead), then fall back
+    // to external app storage (`getExternalFilesDir/ce.dat`) for older installs.
+    std::string internalPath = androidInternalAppFile(kBaseModPath);
+    if (!internalPath.empty() && tryLoadBaseCEModAtPath(internalPath.c_str(), &found, &openFailed)) {
+        return;
+    }
     std::string appPath = androidAppFile(kBaseModPath);
-    if (tryLoadBaseCEModAtPath(appPath.c_str(), &found, &openFailed)) {
+    if (!appPath.empty() && appPath != internalPath && tryLoadBaseCEModAtPath(appPath.c_str(), &found, &openFailed)) {
         return;
     }
 #endif
@@ -1432,7 +1438,12 @@ static void TryLoadBaseCEMod()
     if (openFailed) {
         debugPrint("Error opening base mod file/folder!\n");
     } else {
+#ifdef __ANDROID__
+        debugPrint("Error opening base mod: no file or folder name %s found (internal='%s', external='%s', errno=%d).\n",
+            kBaseModPath, internalPath.c_str(), appPath.c_str(), errno);
+#else
         debugPrint("Error opening base mod: no file or folder name %s found.\n", kBaseModPath);
+#endif
     }
 }
 

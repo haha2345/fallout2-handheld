@@ -347,16 +347,25 @@ namespace {
         char path[COMPAT_MAX_PATH];
 
         // Try the directory of the pack that was loaded first, then the other
-        // known layout, so a config placed in fonts\chs\ can still reference
-        // fonts that live in fonts\ and vice versa.
-        const char* directories[3];
+        // known layouts (including bundled fonts\cjk\ inside ce.dat), so a
+        // config placed in fonts\chs\ can still fall back to MiSans-Medium.ttf.
+        const char* directories[4];
         int directoryCount = 0;
         if (fileName[0] == '/' || fileName[0] == '\\' || (fileName[0] != '\0' && fileName[1] == ':')) {
             directories[directoryCount++] = "";
         } else {
-            directories[directoryCount++] = gChsActiveFontDir[0] != '\0' ? gChsActiveFontDir : kChsFontDir;
-            directories[directoryCount++] = kChsFontDir;
-            directories[directoryCount++] = kChsLegacyFontDir;
+            auto addDir = [&](const char* dir) {
+                for (int i = 0; i < directoryCount; i++) {
+                    if (compat_stricmp(directories[i], dir) == 0) {
+                        return;
+                    }
+                }
+                directories[directoryCount++] = dir;
+            };
+            addDir(gChsActiveFontDir[0] != '\0' ? gChsActiveFontDir : kChsFontDir);
+            addDir(kChsFontDir);
+            addDir(kCjkFontDir);
+            addDir(kChsLegacyFontDir);
         }
 
         // fileOpen() goes through the VFS (master.dat / critter.dat / data dir

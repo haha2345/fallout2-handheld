@@ -28,6 +28,7 @@ import org.libsdl.app.SDLActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -132,8 +133,16 @@ public class MainActivity extends SDLActivity {
         } catch (IOException e) {
             e.printStackTrace();
         }
-        // The engine's data: in the app's folder, shared by its games.
-        installBundledFiles(getExternalFilesDir(null));
+        // The engine's bundled read-only data (ce.dat: fonts, UI text, walkthrough,
+        // touch art): store in private internal storage (native ext4/f2fs, zero
+        // Android Scoped Storage FUSE) with external app storage as fallback.
+        File internalDir = getFilesDir();
+        if (!installBundledFiles(internalDir)) {
+            File externalDir = getExternalFilesDir(null);
+            if (externalDir != null && !externalDir.equals(internalDir)) {
+                installBundledFiles(externalDir);
+            }
+        }
 
         UpdateManager.initialize(this);
         registerUpdateReceiver();
@@ -208,11 +217,24 @@ public class MainActivity extends SDLActivity {
         void copy(File destination) throws IOException;
     }
 
+    // Critical files inside ce.dat that must exist and be non-empty; if any
+    // were removed externally, reinstall automatically even when .bundled matches.
+    private static final String[] BUNDLED_REQUIRED_FILES = {
+        "fonts/cjk/MiSans-Medium.ttf",
+        "fonts/cjk/MiSansLatin-Medium.ttf",
+        "fonts/cjk/MiSansLatin-Demibold.ttf",
+        "fonts/cjk/font.ini",
+        "fonts/FalloutClassicDialog.ttf",
+        "text/chinese/game/ce.msg",
+        "text/english/game/ce.msg",
+        "text/chinese/game/handheld_guide.txt",
+    };
+
     // The engine's own data (ce.dat, a folder in the app's assets, see
-    // app/build.gradle) next to the game's, when the app is new or updated.
-    private void installBundledFiles(File target) {
+    // app/build.gradle) unpacked when the app is new, updated, or missing files.
+    private boolean installBundledFiles(File target) {
         if (target == null) {
-            return;
+            return false;
         }
 
         String stamp;
@@ -220,52 +242,73 @@ public class MainActivity extends SDLActivity {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             stamp = info.versionName + " " + info.lastUpdateTime;
         } catch (PackageManager.NameNotFoundException e) {
-            return;
+            return false;
         }
 
-        if (!installBundledDir(target, stamp, destination -> copyAssets("ce.dat", destination))) {
+        if (!installBundledDir(target, stamp, BUNDLED_REQUIRED_FILES, destination -> copyAssets("ce.dat", destination))) {
             Log.e(TAG, "Failed to install bundled ce.dat into " + target + "; keeping existing files if present");
+            return false;
         }
+        return true;
+    }
+
+    static boolean installBundledDir(File target, String stamp, BundledCopier copier) {
+        return installBundledDir(target, stamp, null, copier);
     }
 
     // Stages new bundled files into ce.dat.tmp + .bundled before swapping into
     // ce.dat so a partial/failed copy never destroys a working previous copy.
-    static boolean installBundledDir(File target, String stamp, BundledCopier copier) {
+    static boolean installBundledDir(File target, String stamp, String[] requiredFiles, BundledCopier copier) {
         if (target == null) {
             return false;
         }
         File ceDat = new File(target, "ce.dat");
+        File tempDir = new File(target, "ce.dat.tmp");
+        File backupDir = new File(target, "ce.dat.old");
+
+        // Recover an interrupted swap before touching backupDir: if a previous
+        // run moved ce.dat -> ce.dat.old and died before moving ce.dat.tmp -> ce.dat,
+        // restore backupDir first so a later copy failure never destroys it.
+        if (!ceDat.exists() && backupDir.isDirectory()) {
+            //noinspection ResultOfMethodCallIgnored
+            backupDir.renameTo(ceDat);
+        }
+
         File stampFile = new File(ceDat, ".bundled");
-        if (stampFile.isFile() && stamp.equals(readText(stampFile))) {
+        if (stampFile.isFile() && stamp.equals(readText(stampFile)) && hasRequiredBundledFiles(ceDat, requiredFiles)) {
             return true;
         }
 
-        File tempDir = new File(target, "ce.dat.tmp");
-        File backupDir = new File(target, "ce.dat.old");
         deleteRecursively(tempDir);
         try {
             copier.copy(tempDir);
             if (!tempDir.isDirectory()) {
                 throw new IOException("staged directory missing: " + tempDir);
             }
+            if (!hasRequiredBundledFiles(tempDir, requiredFiles)) {
+                throw new IOException("staged ce.dat missing required bundled assets");
+            }
             File tempStamp = new File(tempDir, ".bundled");
             try (FileOutputStream out = new FileOutputStream(tempStamp)) {
                 out.write(stamp.getBytes(StandardCharsets.UTF_8));
                 out.getFD().sync();
             }
-            deleteRecursively(backupDir);
+            File activeBackup = backupDir;
+            if (activeBackup.exists() && !deleteRecursively(activeBackup)) {
+                activeBackup = new File(target, "ce.dat.old." + System.currentTimeMillis());
+            }
             boolean hadOld = ceDat.exists();
-            if (hadOld && !ceDat.renameTo(backupDir)) {
+            if (hadOld && !ceDat.renameTo(activeBackup)) {
                 throw new IOException("can't move existing " + ceDat + " aside");
             }
             if (!tempDir.renameTo(ceDat)) {
-                if (hadOld && backupDir.exists() && !backupDir.renameTo(ceDat)) {
+                if (hadOld && activeBackup.exists() && !activeBackup.renameTo(ceDat)) {
                     warnLog("Failed to restore previous ce.dat after rename failure");
                 }
                 throw new IOException("can't activate staged " + tempDir);
             }
             if (hadOld) {
-                deleteRecursively(backupDir);
+                deleteRecursively(activeBackup);
             }
             return true;
         } catch (IOException e) {
@@ -273,6 +316,19 @@ public class MainActivity extends SDLActivity {
             warnLog("Failed to install bundled ce.dat: " + e.getMessage());
             return false;
         }
+    }
+
+    private static boolean hasRequiredBundledFiles(File root, String[] requiredFiles) {
+        if (requiredFiles == null) {
+            return true;
+        }
+        for (String rel : requiredFiles) {
+            File file = new File(root, rel);
+            if (!file.isFile() || file.length() <= 0) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void warnLog(String message) {
@@ -287,7 +343,7 @@ public class MainActivity extends SDLActivity {
         AssetManager assets = getAssets();
         String[] names = assets.list(path);
         if (names == null || names.length == 0) {
-            try (InputStream in = assets.open(path); OutputStream out = new FileOutputStream(target)) {
+            try (InputStream in = assets.open(path); FileOutputStream out = new FileOutputStream(target)) {
                 byte[] buffer = new byte[65536];
                 int read;
                 while ((read = in.read(buffer)) != -1) {
@@ -295,6 +351,16 @@ public class MainActivity extends SDLActivity {
                         out.write(buffer, 0, read);
                     }
                 }
+                out.getFD().sync();
+            } catch (FileNotFoundException e) {
+                // Empty asset directory: assets.list() returns empty and open() throws FNFE.
+                if (names != null) {
+                    if (!target.isDirectory() && !target.mkdirs()) {
+                        throw new IOException("can't make empty asset dir " + target, e);
+                    }
+                    return;
+                }
+                throw e;
             }
             return;
         }
@@ -307,15 +373,20 @@ public class MainActivity extends SDLActivity {
         }
     }
 
-    private static void deleteRecursively(File file) {
+    private static boolean deleteRecursively(File file) {
+        if (file == null || !file.exists()) {
+            return true;
+        }
+        boolean ok = true;
         File[] children = file.listFiles();
         if (children != null) {
             for (File child : children) {
-                deleteRecursively(child);
+                if (!deleteRecursively(child)) {
+                    ok = false;
+                }
             }
         }
-        //noinspection ResultOfMethodCallIgnored
-        file.delete();
+        return file.delete() && ok;
     }
 
     static String readText(File file) {

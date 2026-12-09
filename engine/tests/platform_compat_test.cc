@@ -187,6 +187,26 @@ int main()
     CHECK(opens((mixedRoot + "/SUB_DIR/hello.txt").c_str()));
     CHECK(!opens((mixedRoot + "/SUB_DIR/no_such.txt").c_str()));
 
+    // compat_mkdir_recursive must succeed when parent dirs already exist (EEXIST)
+    // and when absolute paths traverse execute-only ancestors, and reject overlong paths.
+    CHECK(compat_mkdir_recursive("data\\proto\\items\\nested") == 0);
+    CHECK(compat_is_dir("data\\proto\\items\\nested"));
+    CHECK(compat_mkdir_recursive("data\\proto\\items\\nested") == 0);
+    CHECK(chmod(outer.c_str(), 0111) == 0);
+    CHECK(chmod(inner.c_str(), 0111) == 0);
+    CHECK(compat_mkdir_recursive((pkgFiles + "/deep/sub/dir").c_str()) == 0);
+    CHECK(compat_is_dir((pkgFiles + "/deep/sub/dir").c_str()));
+    CHECK(chmod(outer.c_str(), 0755) == 0);
+    CHECK(chmod(inner.c_str(), 0755) == 0);
+    std::string overlong(COMPAT_MAX_PATH + 16, 'a');
+    errno = 0;
+    CHECK(compat_mkdir_recursive(overlong.c_str()) == -1);
+    CHECK(errno == ENAMETOOLONG);
+
+    // Relative paths containing ".." normalize parent directory keys cleanly.
+    CHECK(opens("data\\..\\data\\readme.txt"));
+    CHECK(opens("data\\proto\\..\\README.TXT"));
+
     CHECK(chdir("/") == 0);
     std::string clean = std::string("rm -rf '") + base + "'";
     CHECK(system(clean.c_str()) == 0);

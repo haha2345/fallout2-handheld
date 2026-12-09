@@ -296,8 +296,8 @@ bool syncDirectory(const std::string& path)
 
     bool synced = fsync(fd) == 0;
 
-    // Android's emulated storage doesn't sync directories.
-    if (!synced && (errno == EINVAL || errno == ENOTSUP)) {
+    // Android's emulated storage / FUSE / SD cards may not support directory fsync.
+    if (!synced && (errno == EINVAL || errno == ENOTSUP || errno == EROFS || errno == EPERM || errno == EBADF)) {
         synced = true;
     }
 
@@ -335,6 +335,7 @@ bool syncTree(const std::string& path)
         return false;
     }
 
+#ifdef _WIN32
     FILE* stream = fopen(path.c_str(), "rb+");
     if (stream == nullptr) {
         return false;
@@ -342,6 +343,19 @@ bool syncTree(const std::string& path)
 
     bool synced = syncFile(stream);
     return fclose(stream) == 0 && synced;
+#else
+    // On POSIX/Android, fsync() succeeds on a read-only descriptor, so read-only
+    // files inside a save slot never cause save commits to fail with EACCES.
+    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        return false;
+    }
+    bool synced = fsync(fd) == 0;
+    if (!synced && (errno == EINVAL || errno == ENOTSUP || errno == EROFS)) {
+        synced = true;
+    }
+    return close(fd) == 0 && synced;
+#endif
 }
 
 } // namespace fallout::saveStorage

@@ -140,18 +140,23 @@ XFile* xfileOpen(const char* filePath, const char* mode)
         }
     }
 
-    if (stream->type == XFILE_TYPE_FILE) {
-        // Opened file is a plain stream, which might be gzipped. In this case
-        // first two bytes will contain magic numbers.
+    if (stream->type == XFILE_TYPE_FILE && mode != nullptr && mode[0] == 'r' && strchr(mode, '+') == nullptr) {
+        // Opened file is a read-only plain stream, which might be gzipped.
+        // In this case first two bytes will contain magic numbers.
         int ch1 = fgetc(stream->file);
         int ch2 = fgetc(stream->file);
         if (ch1 == 0x1F && ch2 == 0x8B) {
             // File is gzipped. Close plain stream and reopen this file as
             // gzipped stream.
             fclose(stream->file);
+            stream->file = nullptr;
 
             stream->type = XFILE_TYPE_GZFILE;
             stream->gzfile = compat_gzopen(path, mode);
+            if (stream->gzfile == nullptr) {
+                free(stream);
+                return nullptr;
+            }
         } else {
             // File is not gzipped.
             rewind(stream->file);
@@ -565,6 +570,14 @@ bool xbaseOpen(const char* path)
         return false;
     }
 
+    // Check directory-based xbases (such as bundled ce.dat/) first so we do not
+    // fopen() a directory on POSIX/Android and hit EISDIR inside dbaseOpen().
+    if (compat_is_dir(path)) {
+        xbase->next = gXbaseHead;
+        gXbaseHead = xbase;
+        return true;
+    }
+
     int dbaseErrorFlags = 0;
     DBase* dbase = dbaseOpen(path, &dbaseErrorFlags);
     if (dbase != nullptr) {
@@ -594,12 +607,6 @@ bool xbaseOpen(const char* path)
         if (dbaseErrorFlags & DBASE_ERROR_UNSUPPORTED_METHOD) {
             debugPrint("[xfile] %s: unsupported compression method(s)\n", path);
         }
-    }
-
-    if (compat_is_dir(path)) {
-        xbase->next = gXbaseHead;
-        gXbaseHead = xbase;
-        return true;
     }
 
     // Cleanup on failure.
@@ -647,7 +654,7 @@ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler
     context.xlist = xlist;
 
     char nativePattern[COMPAT_MAX_PATH];
-    strcpy(nativePattern, pattern);
+    snprintf(nativePattern, sizeof(nativePattern), "%s", pattern);
     compat_windows_path_to_native(nativePattern);
 
     char drive[COMPAT_MAX_DRIVE];
@@ -689,7 +696,7 @@ static bool xlistEnumerate(const char* pattern, XListEnumerationHandler* handler
                 context.type = XFILE_ENUMERATION_ENTRY_TYPE_DFILE;
 
                 do {
-                    strcpy(context.name, dbaseFindData.fileName);
+                    snprintf(context.name, sizeof(context.name), "%s", dbaseFindData.fileName);
                     if (!handler(&context)) {
                         return dbaseFindClose(xbase->dbase, &dbaseFindData);
                     }

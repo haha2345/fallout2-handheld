@@ -9,6 +9,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.util.Log;
 
 import java.io.File;
@@ -74,15 +75,11 @@ final class CrashLog {
 
     static File publicLogsFolder(Context context) {
         File[] mediaDirs = context.getExternalMediaDirs();
-        if (mediaDirs != null) {
-            for (File mediaDir : mediaDirs) {
-                if (mediaDir == null) {
-                    continue;
-                }
-                File dir = new File(mediaDir, "logs");
-                if (dir.exists() || dir.mkdirs()) {
-                    return dir;
-                }
+        if (mediaDirs != null && mediaDirs.length > 0 && mediaDirs[0] != null
+                && Environment.MEDIA_MOUNTED.equals(Environment.getExternalStorageState(mediaDirs[0]))) {
+            File dir = new File(mediaDirs[0], "logs");
+            if (dir.exists() || dir.mkdirs()) {
+                return dir;
             }
         }
         return null;

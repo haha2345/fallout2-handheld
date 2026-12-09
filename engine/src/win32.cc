@@ -109,7 +109,10 @@ int main(int argc, char* argv[])
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     // CE: The current game's folder (the app keeps several games).
-    chdir(androidGameFolder().c_str());
+    const std::string& gameDir = androidGameFolder();
+    if (gameDir.empty() || chdir(gameDir.c_str()) != 0) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Failed to chdir to Android game folder '%s'", gameDir.c_str());
+    }
 #endif
 
 #ifdef __EMSCRIPTEN__

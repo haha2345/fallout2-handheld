@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.format.Formatter;
 import android.util.Log;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -247,7 +248,7 @@ public class ImportActivity extends Activity {
             GameFiles.Plan plan = null;
             try {
                 source = folder
-                    ? new GameImport.FolderSource(getContentResolver(), uri)
+                    ? new GameImport.FolderSource(getContentResolver(), uri, () -> cancelled)
                     : new GameImport.ArchiveSource(getContentResolver(), uri, (done, total) -> {
                         if (cancelled) {
                             throw new GameImport.CancelledException();
@@ -1035,6 +1036,15 @@ public class ImportActivity extends Activity {
             openSource = null;
         }
         closeQuietly(current);
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_B) {
+            onBackPressed();
+            return true;
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override

@@ -149,6 +149,41 @@ public class CrashLogAndProviderTest {
         assertEquals("v2-data", new String(CrashLog.readTailBytes(new File(ceDat, "ce.msg"), 64), StandardCharsets.UTF_8));
         assertFalse(new File(root, "ce.dat.tmp").exists());
         assertFalse(new File(root, "ce.dat.old").exists());
+
+        // Missing sentinel asset must trigger automatic reinstall even if .bundled matches.
+        String[] required = new String[] { "fonts/MiSans.ttf" };
+        assertTrue(MainActivity.installBundledDir(root, "1.1.1 200", required, dest -> {
+            File fonts = new File(dest, "fonts");
+            assertTrue(fonts.mkdirs());
+            try (FileOutputStream out = new FileOutputStream(new File(fonts, "MiSans.ttf"))) {
+                out.write("ttf-ok".getBytes(StandardCharsets.UTF_8));
+            }
+        }));
+        File fontFile = new File(ceDat, "fonts/MiSans.ttf");
+        assertTrue(fontFile.isFile());
+        assertTrue(fontFile.delete());
+        final int[] reinstallCalls = { 0 };
+        assertTrue(MainActivity.installBundledDir(root, "1.1.1 200", required, dest -> {
+            reinstallCalls[0]++;
+            File fonts = new File(dest, "fonts");
+            assertTrue(fonts.mkdirs());
+            try (FileOutputStream out = new FileOutputStream(new File(fonts, "MiSans.ttf"))) {
+                out.write("ttf-healed".getBytes(StandardCharsets.UTF_8));
+            }
+        }));
+        assertEquals(1, reinstallCalls[0]);
+        assertEquals("ttf-healed", new String(CrashLog.readTailBytes(fontFile, 64), StandardCharsets.UTF_8));
+
+        // Interrupted swap recovery: ce.dat missing while ce.dat.old exists must restore
+        // backup first so a subsequent failed copy never destroys working data.
+        File backup = new File(root, "ce.dat.old");
+        assertTrue(ceDat.renameTo(backup));
+        assertFalse(ceDat.exists());
+        assertFalse(MainActivity.installBundledDir(root, "1.1.2 300", required, dest -> {
+            throw new IOException("simulated failure during recovery");
+        }));
+        assertTrue(ceDat.isDirectory());
+        assertEquals("ttf-healed", new String(CrashLog.readTailBytes(fontFile, 64), StandardCharsets.UTF_8));
     }
 
     @Test

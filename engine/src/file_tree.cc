@@ -79,7 +79,9 @@ namespace {
         if (in < 0) {
             return fail(error, "open", from, errno);
         }
-        int out = open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, info.st_mode & 0777);
+        // Ensure owner read/write bits so imported read-only PC/CD files remain
+        // writable and syncable on Android.
+        int out = open(to.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, (info.st_mode & 0777) | 0600);
         if (out < 0) {
             int code = errno;
             close(in);

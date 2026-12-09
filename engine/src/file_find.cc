@@ -1,6 +1,7 @@
 #include "file_find.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <fpattern/fpattern.h>
@@ -30,7 +31,12 @@ bool fileFindFirst(const char* path, DirectoryFileFindData* findData)
 
     char basePath[COMPAT_MAX_PATH];
     compat_makepath(basePath, drive, dir, nullptr, nullptr);
-    compat_resolve_path(basePath);
+    compat_windows_path_to_native(basePath);
+    if (basePath[0] == '\0') {
+        strcpy(basePath, ".");
+    } else {
+        compat_resolve_path(basePath);
+    }
 
     findData->dir = opendir(basePath);
     if (findData->dir == nullptr) {
@@ -40,7 +46,7 @@ bool fileFindFirst(const char* path, DirectoryFileFindData* findData)
     findData->entry = readdir(findData->dir);
     while (findData->entry != nullptr) {
         char entryName[COMPAT_MAX_FNAME];
-        strcpy(entryName, fileFindGetName(findData));
+        snprintf(entryName, sizeof(entryName), "%s", fileFindGetName(findData));
         compat_strlwr(entryName);
         if (fpattern_match(findData->pattern, entryName)) {
             break;
@@ -69,7 +75,7 @@ bool fileFindNext(DirectoryFileFindData* findData)
     findData->entry = readdir(findData->dir);
     while (findData->entry != nullptr) {
         char entryName[COMPAT_MAX_FNAME];
-        strcpy(entryName, fileFindGetName(findData));
+        snprintf(entryName, sizeof(entryName), "%s", fileFindGetName(findData));
         compat_strlwr(entryName);
         if (fpattern_match(findData->pattern, entryName)) {
             break;
@@ -94,7 +100,10 @@ bool findFindClose(DirectoryFileFindData* findData)
     FindClose(findData->hFind);
 #else
     if (findData->dir != nullptr) {
-        if (closedir(findData->dir) != 0) {
+        int rc = closedir(findData->dir);
+        findData->dir = nullptr;
+        findData->entry = nullptr;
+        if (rc != 0) {
             return false;
         }
     }

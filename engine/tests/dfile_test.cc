@@ -186,6 +186,13 @@ int main()
     dfileClose(packed);
     dfileClose(plain);
 
+    // Forward-slash paths must resolve against backslash-indexed archive entries
+    // (e.g. text/english/font1.aaf or fonts/cjk/MiSans-Medium.ttf).
+    DFile* slashOpen = dfileOpen(dbase, "proto/items/00000001.pro", "rb");
+    CHECK(slashOpen != nullptr);
+    CHECK(readAll(slashOpen) == entries[2].data);
+    dfileClose(slashOpen);
+
     // Not there: nothing open, nothing lost from the kept streams.
     int kept = dbase->idleStreamsLength;
     CHECK(dfileOpen(dbase, "ART\\NONE.FRM", "rb") == nullptr);

@@ -5,6 +5,7 @@
 #include <windows.h>
 #else
 #include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 #include "platform_compat.h"
@@ -52,7 +53,21 @@ static inline bool fileFindIsDirectory(DirectoryFileFindData* findData)
 #elif defined(__WATCOMC__)
     return (findData->entry->d_attr & _A_SUBDIR) != 0;
 #else
-    return findData->entry->d_type == DT_DIR;
+    if (findData->entry == nullptr) {
+        return false;
+    }
+    if (findData->entry->d_type == DT_DIR) {
+        return true;
+    }
+    // Android FUSE and microSD (exFAT/vfat) may report DT_UNKNOWN or DT_LNK;
+    // verify via fstatat() so directories are never misclassified as files.
+    if ((findData->entry->d_type == DT_UNKNOWN || findData->entry->d_type == DT_LNK) && findData->dir != nullptr) {
+        struct stat st;
+        if (fstatat(dirfd(findData->dir), findData->entry->d_name, &st, 0) == 0) {
+            return S_ISDIR(st.st_mode);
+        }
+    }
+    return false;
 #endif
 }
 

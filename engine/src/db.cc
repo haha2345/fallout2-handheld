@@ -730,7 +730,7 @@ void fileNameListFree(char*** fileNameListPtr, int unused)
     }
 
     FileList* currentFileList = gFileListHead;
-    FileList* previousFileList = gFileListHead;
+    FileList* previousFileList = nullptr;
     while (*fileNameListPtr != currentFileList->xlist.fileNames) {
         previousFileList = currentFileList;
         currentFileList = currentFileList->next;
@@ -739,7 +739,7 @@ void fileNameListFree(char*** fileNameListPtr, int unused)
         }
     }
 
-    if (previousFileList == gFileListHead) {
+    if (previousFileList == nullptr) {
         gFileListHead = currentFileList->next;
     } else {
         previousFileList->next = currentFileList->next;

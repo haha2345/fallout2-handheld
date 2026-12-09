@@ -939,19 +939,8 @@ final class GameSaves {
             currentOut[0] = null;
         }
 
-        // The records first: until the saves are moved in they don't match
-        // (another save or none in the slot) and are ignored.
-        Map<Integer, Record> kept = readRecords(records);
-        if (!plan.removed.isEmpty()) {
-            kept.clear();
-        }
-        for (int index = 0; index < plan.saves.size(); index++) {
-            Record record = plan.saves.get(index).record;
-            record.quick = false;
-            kept.put(plan.slots.get(index), record);
-        }
-        writeRecords(records, kept);
-
+        // Persist the journal first so an early write failure never leaves
+        // saves.txt cleared/overwritten while old saves remain on disk.
         StringBuilder journal = new StringBuilder();
         for (String name : plan.removed) {
             journal.append("O\t").append(name).append('\n');
@@ -967,6 +956,20 @@ final class GameSaves {
         if (!temporary.renameTo(new File(saves, JOURNAL))) {
             throw new IOException("can't write the journal");
         }
+
+        // Write updated records before finish() commits the slots: until the
+        // saves are moved in, mismatched records are safely ignored.
+        Map<Integer, Record> kept = readRecords(records);
+        if (!plan.removed.isEmpty()) {
+            kept.clear();
+        }
+        for (int index = 0; index < plan.saves.size(); index++) {
+            Record record = plan.saves.get(index).record;
+            record.quick = false;
+            kept.put(plan.slots.get(index), record);
+        }
+        writeRecords(records, kept);
+
         finish(game);
     }
 
@@ -1000,14 +1003,24 @@ final class GameSaves {
                         if (!old.isDirectory() && !old.mkdirs()) {
                             throw new IOException("can't make " + old);
                         }
-                        if (!folder.renameTo(new File(old, parts[1]))) {
+                        File oldTarget = new File(old, parts[1]);
+                        if (oldTarget.exists()) {
+                            GameFiles.deleteRecursively(oldTarget);
+                        }
+                        if (!folder.renameTo(oldTarget)) {
                             throw new IOException("can't move " + parts[1] + " aside");
                         }
                     }
                 } else if (parts[0].equals("M")) {
                     File from = new File(staging, parts[1]);
-                    if (from.isDirectory() && !from.renameTo(new File(saves, parts[1]))) {
-                        throw new IOException("can't move " + parts[1] + " in");
+                    File dest = new File(saves, parts[1]);
+                    if (from.isDirectory()) {
+                        if (dest.exists()) {
+                            GameFiles.deleteRecursively(dest);
+                        }
+                        if (!from.renameTo(dest)) {
+                            throw new IOException("can't move " + parts[1] + " in");
+                        }
                     }
                 }
             }
