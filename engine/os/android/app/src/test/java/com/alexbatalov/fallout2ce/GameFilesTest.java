@@ -681,4 +681,33 @@ public class GameFilesTest {
         assertEquals("SAVE", read("data/SAVEGAME/SLOT01/SAVE.DAT"));
         assertFalse(exists("mods/stolen.dat"));
     }
+
+    @Test
+    public void readTextStopsEarlyAfterOneMegabyte() throws IOException {
+        final int[] chunksDelivered = { 0 };
+        final GameImport.Entry huge = new GameImport.Entry("fallout2.cfg", 3L * 1024 * 1024, "huge", false, false);
+        GameImport.Source source = new GameImport.Source() {
+            @Override
+            List<GameImport.Entry> list() {
+                return Arrays.asList(huge);
+            }
+
+            @Override
+            void read(List<GameImport.Entry> wanted, GameImport.EntrySink sink) throws IOException {
+                byte[] chunk = new byte[256 * 1024];
+                Arrays.fill(chunk, (byte) 'A');
+                sink.begin(huge);
+                for (int index = 0; index < 12; index++) {
+                    chunksDelivered[0]++;
+                    sink.data(chunk, chunk.length);
+                }
+                sink.end(huge);
+            }
+        };
+
+        String text = GameImport.readText(source, huge);
+        assertEquals(1024 * 1024, text.length());
+        // 4 chunks fill 1 MiB; the 5th triggers early abort instead of reading all 12 chunks.
+        assertEquals(5, chunksDelivered[0]);
+    }
 }

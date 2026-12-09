@@ -2,12 +2,14 @@ package com.alexbatalov.fallout2ce;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.os.LocaleList;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Locale;
 
 // The app's own screens in the game's font (TouchSettings: Classic by default,
 // PT Mono when the player chose it).
@@ -18,7 +20,9 @@ final class UiFont {
     // [gameFolder]: an earlier build's choice in that game's config, where
     // the port's settings (Games.PORT_SETTINGS) don't have it yet.
     static Typeface typeface(Context context, File gameFolder) {
-        String locale = context.getResources().getConfiguration().getLocales().get(0).toLanguageTag();
+        LocaleList locales = context.getResources().getConfiguration().getLocales();
+        Locale first = locales != null && !locales.isEmpty() ? locales.get(0) : null;
+        String locale = first != null ? first.toLanguageTag() : "";
         if (locale.startsWith("zh")) {
             try {
                 return Typeface.createFromAsset(context.getAssets(), AppLanguage.uiFontAsset(context));

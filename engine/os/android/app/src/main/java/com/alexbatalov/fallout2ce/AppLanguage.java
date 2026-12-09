@@ -2,6 +2,7 @@ package com.alexbatalov.fallout2ce;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.os.LocaleList;
 import android.util.Log;
 
 import java.util.Locale;
@@ -39,7 +40,9 @@ final class AppLanguage {
     }
 
     static String uiFontAsset(Context context) {
-        String tag = context.getResources().getConfiguration().getLocales().get(0).toLanguageTag();
+        LocaleList locales = context.getResources().getConfiguration().getLocales();
+        Locale first = locales != null && !locales.isEmpty() ? locales.get(0) : null;
+        String tag = first != null ? first.toLanguageTag() : "";
         return uiFontAssetForLanguageTag(tag);
     }
 

@@ -472,9 +472,17 @@ namespace {
             }
             position = next;
 
-            bool folder = !rawName.empty() && (rawName.back() == '/' || rawName.back() == '\\');
-            // Links of Unix tools (the file type in the high attributes).
-            bool link = (madeBy >> 8) == 3 && ((attributes >> 16) & 0170000) == 0120000;
+            bool folder = (!rawName.empty() && (rawName.back() == '/' || rawName.back() == '\\'))
+                || (!name.empty() && (name.back() == '/' || name.back() == '\\'));
+            // Links and directories of Unix (3) / macOS (19) tools (POSIX file
+            // type in the high 16 bits of external attributes).
+            uint8_t hostOs = static_cast<uint8_t>(madeBy >> 8);
+            bool unixAttrs = hostOs == 3 || hostOs == 19;
+            uint32_t unixType = (attributes >> 16) & 0170000;
+            bool link = unixAttrs && unixType == 0120000;
+            if (unixAttrs && unixType == 0040000) {
+                folder = true;
+            }
             if (folder || link) {
                 continue;
             }

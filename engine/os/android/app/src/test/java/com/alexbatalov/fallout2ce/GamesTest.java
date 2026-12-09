@@ -317,4 +317,22 @@ public class GamesTest {
         assertEquals("recovered-save", read(new File(target, "data/SAVEGAME/SLOT01/SAVE.DAT")));
         assertEquals(target, Games.current(app, media, data).folder);
     }
+
+    @Test
+    public void moveToTrashProducesUniqueTargetsWithinSameMillisecond() throws IOException {
+        File parent = temporary.newFolder("trash-parent");
+        for (int index = 0; index < 8; index++) {
+            File folder = new File(parent, "1");
+            write(new File(folder, "marker.txt"), "copy-" + index);
+            assertTrue("moveToTrash failed on iteration " + index, Games.moveToTrash(folder));
+            assertFalse(folder.exists());
+        }
+        String[] trashed = names(parent);
+        assertEquals(8, trashed.length);
+        for (String entry : trashed) {
+            assertTrue(entry, entry.startsWith(".trash-1-"));
+        }
+        Games.emptyTrashNow(parent);
+        assertEquals(0, names(parent).length);
+    }
 }

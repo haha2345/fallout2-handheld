@@ -18,11 +18,14 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.DisplayCutout;
+import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.Window;
 import android.view.WindowInsets;
 
 import org.libsdl.app.SDLActivity;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -34,6 +37,10 @@ import java.util.List;
 
 public class MainActivity extends SDLActivity {
     private static final String TAG = "Fallout2";
+    private static final int MAX_SMALL_TEXT_BYTES = 1024 * 1024;
+    // Cached display cutout safe insets (left, top, right, bottom) updated on
+    // the UI thread so SDL's thread never queries View.getRootWindowInsets().
+    private static volatile int[] cachedSafeInsets = new int[4];
     private boolean noExit = false;
     // The game played: its folder and its private one (Games.java).
     private Games.Game game;
@@ -142,6 +149,8 @@ public class MainActivity extends SDLActivity {
             finish();
             return;
         }
+
+        installSafeInsetsListener();
 
         // Played now (the list of games: the one played last first).
         try {
@@ -281,8 +290,10 @@ public class MainActivity extends SDLActivity {
             try (InputStream in = assets.open(path); OutputStream out = new FileOutputStream(target)) {
                 byte[] buffer = new byte[65536];
                 int read;
-                while ((read = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, read);
+                while ((read = in.read(buffer)) != -1) {
+                    if (read > 0) {
+                        out.write(buffer, 0, read);
+                    }
                 }
             }
             return;
@@ -307,11 +318,20 @@ public class MainActivity extends SDLActivity {
         file.delete();
     }
 
-    private static String readText(File file) {
+    static String readText(File file) {
         try (InputStream in = new FileInputStream(file)) {
-            byte[] data = new byte[(int) file.length()];
-            int read = in.read(data);
-            return new String(data, 0, Math.max(read, 0), StandardCharsets.UTF_8);
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int total = 0;
+            int read;
+            while (total < MAX_SMALL_TEXT_BYTES
+                && (read = in.read(buffer, 0, Math.min(buffer.length, MAX_SMALL_TEXT_BYTES - total))) != -1) {
+                if (read > 0) {
+                    out.write(buffer, 0, read);
+                    total += read;
+                }
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException e) {
             return "";
         }
@@ -333,6 +353,7 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        refreshSafeInsets();
         UpdateManager.resumed(true);
         // Frames stop while it's away: counted from now.
         watchdog.reset(SystemClock.uptimeMillis());
@@ -478,23 +499,67 @@ public class MainActivity extends SDLActivity {
         return ViewConfiguration.getLongPressTimeout();
     }
 
-    // Called from native code (hud_layout.cc): display cutout safe insets in
-    // pixels - left, top, right, bottom.
-    public static int[] getSafeInsets() {
-        final int[] insets = new int[4];
-        if (Build.VERSION.SDK_INT >= 28 && mSingleton != null) {
-            final WindowInsets windowInsets = mSingleton.getWindow().getDecorView().getRootWindowInsets();
-            if (windowInsets != null) {
-                final DisplayCutout cutout = windowInsets.getDisplayCutout();
-                if (cutout != null) {
-                    insets[0] = cutout.getSafeInsetLeft();
-                    insets[1] = cutout.getSafeInsetTop();
-                    insets[2] = cutout.getSafeInsetRight();
-                    insets[3] = cutout.getSafeInsetBottom();
-                }
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            refreshSafeInsets();
+        }
+    }
+
+    private void installSafeInsetsListener() {
+        if (Build.VERSION.SDK_INT < 28) {
+            return;
+        }
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        View decorView = window.getDecorView();
+        if (decorView != null) {
+            decorView.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+                updateSafeInsetsFrom(windowInsets);
+                return view.onApplyWindowInsets(windowInsets);
+            });
+            updateSafeInsetsFrom(decorView.getRootWindowInsets());
+            decorView.requestApplyInsets();
+        }
+    }
+
+    private void refreshSafeInsets() {
+        if (Build.VERSION.SDK_INT < 28) {
+            return;
+        }
+        Window window = getWindow();
+        if (window == null) {
+            return;
+        }
+        View decorView = window.getDecorView();
+        if (decorView != null) {
+            updateSafeInsetsFrom(decorView.getRootWindowInsets());
+        }
+    }
+
+    private static void updateSafeInsetsFrom(WindowInsets windowInsets) {
+        int[] insets = new int[4];
+        if (Build.VERSION.SDK_INT >= 28 && windowInsets != null) {
+            DisplayCutout cutout = windowInsets.getDisplayCutout();
+            if (cutout != null) {
+                insets[0] = cutout.getSafeInsetLeft();
+                insets[1] = cutout.getSafeInsetTop();
+                insets[2] = cutout.getSafeInsetRight();
+                insets[3] = cutout.getSafeInsetBottom();
             }
         }
-        return insets;
+        cachedSafeInsets = insets;
+    }
+
+    // Called from native code (hud_layout.cc): display cutout safe insets in
+    // pixels - left, top, right, bottom. Reads the UI-thread cached snapshot
+    // so SDL's thread never touches View/Window APIs across threads.
+    public static int[] getSafeInsets() {
+        int[] cached = cachedSafeInsets;
+        return new int[] { cached[0], cached[1], cached[2], cached[3] };
     }
 
     // Called from native code (platform/android/paths.cc): the game's folder

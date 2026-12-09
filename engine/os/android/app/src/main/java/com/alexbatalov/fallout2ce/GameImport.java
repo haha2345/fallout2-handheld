@@ -154,8 +154,10 @@ final class GameImport {
                     }
                     sink.begin(entry);
                     int read;
-                    while ((read = stream.read(buffer)) > 0) {
-                        sink.data(buffer, read);
+                    while ((read = stream.read(buffer)) != -1) {
+                        if (read > 0) {
+                            sink.data(buffer, read);
+                        }
                     }
                     sink.end(entry);
                 }
@@ -599,26 +601,43 @@ final class GameImport {
         return values;
     }
 
+    private static final int MAX_TEXT_BYTES = 1024 * 1024;
+
+    private static final class TextLimitReachedException extends IOException {
+    }
+
     // [entry]'s text, a config's (up to a megabyte).
-    private static String readText(Source source, Entry entry) throws IOException {
+    static String readText(Source source, Entry entry) throws IOException {
         ByteArrayOutputStream text = new ByteArrayOutputStream();
-        source.read(Collections.singletonList(entry), new EntrySink() {
-            @Override
-            public void begin(Entry entry) {
-            }
-
-            @Override
-            public void data(byte[] buffer, int length) {
-                // A config, not a megabyte.
-                if (text.size() < 1024 * 1024) {
-                    text.write(buffer, 0, length);
+        try {
+            source.read(Collections.singletonList(entry), new EntrySink() {
+                @Override
+                public void begin(Entry entry) {
                 }
-            }
 
-            @Override
-            public void end(Entry entry) {
-            }
-        });
+                @Override
+                public void data(byte[] buffer, int length) throws IOException {
+                    // A config, not a megabyte: stop reading/decompressing once capped.
+                    int remaining = MAX_TEXT_BYTES - text.size();
+                    if (remaining <= 0) {
+                        throw new TextLimitReachedException();
+                    }
+                    int toWrite = Math.min(length, remaining);
+                    if (toWrite > 0) {
+                        text.write(buffer, 0, toWrite);
+                    }
+                    if (length > remaining) {
+                        throw new TextLimitReachedException();
+                    }
+                }
+
+                @Override
+                public void end(Entry entry) {
+                }
+            });
+        } catch (TextLimitReachedException ignored) {
+            // Reached the 1 MiB limit; return the prefix already collected.
+        }
         return new String(text.toByteArray(), StandardCharsets.ISO_8859_1);
     }
 
@@ -792,8 +811,10 @@ final class GameImport {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[16384];
             int read;
-            while ((read = in.read(buffer)) > 0) {
-                out.write(buffer, 0, read);
+            while ((read = in.read(buffer)) != -1) {
+                if (read > 0) {
+                    out.write(buffer, 0, read);
+                }
             }
             return out.toByteArray();
         }

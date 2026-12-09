@@ -1,5 +1,6 @@
 package com.alexbatalov.fallout2ce;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -16,6 +17,8 @@ final class GameLanguage {
     private static final String[] TRADITIONAL = {
         "cht", "traditional", "traditional-chinese", "zh-tw", "zh-hk", "zh-mo", "zh-hant"
     };
+
+    private static final int MAX_CONFIG_BYTES = 1024 * 1024;
 
     private GameLanguage() {
     }
@@ -113,14 +116,27 @@ final class GameLanguage {
         }
     }
 
+    static String safeConfigPath(String rawName) {
+        if (rawName == null) {
+            return "fallout2.cfg";
+        }
+        String normalized = rawName.trim().replace('\\', '/');
+        if (normalized.isEmpty() || normalized.contains(":") || normalized.startsWith("/")
+            || normalized.endsWith("/") || normalized.indexOf('\0') != -1) {
+            return "fallout2.cfg";
+        }
+        for (String segment : normalized.split("/", -1)) {
+            if ("..".equals(segment)) {
+                return "fallout2.cfg";
+            }
+        }
+        return normalized;
+    }
+
     private static File configFile(File game) {
         File ddraw = file(game, "ddraw.ini");
-        String name = ddraw != null ? configValue(readQuietly(ddraw), "Misc", "ConfigFile") : null;
-        if (name == null || name.isEmpty() || name.contains(":") || name.startsWith("/")
-            || name.replace('\\', '/').contains("../")) {
-            name = "fallout2.cfg";
-        }
-        File config = game != null ? file(game, name.replace('\\', '/')) : null;
+        String name = safeConfigPath(ddraw != null ? configValue(readQuietly(ddraw), "Misc", "ConfigFile") : null);
+        File config = game != null ? file(game, name) : null;
         return config != null ? config : new File(game, name);
     }
 
@@ -150,13 +166,18 @@ final class GameLanguage {
 
     private static String read(File file) throws IOException {
         try (FileInputStream in = new FileInputStream(file)) {
-            byte[] data = new byte[(int) file.length()];
-            int length = 0;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16384];
+            int total = 0;
             int read;
-            while (length < data.length && (read = in.read(data, length, data.length - length)) > 0) {
-                length += read;
+            while (total < MAX_CONFIG_BYTES
+                && (read = in.read(buffer, 0, Math.min(buffer.length, MAX_CONFIG_BYTES - total))) != -1) {
+                if (read > 0) {
+                    out.write(buffer, 0, read);
+                    total += read;
+                }
             }
-            return new String(data, 0, length, StandardCharsets.ISO_8859_1);
+            return new String(out.toByteArray(), StandardCharsets.ISO_8859_1);
         }
     }
 

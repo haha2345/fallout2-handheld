@@ -290,8 +290,9 @@ android {
         }
     }
 
-    // Extract native libs on install so 16 KB page devices don't need
-    // 16 KB zip alignment (unsupported by this AGP version).
+    // Keep compressed native libs extracted on install: reduces APK download
+    // size and stays compatible with 16 KB page-size devices without requiring
+    // uncompressed 16 KB zip alignment (AGP 8.5.1+ supports both).
     packaging {
         jniLibs {
             useLegacyPackaging true

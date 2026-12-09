@@ -3,7 +3,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -151,16 +150,8 @@ namespace {
             return fail(error, "stat", from, errno);
         }
         if (S_ISLNK(info.st_mode)) {
-            std::vector<char> target(PATH_MAX + 1);
-            ssize_t length = readlink(from.c_str(), target.data(), PATH_MAX);
-            if (length < 0) {
-                return fail(error, "read link", from, errno);
-            }
-            target[static_cast<size_t>(length)] = '\0';
-            unlink(to.c_str());
-            if (symlink(target.data(), to.c_str()) != 0) {
-                return fail(error, "link", to, errno);
-            }
+            // Skip symbolic links rather than recreating external or dangling
+            // links inside the copied game folder.
             return true;
         }
         if (S_ISREG(info.st_mode)) {

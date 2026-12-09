@@ -1,8 +1,9 @@
-// Game folder walks test (src/file_tree.cc): a copy has every file whole,
-// its times and links; the size counts files only; progress grows to the
-// total and false from it stops the copy; a deletion leaves nothing; names
-// not in UTF-8 (cp1251 of a game from Windows) are copied, counted and
-// deleted where the file system takes them (APFS doesn't).
+// Game folder walks test (src/file_tree.cc): a copy has every file whole
+// and its times while skipping symlinks; the size counts files only; progress
+// grows to the total and false from it stops the copy; a deletion leaves
+// nothing (without following symlinks); names not in UTF-8 (cp1251 of a game
+// from Windows) are copied, counted and deleted where the file system takes
+// them (APFS doesn't).
 
 #include <errno.h>
 #include <fcntl.h>
@@ -135,9 +136,8 @@ int main()
     CHECK(readFile(to + "/data/SAVEGAME/SLOT01/SAVE.DAT") == save);
     CHECK(modified(to + "/data/SAVEGAME/SLOT01/SAVE.DAT") == 1000000000);
     CHECK(exists(to + "/mods"));
-    char link[64] = {};
-    CHECK(readlink((to + "/link.dat").c_str(), link, sizeof(link) - 1) > 0);
-    CHECK(strcmp(link, "master.dat") == 0);
+    // Symlinks are intentionally skipped during copyTree.
+    CHECK(!exists(to + "/link.dat"));
     if (oddNames) {
         CHECK(readFile(to + "/data/\xcf\xc5\xd7\xc0\xd2\xdcjo.TXT") == "readme");
     }
@@ -165,7 +165,9 @@ int main()
     // turn); a missing path is no failure.
     CHECK(fileTreeDelete(stopped, &error));
     CHECK(!exists(stopped));
+    CHECK(symlink("master.dat", (to + "/link.dat").c_str()) == 0);
     CHECK(fileTreeDelete(to + "/link.dat", &error));
+    CHECK(!exists(to + "/link.dat"));
     CHECK(exists(to + "/master.dat"));
     CHECK(fileTreeDelete(to, &error));
     CHECK(!exists(to));

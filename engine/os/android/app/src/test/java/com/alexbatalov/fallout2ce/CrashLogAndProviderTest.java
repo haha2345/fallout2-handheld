@@ -150,4 +150,23 @@ public class CrashLogAndProviderTest {
         assertFalse(new File(root, "ce.dat.tmp").exists());
         assertFalse(new File(root, "ce.dat.old").exists());
     }
+
+    @Test
+    public void mainActivityReadTextCapsAtOneMegabyteAndSafeInsetsReturnsFreshCopy() throws Exception {
+        File oversized = folder.newFile("huge.txt");
+        byte[] block = new byte[65536];
+        Arrays.fill(block, (byte) 'x');
+        try (FileOutputStream out = new FileOutputStream(oversized)) {
+            for (int index = 0; index < 20; index++) {
+                out.write(block);
+            }
+        }
+        String text = MainActivity.readText(oversized);
+        assertEquals(1024 * 1024, text.length());
+
+        int[] insets = MainActivity.getSafeInsets();
+        assertArrayEquals(new int[] { 0, 0, 0, 0 }, insets);
+        insets[0] = 99;
+        assertArrayEquals(new int[] { 0, 0, 0, 0 }, MainActivity.getSafeInsets());
+    }
 }

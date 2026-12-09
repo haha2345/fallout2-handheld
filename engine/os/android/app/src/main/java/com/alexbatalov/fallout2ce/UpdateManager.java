@@ -66,7 +66,7 @@ final class UpdateManager {
     private static boolean pendingCheck, pendingManual;
     private static boolean automaticCheckAttempted;
     private static volatile boolean cancelled;
-    private static volatile long downloaded, total;
+    private static long downloaded, total;
     private static volatile HttpURLConnection activeConnection;
     private static boolean foreground, activeScreen;
     // A late task from a closed dialog cannot install for a newly opened one.
@@ -124,7 +124,7 @@ final class UpdateManager {
         if (release == null) return "";
         return release.optString(field == 0 ? "tag" : field == 1 ? "name" : "notes", "");
     }
-    static long[] progress() { return new long[] { downloaded, total }; }
+    static synchronized long[] progress() { return new long[] { downloaded, total }; }
 
     static synchronized void setActive(boolean value) {
         activeScreen = value;
@@ -157,7 +157,6 @@ final class UpdateManager {
         long last = preferences.getLong("last_check." + repository, 0);
         // A clock moved backwards doesn't suppress checks indefinitely.
         if (!UpdateRelease.shouldCheck(now, last, manual)) return;
-        preferences.edit().putLong("last_check." + repository, now).apply();
         state = CHECKING;
         error = NO_ERROR;
         final int run = generation;
@@ -165,6 +164,12 @@ final class UpdateManager {
         worker.execute(() -> {
             try {
                 JSONObject response = new JSONObject(readResponse("https://api.github.com/repos/" + repo + "/releases/latest"));
+                synchronized (UpdateManager.class) {
+                    if (run != generation) return;
+                    // Record last_check only after a real response so offline/network
+                    // failures do not trigger the 1-hour automatic check cooldown.
+                    preferences.edit().putLong("last_check." + repo, System.currentTimeMillis()).apply();
+                }
                 JSONObject candidate = candidate(response, repo);
                 boolean same;
                 synchronized (UpdateManager.class) {
@@ -246,12 +251,16 @@ final class UpdateManager {
                 long started = System.nanoTime();
                 try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
                     byte[] buffer = new byte[65536];
+                    long written = 0;
                     int count;
                     while (!cancelled && (count = in.read(buffer)) != -1) {
                         if (System.nanoTime() - started > 10 * 60 * 1000000000L) throw new IOException("Update download timed out");
-                        if (downloaded + count > size) throw new IOException("Wrong APK size");
+                        if (written + count > size) throw new IOException("Wrong APK size");
                         out.write(buffer, 0, count);
-                        downloaded += count;
+                        written += count;
+                        synchronized (UpdateManager.class) {
+                            if (run == generation) downloaded = written;
+                        }
                     }
                     out.getFD().sync();
                 }
@@ -433,20 +442,29 @@ final class UpdateManager {
     // An archive's signingInfo can be missing on some Android versions (the
     // update failed verification on a Pixel 4 with Android 13, #20): the
     // archive's signatures are asked for too and used then.
-    private static byte[][] signers(PackageInfo info) {
+    @SuppressWarnings("deprecation")
+    static byte[][] signers(PackageInfo info) {
+        if (info == null) return null;
         Signature[] values = Build.VERSION.SDK_INT >= 28 && info.signingInfo != null
-            ? info.signingInfo.getApkContentsSigners() : info.signatures;
-        if (values == null) return null;
+            ? info.signingInfo.getApkContentsSigners() : null;
+        if (values == null || values.length == 0) values = info.signatures;
+        if (values == null || values.length == 0) return null;
         byte[][] bytes = new byte[values.length][];
-        for (int index = 0; index < values.length; index++) bytes[index] = values[index].toByteArray();
+        for (int index = 0; index < values.length; index++) {
+            if (values[index] == null) return null;
+            bytes[index] = values[index].toByteArray();
+        }
         return bytes;
     }
 
     // Throws InvalidApkException naming the failed check: the game's problem
     // report shows it (error_report.h), the log has it for adb.
+    @SuppressWarnings("deprecation")
     private static void verify(File apk, JSONObject selected) throws PackageManager.NameNotFoundException, IOException {
         PackageManager pm = context.getPackageManager();
-        int flags = Build.VERSION.SDK_INT >= 28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+        int flags = Build.VERSION.SDK_INT >= 28
+            ? PackageManager.GET_SIGNING_CERTIFICATES | PackageManager.GET_SIGNATURES
+            : PackageManager.GET_SIGNATURES;
         PackageInfo installed = pm.getPackageInfo(context.getPackageName(), flags);
         String problem = apkProblem(pm, context.getPackageName(), installed, apk, selected);
         if (problem != null) {
@@ -563,15 +581,21 @@ final class UpdateManager {
         return UpdateRelease.trustedUrl(url);
     }
 
+    static String acceptHeaderForUrl(URL url) {
+        return url != null && "api.github.com".equalsIgnoreCase(url.getHost())
+            ? "application/vnd.github+json" : "*/*";
+    }
+
     private static HttpURLConnection connect(String address) throws IOException {
         for (int redirects = 0; redirects <= 5; redirects++) {
             if (!trustedUrl(address)) throw new IOException("Untrusted update URL");
-            HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
+            URL url = new URL(address);
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection();
             connection.setConnectTimeout(10000);
             connection.setReadTimeout(10000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("User-Agent", "fallout2-ce-mobile/" + appVersion);
-            connection.setRequestProperty("Accept", "application/vnd.github+json");
+            connection.setRequestProperty("Accept", acceptHeaderForUrl(url));
             int status;
             try { status = connection.getResponseCode(); }
             catch (IOException e) {
@@ -582,7 +606,7 @@ final class UpdateManager {
             String location = connection.getHeaderField("Location");
             connection.disconnect();
             if ((status == 301 || status == 302 || status == 303 || status == 307 || status == 308) && location != null) {
-                address = new URL(new URL(address), location).toExternalForm();
+                address = new URL(url, location).toExternalForm();
                 continue;
             }
             if (status == 403 || status == 429) throw new ServiceException();

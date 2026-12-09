@@ -126,4 +126,5 @@
     <string name="games_folder_moving">Переношу игру…</string>
     <string name="games_folder_progress">%1$s из %2$s</string>
     <string name="games_folder_no_space">Не хватает свободного места: нужно ещё %s.</string>
+    <string name="share_logs_chooser">Поделиться или сохранить журнал диагностики</string>
 </resources>

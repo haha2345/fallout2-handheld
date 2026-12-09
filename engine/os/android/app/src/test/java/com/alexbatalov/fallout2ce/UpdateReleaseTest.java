@@ -1,5 +1,6 @@
 package com.alexbatalov.fallout2ce;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
@@ -9,6 +10,7 @@ import org.junit.Test;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
 public class UpdateReleaseTest {
@@ -144,5 +146,20 @@ public class UpdateReleaseTest {
         assertFalse(UpdateRelease.sameSigners(null, a));
         assertFalse(UpdateRelease.sameSigners(new byte[0][], new byte[0][]));
         assertFalse(UpdateRelease.sameSigners(new byte[][] { {} }, new byte[][] { {} }));
+    }
+
+    @Test
+    public void updateManagerAcceptHeaderSignersAndProgressDefaults() throws Exception {
+        assertEquals("application/vnd.github+json",
+            UpdateManager.acceptHeaderForUrl(new URL("https://api.github.com/repos/haha2345/fallout2-handheld/releases/latest")));
+        assertEquals("*/*",
+            UpdateManager.acceptHeaderForUrl(new URL("https://github.com/haha2345/fallout2-handheld/releases/download/v1.1.0/app.apk")));
+        assertEquals("*/*",
+            UpdateManager.acceptHeaderForUrl(new URL("https://release-assets.githubusercontent.com/file?token=example")));
+        assertEquals("*/*",
+            UpdateManager.acceptHeaderForUrl(new URL("https://objects.githubusercontent.com/file")));
+        assertEquals("*/*", UpdateManager.acceptHeaderForUrl(null));
+        assertNull(UpdateManager.signers(null));
+        assertArrayEquals(new long[] { 0, 0 }, UpdateManager.progress());
     }
 }

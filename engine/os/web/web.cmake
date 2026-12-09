@@ -33,10 +33,10 @@ target_link_options(${EXECUTABLE_NAME} PRIVATE
     -sEXPORTED_RUNTIME_METHODS=callMain,FS
     -sEXPORT_NAME=createFallout2
     -sEXIT_RUNTIME
-    --js-library=${CMAKE_SOURCE_DIR}/os/web/gamefs.js
-    --js-library=${CMAKE_SOURCE_DIR}/os/web/userfs.js)
+    --js-library=${CMAKE_CURRENT_SOURCE_DIR}/os/web/gamefs.js
+    --js-library=${CMAKE_CURRENT_SOURCE_DIR}/os/web/userfs.js)
 set_property(TARGET ${EXECUTABLE_NAME} APPEND PROPERTY LINK_DEPENDS
-    "${CMAKE_SOURCE_DIR}/os/web/gamefs.js" "${CMAKE_SOURCE_DIR}/os/web/userfs.js")
+    "${CMAKE_CURRENT_SOURCE_DIR}/os/web/gamefs.js" "${CMAKE_CURRENT_SOURCE_DIR}/os/web/userfs.js")
 set_target_properties(${EXECUTABLE_NAME} PROPERTIES OUTPUT_NAME "fallout2-ce" SUFFIX ".js")
 
 # No version or commit in the engine: the page gives them (app_version.h),
@@ -59,7 +59,7 @@ target_link_options(fallout2-archive PRIVATE -O2 -sASYNCIFY -sALLOW_MEMORY_GROWT
     -sEXPORTED_FUNCTIONS=_malloc,_free --no-entry)
 set_target_properties(fallout2-archive PROPERTIES SUFFIX ".js")
 add_custom_target(web-dist
-    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/os/web/package.py"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/os/web/package.py"
         --engine "$<TARGET_FILE:${EXECUTABLE_NAME}>"
         --dat-tool "${FALLOUT_WEB_DAT_TOOL}"
         --output "${FALLOUT_WEB_DIST_DIR}"

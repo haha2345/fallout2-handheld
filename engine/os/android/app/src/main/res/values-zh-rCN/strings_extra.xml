@@ -1,6 +1,5 @@
 <resources>
     <string name="import_choose_game">这里有 Fallout 2，以及位于其文件夹 %s 中、使用其文件的模组。要安装哪一个？</string>
-    <string name="import_fallout2" translatable="false">Fallout 2</string>
     <string name="import_no_space_left">复制时手机空间已用完。请释放空间后重试。</string>
     <string name="import_unofficial">这是非官方的 Fallout 2 Community Edition 触屏移植版，与 Microsoft、Bethesda Softworks、ZeniMax 或 Interplay 无关，也未获其背书。</string>
 

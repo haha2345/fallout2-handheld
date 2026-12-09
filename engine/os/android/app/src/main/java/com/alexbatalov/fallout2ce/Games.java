@@ -24,6 +24,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 
 // The app's games: each one a folder of its own, as on a computer
 // (files/games/<id>, the engine works in it), with the port's records of its
@@ -56,6 +57,7 @@ final class Games {
     private static final String STARTING = "starting.txt";
     // Folders of a deleted game while they're deleted.
     private static final String TRASH = ".trash-";
+    private static final AtomicLong TRASH_SEQUENCE = new AtomicLong();
     // A game's card for the list (game_card.cc), in its private folder.
     private static final String CARD_TEXT = "card.txt";
     private static final String CARD_PICTURE = "card.png";
@@ -260,11 +262,11 @@ final class Games {
             for (String field : new String[] { "name", "added", "played", KEY_LOCATION }) {
                 registry.remove(key(id, field));
             }
-            File folder = new File(game.folder.getParentFile(), TRASH + id + "-" + System.currentTimeMillis());
+            File folder = trashTarget(game.folder.getParentFile(), id);
             if (game.folder.exists() && !game.folder.renameTo(folder)) {
                 throw new IOException("not moved away: " + id);
             }
-            File dataFolder = new File(new File(data, GAMES), TRASH + id + "-" + System.currentTimeMillis());
+            File dataFolder = trashTarget(new File(data, GAMES), id);
             if (game.data.exists() && !game.data.renameTo(dataFolder)) {
                 throw new IOException("records not moved away: " + id);
             }
@@ -340,11 +342,11 @@ final class Games {
                 registry.remove(key(id, "name"));
                 registry.remove(key(id, "played"));
                 registry.remove(key(id, KEY_LOCATION));
-                File away = new File(game.folder.getParentFile(), TRASH + id + "-" + System.currentTimeMillis());
+                File away = trashTarget(game.folder.getParentFile(), id);
                 if (game.folder.exists() && !game.folder.renameTo(away)) {
                     throw new IOException("not moved away: " + id);
                 }
-                File dataAway = new File(new File(privateData, GAMES), TRASH + id + "-" + System.currentTimeMillis());
+                File dataAway = trashTarget(new File(privateData, GAMES), id);
                 if (game.data.exists() && !game.data.renameTo(dataAway)) {
                     throw new IOException("records not moved away: " + id);
                 }
@@ -663,10 +665,14 @@ final class Games {
         }
     }
 
+    static File trashTarget(File parent, String name) {
+        return new File(parent, TRASH + name + "-" + System.currentTimeMillis() + "-" + TRASH_SEQUENCE.incrementAndGet());
+    }
+
     // [folder] renamed away in its own folder (`TRASH`): gone at once for
     // the games, deleted later (`emptyTrash`).
-    private static boolean moveToTrash(File folder) {
-        File away = new File(folder.getParentFile(), TRASH + folder.getName() + "-" + System.currentTimeMillis());
+    static boolean moveToTrash(File folder) {
+        File away = trashTarget(folder.getParentFile(), folder.getName());
         return folder.renameTo(away);
     }
 
