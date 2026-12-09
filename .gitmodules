@@ -1,4 +1,0 @@
-[submodule "engine"]
-	path = engine
-	url = https://github.com/haha2345/fallout2-handheld-engine.git
-	branch = feat/handheld-hf162d
