@@ -5,8 +5,9 @@ Verifies without a physical Android device:
   1. APK v1/v2/v3 signature via Android SDK apksigner.
   2. ARM64 ELF64 native shared libraries (libfallout2-ce.so, libfallout2-import.so).
   3. Bundled MiSans assets inside assets/ce.dat/fonts/cjk/ and absence of NotoSans*.
-  4. All ce.msg localization IDs (1300..1491) across english/chinese/cht and 100%
-     glyph coverage in MiSans-Medium.ttf via pure-Python TrueType cmap parsing.
+  4. All ce.msg localization IDs (1300..1614) across english/chinese/cht and 100%
+     glyph coverage in MiSans-Medium.ttf via pure-Python TrueType cmap parsing,
+     plus the bundled 19-chapter UTF-8 walkthrough (handheld_guide.txt).
   5. Integrity of zz_hf162d_handheld_fix.dat (db.cc case-insensitive ASCII sort,
      zlib decompression, zero signal_close_game opcode in glochkzf.int,
      mods_order_handheld.txt load ordering including P0 mods, and physical GBK
@@ -305,7 +306,7 @@ def main() -> int:
             f"MiSansLatin-Medium={len(latin_cps)} glyphs, 0 NotoSans* files"
         )
 
-        # 4. ce.msg encoding, completeness (1300..1491), and 100% glyph coverage
+        # 4. ce.msg encoding, completeness (1300..1614), and 100% glyph coverage
         lang_encodings = {
             "english": "cp1252",
             "chinese": "gb18030",
@@ -318,9 +319,9 @@ def main() -> int:
                 raise AssertionError(f"APK missing {msg_path}")
             parsed_msgs[lang] = parse_msg_entries(zf.read(msg_path), enc)
 
-        eng_handheld_ids = {i for i in parsed_msgs["english"] if 1300 <= i <= 1491}
+        eng_handheld_ids = {i for i in parsed_msgs["english"] if 1300 <= i <= 1614}
         for lang in ("chinese", "cht"):
-            lang_handheld_ids = {i for i in parsed_msgs[lang] if 1300 <= i <= 1491}
+            lang_handheld_ids = {i for i in parsed_msgs[lang] if 1300 <= i <= 1614}
             missing_ids = sorted(eng_handheld_ids - lang_handheld_ids)
             if missing_ids:
                 raise AssertionError(f"{lang}/game/ce.msg missing handheld IDs: {missing_ids}")
@@ -339,7 +340,22 @@ def main() -> int:
             raise AssertionError(f"Missing MiSans glyphs in ce.msg: {missing_glyphs[:10]}")
         print(
             f"[PASS] ce.msg verified across english/chinese/cht "
-            f"({len(eng_handheld_ids)} handheld IDs in 1300..1491, 0 missing glyphs)"
+            f"({len(eng_handheld_ids)} handheld IDs in 1300..1614, 0 missing glyphs)"
+        )
+
+        guide_asset = "assets/ce.dat/text/chinese/game/handheld_guide.txt"
+        if guide_asset not in names:
+            raise AssertionError(f"APK missing bundled walkthrough: {guide_asset}")
+        guide_txt = zf.read(guide_asset).decode("utf-8")
+        guide_chapters = [ln for ln in guide_txt.splitlines() if ln.startswith("# ")]
+        if len(guide_chapters) < 18:
+            raise AssertionError(f"Bundled walkthrough has too few chapters: {len(guide_chapters)}")
+        guide_missing = [ch for ch in guide_txt if ord(ch) >= 0x20 and ord(ch) not in supported_cps]
+        if guide_missing:
+            raise AssertionError(f"Bundled walkthrough has missing MiSans glyphs: {guide_missing[:10]}")
+        print(
+            f"[PASS] Bundled walkthrough verified: {len(guide_chapters)} chapters, "
+            f"{len(guide_txt):,} chars, 0 missing glyphs"
         )
 
     # 5. DAT fix pack & mods_order verification

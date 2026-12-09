@@ -114,6 +114,13 @@ if (Test-Path $OverlayDir) {
         if ($LASTEXITCODE -ne 0) { throw "Failed to push ddraw.ini" }
         $pushedRemoteFiles.Add($remoteDdraw)
     }
+    $guideTxt = Join-Path $OverlayDir "handheld_guide.txt"
+    if (Test-Path $guideTxt) {
+        $remoteGuide = "$GameRemoteDir/handheld_guide.txt"
+        & $adb @adbArgs push $guideTxt $remoteGuide
+        if ($LASTEXITCODE -ne 0) { throw "Failed to push handheld_guide.txt" }
+        $pushedRemoteFiles.Add($remoteGuide)
+    }
     $modsOverlayDir = Join-Path $OverlayDir "mods"
     if (Test-Path $modsOverlayDir) {
         Get-ChildItem $modsOverlayDir -File -Filter "*.ini" | ForEach-Object {

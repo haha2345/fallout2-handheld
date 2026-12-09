@@ -1800,8 +1800,10 @@ def build_fix_dat_and_mods_order() -> dict:
         txt = txt.replace("[Highlighting]  [高亮显示]", "[Highlighting] ; [高亮显示]")
         txt = txt.replace("[CombatControl]  [战斗控制]", "[CombatControl] ; [战斗控制]")
         txt = re.sub(r"^Key=42\b", "Key=0 ; [HF162D-Fix] Disabled to avoid double-highlighting conflict with fo2tweaks", txt, flags=re.MULTILINE)
+        txt = re.sub(r"^OutlineColorContainers=4\b", "OutlineColorContainers=32\r\nOutlineColorContainersEmpty=4", txt, flags=re.MULTILINE)
+        txt = re.sub(r"^OutlineColorCorpses=4\b", "OutlineColorCorpses=32\r\nOutlineColorCorpsesEmpty=4", txt, flags=re.MULTILINE)
         dat_payloads["mods\\sfall-mods.ini"] = encode_gbk_safe(txt)
-        fix_log.append({"file": "mods\\sfall-mods.ini", "actions_sample": ["Fixed section headers with ';'", "Converted UTF-8 -> GBK", "Set Highlighting Key=0"]})
+        fix_log.append({"file": "mods\\sfall-mods.ini", "actions_sample": ["Fixed section headers with ';'", "Converted UTF-8 -> GBK", "Set Highlighting Key=0", "Differentiated non-empty (32) vs empty (4) container/corpse outlines"]})
 
     # 4. Fix mods/fo2tweaks.ini (disable CE-incompatible improved_grenades=0, convert UTF-8 -> GBK)
     fo2tw_p = resolve_source_file("mods/fo2tweaks.ini")

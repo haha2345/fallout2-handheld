@@ -1,10 +1,10 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.0.0`）
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.1.0`）
 
-> **当前版本**：`v1.0.0`（`versionName=1.0.0`, `versionCode=10100000`）
+> **当前版本**：`v1.1.0`（`versionName=1.1.0`, `versionCode=10101000`）
 >
 > **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机及 Android 平板  
 > **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）  
-> **当前验证范围**：**本地全量编译、WSL2 ASan/UBSan 集成测试、离线发布验签及 Android 15 真机实测全部完成**
+> **当前验证范围**：**本地全量编译、WSL2 ASan/UBSan 集成测试、离线发布验签及 Android 15 平板真机实测全部完成**
 
 ---
 
@@ -12,10 +12,10 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk` | `9,919,645` 字节 (`9.46 MiB`)；`v1.0.0`（`10100000`），APK Signature Scheme v2 正式证书验签通过 |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk.sha256` | `fb90da781fdd5e903e9ef7aa658c6f52bf963b24d5e84721a92427bb754b2fe8` |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` | `10,070,517` 字节 (`9.60 MiB`)；`v1.1.0`（`10101000`），APK Signature Scheme v2 正式证书验签通过 |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk.sha256` | `a9264ff1c1facb83e308d793b2842beb86c641c65531f3cedd280ade28349a08` |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
-| **物理 GBK `.ini` 覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（`ddraw.ini` + 6 个 `mods/*.ini`），无 BOM |
+| **物理 GBK `.ini` 与攻略覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（无 BOM）+ 19 章纯文本全流程真实攻略 `handheld_guide.txt` |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
 | **多 Mod 审计与逆向报告** | [MOD_AUDIT_REPORT.md](MOD_AUDIT_REPORT.md) | 覆盖 33 个活跃层 + 10 个禁用 Mod，AUD-01 ~ AUD-08 全量结果 |
 | **离线全量验收脚本** | [verify_release.py](../tools/verify_release.py) | 一键校验签名、ELF64 AArch64、MiSans 字库、`.msg`、DAT、P0 Mod 与 `handheld_overlay/` |
@@ -57,6 +57,11 @@
 5. **Stage 2 — P1 功能缺口补齐与实景 ASan 集成测试**：
    - **战斗体验 P1（`src/combat_tactics.{h,cc}`, `src/combat_tactics_logic.{h,cc}`, `src/touch_hud.cc`, `src/world_view.{h,cc}`, `src/tactical_view.{h,cc}`, `src/touch_controls.cc`）**：快捷嗑药改用动态 `inventoryGetInvenApCost()`（支持原版 4 AP 及 Quick Pockets 减免）；新增只读 `combatTacticsPreviewApproach` 并在世界地图绘制绿色虚线路径、落点与总 AP/命中率胶囊；投掷/火箭 `blastRadius > 0` 支持无锁定目标时按光标/待定格显示波及范围；致残状态细分为手臂（`1467`）/腿部（`1468`）；友军误伤红框与警示胶囊采用脉冲闪烁；触控 `EndTurn` 接入 `EndTurnConfirmState` 2.5s 防误触二段确认；修复 R3 放大镜松开卡死且通过 `worldViewSetTemporaryZoom` 与 `tacticalViewSetTempMagnifier` 实现平滑缩放/临时透视而不污染 `settings.world_view.zoom`。
    - **掌机操控、探索与多语言 P1**：`exploration_ux.cc` 吸附半径收紧至 `3/5` 格，探索模式 A 支持 D-Pad 左右切换吸附目标与顺滑步链续接；新增 `exploration_ux_policy.{h,cc}` 将 `handheld_pins.ini` 解析到可写配置/内部存储目录并原子写入，同时将 `"handheld"` 加入 `game_config.cc` `kPortSections`；`mui_worldmap.cc` 新增手柄左摇杆/十字键虚拟光标（边缘随动）、`A` 前往/进城与 `Y` 插拔图钉；补全 `mui_character.cc` / `mui_inventory.cc` `LB`/`RB` 切换、`mui_quantity.cc` `LT`/`RT` ±10、`game_dialog.cc` 键盘 1–9 已读同步及 `proto_instance.cc` `objectUnlock()` 开锁震动反馈；控制中心新增 `touch_walk_confirm` / `end_turn_confirm` / `right_stick_sensitivity` / `touch_hud_opacity` 4 项持久化设置；消除 `mui_pipboy.cc` / `exploration_ux.cc` 硬编码文本（三语言 `ce.msg` 新增 `1462..1486`），并在 `chs_font_manager.cc` 增加字体名日志与 `MiSans-Medium.ttf` 兜底回退。
+7. **`v1.1.0` — 现代化掌机 CRPG 深度交互升级与 19 章全流程真实攻略集**：
+   - **动态点选世界反馈与探索辅助**：点击空容器/无战利品尸体/上锁箱/不可拾取物时弹出动态脉冲环与语义提示气泡；新增主动搜索声呐脉冲、重叠目标点选消歧列表、免开界面悬浮快捷拾取卡、智能上锁快捷开锁辅助条、左缘可折叠队友头像快捷条、自定义战术轮盘槽位、彩色分类全自动地图与 HUD 右上角实时雷达小地图（交互控件统一接入顶层 `HudScreen` 分发层）；
+   - **手柄可视化改键与 4 种自动战斗战术风格**：设置中心新增可视化掌机矢量按键图解与自由改键页（支持一键恢复默认），自动战斗扩展为均衡、激进突袭、保守风筝、续航自愈 4 种风格；
+   - **第二阶段 5 大掌机增强（详见 [PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md](PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md)）**：① 背包贵重物品锁定防丢 + 废品标记与交易页一键清仓；② 战斗纯移动一键撤销（瞬移归位并退还 AP，任何非纯移动动作或状态变化即刻失效）；③ 大地图 `1x / 2x / 3x` 行军调速与野外技能遭遇侦察横幅；④ `战斗装 / 交涉装 / 技术装` 三套装备预设一键切换；⑤ 局域网二维码无线扫码传档（内置 ISO/IEC 18004 QR 矩阵渲染与非阻塞 HTTP 传档服务，支持 `SLOTxx/proto/` 队友原型子目录递归打包/解包、原空槽位号还原与 `loadsave.cc` 基础原型自愈回退）；
+   - **内置 19 章全地图全分支真实攻略百科**：Pip-Boy 百科内置 `handheld_guide.txt`（19 章、`17,863` 字，覆盖阿罗由至英克雷钻井平台全主线、四大城市家族与善恶多结局路线及 HF 1.6.2D / RPU 扩展内容，零缺字，同步提供外部热更新覆盖支持）。
 
 ---
 
@@ -68,8 +73,8 @@
 ```powershell
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
-- **构建结果**：`BUILD SUCCESSFUL in 2m 58s`（`v1.0.0` / `versionCode=10100000`，持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
-- **生成 APK**：`releases/Fallout2-Handheld-HF162D-v1.0.0-arm64.apk`（`9,919,645` 字节 / `9.46 MiB`）
+- **构建结果**：`BUILD SUCCESSFUL`（`v1.1.0` / `versionCode=10101000`，持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
+- **生成 APK**：`releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk`（`10,070,517` 字节 / `9.60 MiB`）
 
 ### 3.2 `verify_release.py` 全量离线验收结果
 
@@ -77,10 +82,10 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
 
 1. `[PASS] APK Signature Verified`：`apksigner verify --verbose --print-certs` 验证 `APK Signature Scheme v2: true`（非 `Android Debug` 临时证书）；
 2. `[PASS] ELF64 AArch64 & Version verified`：
-   - `lib/arm64-v8a/libfallout2-ce.so`（`6,488,784 bytes`，`ELF64 LE EM_AARCH64`，内嵌 `v1.0.0` 版本号与 `VERSION` 文件同步校验通过）
+   - `lib/arm64-v8a/libfallout2-ce.so`（`6,755,248 bytes`，`ELF64 LE EM_AARCH64`，内嵌 `v1.1.0` 版本号与 `VERSION` 文件同步校验通过）
    - `lib/arm64-v8a/libfallout2-import.so`（`803,920 bytes`，`ELF64 LE EM_AARCH64`）
 3. `[PASS] Bundled CJK fonts verified`：`assets/ce.dat/fonts/cjk/` 完整内置 `MiSans-Medium.ttf`（`29,571` 字形）、`MiSansLatin-Medium.ttf`（`1,336` 字形）、`MiSansLatin-Demibold.ttf`、`MiSans-LICENSE.txt`、`font.ini`，且 **0 个 `NotoSans*` 残留文件**；
-4. `[PASS] ce.msg verified across english/chinese/cht`：144 条掌机 UI 字符串（ID `1300..1491`）在简/繁/英三语全部齐备，在 `MiSans-Medium.ttf` 中 **缺失字形数为 0**；
+4. `[PASS] ce.msg & Bundled Walkthrough verified`：267 条掌机 UI 字符串（ID `1300..1614`）在简/繁/英三语全部齐备，内置 19 章攻略（`17,863` 字）在 `MiSans-Medium.ttf` 中 **缺失字形数均为 0**；
 5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 已无 `signal_close_game`（`0x8127`）指令、64 个中文 `.msg`（`text\chs\*`）在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
 6. `[PASS] Physical GBK INI overlay verified`：`releases/handheld_overlay/` 下 7 个 `.ini` 文件均无 UTF-8 BOM 且通过 GBK 严格校验。
 
@@ -110,7 +115,8 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
    - 导入完整 HF 1.6.2D + 28 Mods + 修复包后的启动、主菜单、四页签控制中心、神殿开荒；
    - 背包装备长矛与切换武器模式、真实战斗（巨蚁交战、Approach & Attack 绿色虚线路径预演、柱后红色透视剪影、VATS 绿线人体靶框部位瞄准击杀）；
    - Skilldex、潜行、物品高亮、区域信息卡、克林特对话 + 历史回看 tab + 四区交易界面 + 径向轮盘；
-   - 新版关于页面（`woden3702@gmail.com` + 分享日志 + 离线日志路径）、问题回报弹窗及系统分享面板（`diagnostic_*.log` 双写至私有与 `Android/media/` 目录，无 `FileUriExposedException` 或原生崩溃）。
+   - 新版关于页面（`woden3702@gmail.com` + 分享日志 + 离线日志路径）、问题回报弹窗及系统分享面板（`diagnostic_*.log` 双写至私有与 `Android/media/` 目录，无 `FileUriExposedException` 或原生崩溃）；
+   - **`v1.1.0` 新增特性真机全链路实测**：主菜单 `v1.1.0` 徽标与原有存档无缝读取、右上角实时雷达小地图点按呼出彩色分类全自动地图、Pip-Boy 19 章内置攻略排版渲染（0 缺字）、背包三套装备预设栏与物品锁/废品角标、可视化手柄按键图解与改键页、战斗纯移动 `撤销移动 (+5 AP)` 触控瞬移归位与 AP 退还、以及局域网二维码无线扫码传档（PIN 鉴权、单槽/全槽含 `proto/` 子目录 `.zip` 下载与上传回环校验，全程 0 崩溃）。
 2. **真机待继续深度体验与回归项**：
    - 使用实体自带物理手柄测试双通道键位手感、摇杆步链、`LB`/`RB` 切换、长按 `R3` 透视放大镜及马达震动反馈。
 3. **快速部署命令**：
@@ -118,4 +124,4 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
    Set-Location "<REPO_ROOT>\tools"
    .\deploy_to_handheld.ps1 -Logcat
    ```
-   该脚本自动安装 `Fallout2-Handheld-HF162D-v1.0.0-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层。
+   该脚本自动安装 `Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层（含 `handheld_guide.txt`）。
