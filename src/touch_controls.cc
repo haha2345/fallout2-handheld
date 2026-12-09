@@ -21,6 +21,7 @@
 #include "gamepad_input.h"
 #include "hud_layout.h"
 #include "input.h"
+#include "item.h"
 #include "map.h"
 #include "map_hints.h"
 #include "mouse.h"
@@ -34,6 +35,8 @@
 #include "animation.h"
 #include "party_member.h"
 #include "player_commands.h"
+#include "proto_instance.h"
+#include "proto_types.h"
 #include "settings.h"
 #include "svga.h"
 #include "tactical_view.h"
@@ -755,6 +758,11 @@ static void touchControlsHandleTap(int x, int y)
         return;
     }
 
+    if (!isInCombat() && !tactical && explorationUxTryDisambiguateTap(x, y)) {
+        touchControlsClearSelection();
+        return;
+    }
+
     Object* target;
     TouchAction action;
     int tile = tileFromScreenXY(worldX, worldY);
@@ -894,7 +902,7 @@ static void touchControlsSnapTap(int x, int y, int* tile, TouchAction* action, O
 // point ([x], [y]) on the ground to the item near it.
 static bool touchControlsSnapToItem(int x, int y, TouchAction* action, Object** target)
 {
-    if (*action != TOUCH_ACTION_MOVE || !touchHudIsHighlightActive()) {
+    if (*action != TOUCH_ACTION_MOVE) {
         return false;
     }
 
@@ -952,16 +960,46 @@ static void touchControlsStickToSelection(int x, int y, int worldX, int worldY, 
     }
 }
 
-// Nearest item on the ground whose sprite box on screen is within magnet
-// radius. Box, not pixels: thin items (spear, knife) are hard to hit. Only
-// items showing an outline (the highlight's): what the highlight leaves out
-// (out of sight, behind walls) the finger doesn't jump to.
+// Nearest item or corpse on the ground whose sprite box on screen is within
+// magnet radius. Box, not pixels: thin items (spear, knife) and flat corpses
+// (splayed limbs, transparent gaps) are hard to hit. Loot-bearing outlined
+// targets win over empty/unoutlined corpses when overlapping.
 static Object* touchControlsFindItemNear(int x, int y)
 {
-    Object* nearest = nullptr;
-    float nearestDistance = kItemSnapRadiusDp * hudGetPixelsPerDp();
+    bool highlightActive = touchHudIsHighlightActive();
+    float snapRadius = kItemSnapRadiusDp * hudGetPixelsPerDp();
+    Object* bestLoot = nullptr;
+    float bestLootDistance = snapRadius;
+    Object* bestEmpty = nullptr;
+    float bestEmptyDistance = snapRadius;
+
     for (Object* object = objectFindFirstAtElevation(gElevation); object != nullptr; object = objectFindNextAtElevation()) {
-        if (FrmId(object).objectType() != OBJ_TYPE_ITEM || (object->flags & OBJECT_HIDDEN) != 0 || !objectHasVisibleOutline(object)) {
+        if ((object->flags & OBJECT_HIDDEN) != 0) {
+            continue;
+        }
+
+        ObjectType type = FrmId(object).objectType();
+        bool outlined = highlightActive && objectHasVisibleOutline(object);
+        bool hasLootOrAction = false;
+        float maxDistance = -1.0f;
+
+        if (type == OBJ_TYPE_ITEM) {
+            if (!outlined) {
+                continue;
+            }
+            maxDistance = snapRadius;
+            if (itemGetType(object) == ITEM_TYPE_CONTAINER) {
+                hasLootOrAction = objectIsLocked(object)
+                    || object->sid != -1
+                    || ProtoId(object) == ItemProtoTypeId::CarTrunk
+                    || explorationUxObjectHasVisibleLoot(object);
+            } else {
+                hasLootOrAction = true;
+            }
+        } else if (type == OBJ_TYPE_CRITTER && critterIsDead(object)) {
+            maxDistance = outlined ? snapRadius : 0.0f;
+            hasLootOrAction = outlined && !critterFlagCheck(object, CRITTER_NO_STEAL) && explorationUxObjectHasVisibleLoot(object);
+        } else {
             continue;
         }
 
@@ -973,13 +1011,24 @@ static Object* touchControlsFindItemNear(int x, int y)
         worldViewWorldToScreen(worldRect.right, worldRect.bottom, &(rect.right), &(rect.bottom));
 
         float distance = touchControlsDistanceToRect(x, y, rect);
-        if (distance <= nearestDistance) {
-            nearest = object;
-            nearestDistance = distance;
+        if (distance > maxDistance) {
+            continue;
+        }
+
+        if (hasLootOrAction) {
+            if (bestLoot == nullptr || distance <= bestLootDistance) {
+                bestLoot = object;
+                bestLootDistance = distance;
+            }
+        } else {
+            if (bestEmpty == nullptr || distance <= bestEmptyDistance) {
+                bestEmpty = object;
+                bestEmptyDistance = distance;
+            }
         }
     }
 
-    return nearest;
+    return bestLoot != nullptr ? bestLoot : bestEmpty;
 }
 
 // Screen rect of [critter]'s body column (see magnets above): from the top
@@ -1062,6 +1111,12 @@ static void touchControlsPerform(TouchAction action, int tile, Object* target)
         // Tapping the same tile again runs (see `dudeMoveToTile`).
         if (playerMoveTo(tile, false) == 0) {
             mapHintsSetDestination(tile);
+        } else if (gDude != nullptr && tileIsValid(tile) && tile != gDude->tile) {
+            if (isInCombat() && gDude->data.critter.combat.ap + _combat_free_move <= 0) {
+                explorationUxShowWorldFeedback(nullptr, tile, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+            } else {
+                explorationUxShowWorldFeedback(nullptr, tile, WorldFeedbackKind::Blocked, 1496, "Cannot reach");
+            }
         }
         break;
     case TOUCH_ACTION_USE:
@@ -2125,14 +2180,42 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         }
     }
 
-    // Y in exploration enables item highlight + opens Nearby Interactables list.
-    // (In combat Y is handled by _combat_input() for VATS Called Shot.)
-    if (!combatMode && gamepadJustPressed(GamepadButton::Y)) {
-        if (!touchHudIsHighlightActive()) {
-            touchHudToggleHighlight();
+    // Y in exploration: short tap enables highlight + opens Nearby list;
+    // hold (>=360ms) triggers Active Search Sonar Pulse when enabled.
+    static bool sYHoldPulseFired = false;
+    if (!combatMode) {
+        if (!settings.handheld.active_search_pulse) {
+            sYHoldPulseFired = false;
+            if (gamepadJustPressed(GamepadButton::Y)) {
+                if (!touchHudIsHighlightActive()) {
+                    touchHudToggleHighlight();
+                }
+                explorationUxOpenNearbyList();
+                return;
+            }
+        } else {
+            if (gamepadJustPressed(GamepadButton::Y)) {
+                sYHoldPulseFired = false;
+            }
+            if (gamepadPressed(GamepadButton::Y) && !sYHoldPulseFired && gamepadHeldMs(GamepadButton::Y) >= 360) {
+                sYHoldPulseFired = true;
+                explorationUxTriggerSearchPulse();
+                return;
+            }
+            if (gamepadJustReleased(GamepadButton::Y)) {
+                bool wasPulse = sYHoldPulseFired;
+                sYHoldPulseFired = false;
+                if (!wasPulse) {
+                    if (!touchHudIsHighlightActive()) {
+                        touchHudToggleHighlight();
+                    }
+                    explorationUxOpenNearbyList();
+                    return;
+                }
+            }
         }
-        explorationUxOpenNearbyList();
-        return;
+    } else {
+        sYHoldPulseFired = false;
     }
 
     // LB / RB open System / Tactics radial wheels in exploration.

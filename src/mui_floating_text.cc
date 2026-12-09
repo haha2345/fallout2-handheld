@@ -63,6 +63,8 @@ namespace {
                 && !windowIsModalShown();
         }
 
+        bool isOverlayOnly() override { return true; }
+
         void build(MuiContext& ui) override;
     };
 

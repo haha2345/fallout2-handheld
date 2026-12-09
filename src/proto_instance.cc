@@ -15,6 +15,7 @@
 #include "critter.h"
 #include "debug.h"
 #include "display_monitor.h"
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_dialog.h"
 #include "game_sound.h"
@@ -661,6 +662,7 @@ int objectPickup(Object* critter, Object* item)
             if (messageListGetItem(&gProtoMessageList, &messageListItem)) {
                 displayMonitorAddMessage(messageListItem.text);
             }
+            explorationUxShowWorldFeedback(item, -1, WorldFeedbackKind::Blocked, 1499, "Overencumbered");
         }
     }
 
@@ -1517,10 +1519,8 @@ UseItemResultCode objectUseItemOn(Object* user, Object* targetObj, Object* item)
 }
 
 // 0x49C6BC
-int checkSceneryUseActionPointCost(Object* obj, Object* _)
+int checkSceneryUseActionPointCost(Object* obj, Object* target)
 {
-    (void)_; // unused
-
     if (!isInCombat()) {
         return 0;
     }
@@ -1544,6 +1544,7 @@ int checkSceneryUseActionPointCost(Object* obj, Object* _)
         if (messageListGetItem(&gProtoMessageList, &messageListItem)) {
             displayMonitorAddMessage(messageListItem.text);
         }
+        explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
     }
 
     return -1;
@@ -1828,6 +1829,10 @@ int objectUseDoor(Object* user, Object* door, bool animateOnly)
     if (objectIsLocked(door)) {
         const char* sfx = sfxBuildOpenName(door, ScenerySoundEffect::Locked);
         soundPlayFile(sfx);
+        if (user == gDude) {
+            explorationUxShowWorldFeedback(door, -1, WorldFeedbackKind::Blocked, 1498, "Locked", false);
+            explorationUxShowLockAssist(door);
+        }
     }
 
     bool scriptOverrides = false;
@@ -1919,6 +1924,8 @@ int objectUseContainer(Object* critter, Object* item)
         soundPlayFile(sfx);
 
         if (critter == gDude) {
+            explorationUxShowWorldFeedback(item, -1, WorldFeedbackKind::Blocked, 1498, "Locked", false);
+            explorationUxShowLockAssist(item);
             MessageListItem messageListItem;
             // It is locked.
             messageListItem.num = 487;

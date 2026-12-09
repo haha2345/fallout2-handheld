@@ -424,6 +424,7 @@ struct HandheldSettings {
     bool rumble = true;
     int enemy_turn_speed = 2; // 1..4x speed during enemy/NPC turns
     bool combat_auto = false;
+    int combat_auto_style = 0; // 0 = Balanced, 1 = Aggressive, 2 = Ranged/Conservative, 3 = Defensive/Auto-Heal
     bool approach_attack = true;
     int health_bars = 2; // 0 = off, 1 = bar, 2 = bar + numbers
     bool hit_preview = true;
@@ -438,6 +439,32 @@ struct HandheldSettings {
     bool end_turn_confirm = true;
     int right_stick_sensitivity = 100;
     int touch_hud_opacity = 90;
+    // Modern CRPG handheld & mobile enhancements (all user-configurable):
+    bool active_search_pulse = true;
+    bool quick_loot_popup = true;
+    bool tap_disambiguator = true;
+    bool custom_wheel_slots = true;
+    std::string wheel_pinned_pids;
+    bool party_portrait_strip = true;
+    bool lock_trap_assist = true;
+    bool dialog_quick_bar = true;
+    int dialog_font_tier = 0; // 0 = Standard, 1 = Large, 2 = Extra Large
+    bool idle_power_saver = true;
+    bool automap_rich_markers = true;
+    bool hud_minimap = true;
+    int hud_minimap_size = 1; // 0 = Small, 1 = Medium, 2 = Large
+    std::string gamepad_remap;
+    // Phase-2 Modern CRPG handheld enhancements (all user-configurable):
+    bool item_lock_junk = true;
+    std::string locked_item_pids;
+    std::string junk_item_pids;
+    bool combat_move_undo = true;
+    bool worldmap_speed_ctrl = true;
+    int worldmap_speed = 1; // 1..3x overland travel speed
+    bool loadout_presets_enabled = true;
+    std::string loadout_presets; // 3 slots: "armor0,left0,right0;armor1,left1,right1;armor2,left2,right2"
+    int active_loadout = 0; // 0..2
+    bool lan_save_transfer = true;
 };
 
 struct MapperSettings {

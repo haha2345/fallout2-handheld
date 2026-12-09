@@ -373,6 +373,7 @@ namespace {
                 || gDestination != -1
                 || tacticalViewIsShown()
                 || combatTacticsHasOverlay()
+                || explorationUxHasActiveWorldFeedback()
                 || (gGameLoaded && !isInCombat());
             return anything
                 && (touchControlsIsEnabled() || (gamepadIsActive() && worldViewIsEnabled()))

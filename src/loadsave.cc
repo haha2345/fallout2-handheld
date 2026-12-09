@@ -3781,8 +3781,10 @@ static int _SlotMap2Game(File* stream)
                 snprintf(_str1, sizeof(_str1), "%s\\%s\\%s%.2d\\%s\\%s", _patches, "SAVEGAME", "SLOT", _slot_cursor + 1, basePath, protoPath);
 
                 if (_gzdecompress_file(_str1, _str0) == -1) {
-                    debugPrint("LOADSAVE: returning 6\n");
-                    return -1;
+                    if (protoSaveProtoId(protoId) == -1) {
+                        debugPrint("LOADSAVE: returning 6\n");
+                        return -1;
+                    }
                 }
             }
         }

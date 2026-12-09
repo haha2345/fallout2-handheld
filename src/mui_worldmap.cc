@@ -532,6 +532,10 @@ namespace {
                 ask(MuiWorldmapActionType::Enter);
             } else if (gamepadJustPressed(GamepadButton::Start)) {
                 ask(MuiWorldmapActionType::Menu);
+            } else if (settings.handheld.worldmap_speed_ctrl && gamepadJustPressed(GamepadButton::RB)) {
+                settings.handheld.worldmap_speed = (std::clamp(settings.handheld.worldmap_speed, 1, 3) % 3) + 1;
+                settingsSave();
+                _gsound_med_butt_press(-1, 0);
             }
         }
     }
@@ -558,8 +562,31 @@ namespace {
         muiStrokeRoundRect(chip, ui.dp(theme.radius), ui.dp(theme.borderWidth), theme.panelBorder);
         ui.mark("worldmap.status", chip);
 
+        auto drawSpeedChip = [&]() {
+            if (!settings.handheld.worldmap_speed_ctrl) {
+                return;
+            }
+            int spd = std::clamp(settings.handheld.worldmap_speed, 1, 3);
+            char spdBuf[64];
+            snprintf(spdBuf, sizeof(spdBuf), muiText(1593, "Speed %dx"), spd);
+            std::u32string spdText = muiDecodeGameText(spdBuf);
+            float spdW = std::max(ui.dp(68.0f), muiTextWidth(spdText, size) + ui.dp(20.0f));
+            MuiRect spdRect = { chip.right() + ui.dp(8.0f), rect.y, spdW, rect.h };
+            bool spdPressed = false;
+            if (ui.touchable("worldmap.speed", spdRect, &spdPressed)) {
+                settings.handheld.worldmap_speed = (spd % 3) + 1;
+                settingsSave();
+                _gsound_med_butt_press(-1, 0);
+            }
+            bool boosted = spd > 1;
+            muiFillRoundRect(spdRect, ui.dp(theme.radius), spdPressed ? theme.buttonPressed : (boosted ? muiRgb(0x362C0D, 240) : theme.panel.withAlpha(235)));
+            muiStrokeRoundRect(spdRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), boosted ? kSkinAmber : theme.panelBorder);
+            muiDrawTextAligned(spdText, spdRect, size, boosted ? kSkinAmber : theme.text, MuiAlign::Center, MuiAlign::Center);
+        };
+
         if (!state.inCar) {
             muiDrawTextAligned(text, chip.inset(padding, 0.0f), size, theme.text, MuiAlign::Start, MuiAlign::Center);
+            drawSpeedChip();
             return;
         }
 
@@ -573,6 +600,7 @@ namespace {
         MuiRect bar = { gasLine.x + labelWidth, gasLine.centerY() - ui.dp(3.0f), gasLine.w - labelWidth, ui.dp(6.0f) };
         muiStrokeRoundRect(bar, ui.dp(3.0f), ui.dp(1.0f), theme.panelBorder);
         muiFillRoundRect({ bar.x, bar.y, bar.w * state.fuel, bar.h }, ui.dp(3.0f), state.fuel > 0.15f ? kFuel : kEncounter);
+        drawSpeedChip();
     }
 
     // Sizes of the towns' list, dp.
@@ -788,6 +816,19 @@ namespace {
         muiDrawIcon(MuiIcon::Menu, menu.centerX(), menu.centerY(), ui.dp(24.0f), theme.accent);
 
         buildStatus(ui, { menu.right() + ui.dp(8.0f), menu.y, 0.0f, size });
+
+        if (settings.handheld.worldmap_speed_ctrl && state.encounter) {
+            std::u32string encBanner = muiDecodeGameText(muiText(state.encounterSpecial ? 1595 : 1594, state.encounterSpecial ? "* Special Encounter Detected" : "! Wasteland Encounter Detected"));
+            float eFont = ui.dp(14.5f);
+            float eW = std::min(safe.w - ui.dp(24.0f), std::max(ui.dp(220.0f), muiTextWidth(encBanner, eFont) + ui.dp(32.0f)));
+            float eH = ui.dp(38.0f);
+            MuiRect bannerRect = { safe.centerX() - eW * 0.5f, menu.bottom() + ui.dp(10.0f), eW, eH };
+            MuiColor borderCol = state.encounterSpecial ? kEncounterSpecial : kEncounter;
+            MuiColor bgCol = state.encounterSpecial ? muiRgb(0x2B2308, 244) : muiRgb(0x2E110C, 244);
+            muiFillRoundRect(bannerRect, ui.dp(8.0f), bgCol);
+            muiStrokeRoundRect(bannerRect, ui.dp(8.0f), ui.dp(2.0f), borderCol);
+            muiDrawTextAligned(encBanner, bannerRect, muiFitTextSize(encBanner, bannerRect.w - ui.dp(16.0f), eFont, ui.dp(11.0f)), borderCol, MuiAlign::Center, MuiAlign::Center);
+        }
 
         std::u32string townsLabel = muiDecodeGameText(muiText(kTextTowns, "Towns"));
         float townsWidth = muiTextWidth(townsLabel, ui.dp(15.0f)) + ui.dp(56.0f);

@@ -24,6 +24,7 @@
 #include "draw.h"
 #include "error_report.h"
 #include "game.h"
+#include "fps_limiter.h"
 #include "game_commands.h"
 #include "gamepad_input.h"
 #include "kb.h"
@@ -1219,6 +1220,12 @@ void _GNW95_process_message()
         if (active != gProgramIsActive) inputSetWindowActive(active);
 #endif
         if (!SDL_PollEvent(&e)) break;
+        if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP
+            || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEBUTTONUP || e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEWHEEL
+            || e.type == SDL_KEYDOWN || e.type == SDL_TEXTINPUT || e.type == SDL_CONTROLLERBUTTONDOWN
+            || (e.type == SDL_CONTROLLERAXISMOTION && (e.caxis.value > 6000 || e.caxis.value < -6000))) {
+            fpsLimiterNotifyInput();
+        }
         switch (e.type) {
         case SDL_MOUSEMOTION:
         case SDL_MOUSEBUTTONDOWN:

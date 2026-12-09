@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_mouse.h"
 #include "game_sound.h"
@@ -38,6 +39,29 @@ namespace {
         muiFillCircle(x, y, radius, theme.button);
         muiStrokeCircle(x, y, radius, ui.dp(1.5f), theme.buttonBorder);
         muiDrawIcon(icon, x, y, iconSize, theme.accent);
+    }
+
+    void drawItemLockJunkBadge(MuiContext& ui, const MuiRect& cellRect, const Object* item)
+    {
+        if (!settings.handheld.item_lock_junk || item == nullptr) {
+            return;
+        }
+        bool locked = explorationUxIsItemLocked(item);
+        bool junk = !locked && explorationUxIsItemJunk(item);
+        if (!locked && !junk) {
+            return;
+        }
+        std::u32string label = muiDecodeGameText(muiText(locked ? 1576 : 1577, locked ? "LOCK" : "JUNK"));
+        float fontSz = ui.dp(9.5f);
+        float bw = std::max(ui.dp(18.0f), muiTextWidth(label, fontSz) + ui.dp(6.0f));
+        float bh = ui.dp(14.0f);
+        MuiRect badge = { cellRect.x + ui.dp(3.0f), cellRect.y + ui.dp(3.0f), bw, bh };
+        MuiColor bg = locked ? muiRgb(0x3D2B07, 232) : muiRgb(0x16291A, 228);
+        MuiColor border = locked ? kSkinFocusGold : kSkinCrtGreenDim;
+        MuiColor fg = locked ? kSkinAmber : kSkinCrtGreenBright;
+        muiFillRoundRect(badge, ui.dp(3.0f), bg);
+        muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), border);
+        muiDrawTextAligned(label, badge, fontSz, fg, MuiAlign::Center, MuiAlign::Center);
     }
 
     // Turn hint under the figure (graphics, not an icon: a thin line however
@@ -256,6 +280,7 @@ namespace {
         void buildBottom(MuiContext& ui, const MuiRect& rect);
         void buildCharacter(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
         void buildCharacterTall(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
+        void buildLoadoutBar(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
         void buildFigure(MuiContext& ui, const InventoryView& view, const MuiRect& figure);
         void buildStats(MuiContext& ui, const InventoryView& view, float x, float y, float width, float bottom, float lineHeight, float iconSize, float textSize, float iconGap);
         void buildSlot(MuiContext& ui, const InventoryView& view, InventorySlot slot, Object* item, const MuiRect& rect, bool active);
@@ -590,6 +615,9 @@ namespace {
             }
 
             muiDrawItemCell(ui, cellRect, item, items[index].quantity, pressed || item == selected);
+            if (view.container == nullptr && view.critter == gDude) {
+                drawItemLockJunkBadge(ui, cellRect, item);
+            }
             drawFlash(ui, cellRect, flash.target == FlashTarget::Item && flash.item == item);
 
             // What dropping the dragged item here does: load ammo, put into
@@ -640,9 +668,16 @@ namespace {
                 InventoryAction action;
                 action.type = InventoryActionType::DropAll;
                 for (const MuiListItem& entry : items) {
-                    action.items.push_back(entry.item);
+                    if (!explorationUxIsItemLocked(entry.item)) {
+                        action.items.push_back(entry.item);
+                    }
                 }
-                inventoryQueueAction(action);
+                if (action.items.empty()) {
+                    soundPlayFile("iisxxxx1");
+                    muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
+                } else {
+                    inventoryQueueAction(action);
+                }
                 dropAllTime = 0;
                 confirming = false;
             } else {
@@ -666,7 +701,52 @@ namespace {
         }
     }
 
-    // Center column (28%): hero dynamic preview + Rotate button + Armor / Left / Right large slots.
+    void InventoryScreen::buildLoadoutBar(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
+    {
+        const int kNameIds[3] = { 1596, 1597, 1598 };
+        const char* kFallbacks[3] = { "Combat", "Speech", "Tech" };
+        float gap = ui.dp(3.0f);
+        float btnW = (rect.w - gap * 3.0f) / 4.0f;
+        int activeIdx = std::clamp(settings.handheld.active_loadout, 0, 2);
+
+        for (int i = 0; i < 3; i++) {
+            MuiRect r = { rect.x + i * (btnW + gap), rect.y, btnW, rect.h };
+            HandheldLoadoutSlot preset = explorationUxGetLoadoutSlot(i);
+            std::u32string lbl = muiDecodeGameText(muiText(kNameIds[i], kFallbacks[i]));
+            if (!preset.isEmpty()) {
+                lbl = U"•" + lbl;
+            }
+            if (ui.button("inv.loadout." + std::to_string(i), r, lbl, i == activeIdx ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                _gsound_med_butt_press(-1, 0);
+                settings.handheld.active_loadout = i;
+                settingsSave();
+                if (preset.isEmpty()) {
+                    explorationUxSaveLoadoutSlot(i, view.armor, view.leftHand, view.rightHand);
+                    muiNotify(muiText(1602, "Preset empty (saved current gear)"), MuiNoticeKind::Log);
+                } else {
+                    InventoryAction act;
+                    act.type = InventoryActionType::ApplyLoadout;
+                    act.x = i;
+                    inventoryQueueAction(act);
+                    char msg[192];
+                    snprintf(msg, sizeof(msg), muiText(1601, "Equipped [%s] preset"), muiText(kNameIds[i], kFallbacks[i]));
+                    muiNotify(msg, MuiNoticeKind::Log);
+                }
+            }
+        }
+
+        MuiRect saveRect = { rect.x + 3 * (btnW + gap), rect.y, rect.right() - (rect.x + 3 * (btnW + gap)), rect.h };
+        std::u32string saveLbl = muiDecodeGameText(muiText(1599, "Save Set"));
+        if (ui.button("inv.loadout.save", saveRect, saveLbl, MuiButtonStyle::Normal)) {
+            _gsound_med_butt_press(-1, 0);
+            explorationUxSaveLoadoutSlot(activeIdx, view.armor, view.leftHand, view.rightHand);
+            char msg[192];
+            snprintf(msg, sizeof(msg), muiText(1600, "Saved to [%s] preset"), muiText(kNameIds[activeIdx], kFallbacks[activeIdx]));
+            muiNotify(msg, MuiNoticeKind::Log);
+        }
+    }
+
+    // Center column (28%): hero dynamic preview + Rotate button + optional 3-Loadout bar + Armor / Left / Right large slots.
     void InventoryScreen::buildCharacter(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
         bool skin = settings.handheld.industrial_skin;
@@ -674,10 +754,12 @@ namespace {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, true, false);
         }
         MuiRect inner = skin ? rect.inset(ui.dp(6.0f)) : rect;
-        float gap = ui.dp(6.0f);
+        float gap = ui.dp(5.0f);
+        bool showLoadouts = settings.handheld.loadout_presets_enabled && view.container == nullptr && view.critter == gDude;
 
-        float rotateH = ui.dp(26.0f);
-        float figureH = std::floor(inner.h * 0.44f);
+        float rotateH = ui.dp(24.0f);
+        float loadoutH = showLoadouts ? ui.dp(24.0f) : 0.0f;
+        float figureH = std::floor(inner.h * (showLoadouts ? 0.38f : 0.44f));
         MuiRect figure = { inner.x, inner.y, inner.w, figureH };
         buildFigure(ui, view, figure);
 
@@ -688,8 +770,14 @@ namespace {
             inventorySetBodyRotation(view.bodyRotation + 1);
         }
 
-        // Armor slot centered or top-full, Left & Right hands below it.
         float slotsY = rotRect.bottom() + gap;
+        if (showLoadouts) {
+            MuiRect loadoutRect = { inner.x, slotsY, inner.w, loadoutH };
+            buildLoadoutBar(ui, view, loadoutRect);
+            slotsY = loadoutRect.bottom() + gap;
+        }
+
+        // Armor slot centered or top-full, Left & Right hands below it.
         float availH = inner.bottom() - slotsY;
         float rowH = (availH - gap) * 0.5f;
         float handW = (inner.w - gap) * 0.5f;
@@ -707,9 +795,15 @@ namespace {
     void InventoryScreen::buildCharacterTall(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
         float gap = ui.dp(8.0f);
+        bool showLoadouts = settings.handheld.loadout_presets_enabled && view.container == nullptr && view.critter == gDude;
+        float leftW = std::floor(rect.w * 0.372f);
+        float loadoutH = showLoadouts ? ui.dp(28.0f) : 0.0f;
 
-        MuiRect figure = { rect.x, rect.y, std::floor(rect.w * 0.372f), rect.h };
+        MuiRect figure = { rect.x, rect.y, leftW, rect.h - (showLoadouts ? loadoutH + ui.dp(5.0f) : 0.0f) };
         buildFigure(ui, view, figure);
+        if (showLoadouts) {
+            buildLoadoutBar(ui, view, { rect.x, figure.bottom() + ui.dp(5.0f), leftW, loadoutH });
+        }
 
         MuiRect grid = { figure.right() + gap, rect.y, rect.right() - figure.right() - gap, rect.h };
         float cellWidth = (grid.w - gap) / 2.0f;
@@ -889,6 +983,9 @@ namespace {
             muiDrawIcon(icon, rect.centerX(), rect.centerY(), std::min(rect.w, rect.h) * 0.34f, settings.handheld.industrial_skin ? kSkinCrtGreenDim : theme.buttonBorder);
         } else {
             muiDrawItemCell(ui, rect, item, 1, pressed || item == selected);
+            if (view.container == nullptr && view.critter == gDude) {
+                drawItemLockJunkBadge(ui, rect, item);
+            }
 
             // Loaded rounds over the art at the bottom right (it keeps its
             // size), in a row: the loaded ammo's art, the count (empty red)
@@ -1360,6 +1457,60 @@ namespace {
             }
         }
 
+        if (settings.handheld.item_lock_junk && selected != nullptr && view.container == nullptr && view.critter == gDude) {
+            int rawPid = selected->pid & 0xFFFFFF;
+            if (rawPid > 0) {
+                writer.separator(ui.dp(1.0f), ui.dp(4.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+                float btnH = ui.dp(tall ? 36.0f : 30.0f);
+                if (draw) {
+                    float gap = ui.dp(6.0f);
+                    float halfW = (content.w - gap) * 0.5f;
+                    bool locked = explorationUxIsItemLocked(selected);
+                    bool junk = !locked && explorationUxIsItemJunk(selected);
+                    std::u32string lockLbl = muiDecodeGameText(muiText(locked ? 1579 : 1578, locked ? "Locked" : "Lock Item"));
+                    std::u32string junkLbl = muiDecodeGameText(muiText(junk ? 1581 : 1580, junk ? "Junked" : "Mark Junk"));
+                    MuiRect lockRect = { content.x, *y, halfW, btnH };
+                    MuiRect junkRect = { lockRect.right() + gap, *y, content.w - halfW - gap, btnH };
+                    if (ui.button("inv.toggle_lock", lockRect, lockLbl, locked ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                        _gsound_med_butt_press(-1, 0);
+                        bool nowLocked = explorationUxToggleItemLock(selected);
+                        muiNotify(muiText(nowLocked ? 1583 : 1584, nowLocked ? "Item locked" : "Item unlocked"), MuiNoticeKind::Log);
+                    }
+                    if (ui.button("inv.toggle_junk", junkRect, junkLbl, junk ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                        JunkToggleResult res = explorationUxToggleItemJunk(selected);
+                        if (res == JunkToggleResult::RejectedMoney) {
+                            soundPlayFile("iisxxxx1");
+                            muiNotify(muiText(1587, "Bottle caps cannot be marked as junk"), MuiNoticeKind::Warning);
+                        } else {
+                            _gsound_med_butt_press(-1, 0);
+                            bool nowJunk = (res == JunkToggleResult::Marked);
+                            muiNotify(muiText(nowJunk ? 1585 : 1586, nowJunk ? "Marked as junk" : "Removed junk mark"), MuiNoticeKind::Log);
+                        }
+                    }
+                }
+                *y += btnH + ui.dp(4.0f);
+            }
+        }
+
+        if (settings.handheld.custom_wheel_slots && selected != nullptr && view.container == nullptr && view.critter == gDude) {
+            int rawPid = selected->pid & 0xFFFFFF;
+            if (rawPid > 0) {
+                writer.separator(ui.dp(1.0f), ui.dp(4.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+                float btnH = ui.dp(tall ? 38.0f : 32.0f);
+                if (draw) {
+                    bool pinned = explorationUxIsPidPinnedToWheel(rawPid);
+                    std::u32string pinLabel = muiDecodeGameText(muiText(pinned ? 1545 : 1544, pinned ? "Unpin from Wheel" : "Pin to Tactics Wheel"));
+                    MuiRect pinRect = { content.x, *y, content.w, btnH };
+                    if (ui.button("inv.pin_wheel", pinRect, pinLabel, pinned ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                        _gsound_med_butt_press(-1, 0);
+                        bool nowPinned = explorationUxTogglePinPidToWheel(rawPid);
+                        muiNotify(muiText(nowPinned ? 1546 : 1547, nowPinned ? "Pinned to Tactics Wheel" : "Removed from Tactics Wheel"), MuiNoticeKind::Log);
+                    }
+                }
+                *y += btnH + ui.dp(4.0f);
+            }
+        }
+
         if (!draw) {
             *y -= start;
         }
@@ -1527,6 +1678,11 @@ namespace {
         }
 
         if (ui.dropped(infoRect, nullptr)) {
+            if (explorationUxIsItemLocked(item)) {
+                soundPlayFile("iisxxxx1");
+                muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
+                return;
+            }
             InventoryAction action;
             action.type = InventoryActionType::Drop;
             action.item = item;

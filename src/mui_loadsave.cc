@@ -20,9 +20,11 @@
 #include "game_sound.h"
 #include "input.h"
 #include "kb.h"
+#include "lan_save_transfer.h"
 #include "loadsave.h"
 #include "map.h"
 #include "save_compatibility.h"
+#include "settings.h"
 #include "svga.h"
 
 namespace fallout {
@@ -189,6 +191,7 @@ namespace {
         int pendingAction = -1;
         int pendingDelete = -1;
         int pendingPermanent = -1;
+        bool pendingLanTransfer = false;
 
         // Selected save's picture: the wide one of saves made with the
         // mobile UI, otherwise the thumbnail; the current game's for a new
@@ -416,12 +419,30 @@ namespace {
         float gap = ui.dp(tall ? 12.0f : 8.0f);
         float switchHeight = ui.dp(tall ? 48.0f : 38.0f);
         float listWidth = content.w * 0.44f - gap / 2.0f;
-        float tabsHeight = fromMainMenu ? 0.0f : switchHeight + ui.dp(tall ? 10.0f : 8.0f);
+        bool showLanBtn = false;
+#if !defined(__EMSCRIPTEN__)
+        showLanBtn = settings.handheld.lan_save_transfer;
+#endif
+        float tabsHeight = (!fromMainMenu || showLanBtn) ? switchHeight + ui.dp(tall ? 10.0f : 8.0f) : 0.0f;
         MuiRect list = { content.x, content.y + tabsHeight, listWidth, content.h - tabsHeight };
         MuiRect details = { list.right() + gap, content.y, content.right() - list.right() - gap, content.h };
 
         if (!fromMainMenu) {
-            buildTabs(ui, { list.x, content.y, list.w, switchHeight });
+            if (showLanBtn) {
+                float qrW = std::min(list.w * 0.34f, ui.dp(106.0f));
+                buildTabs(ui, { list.x, content.y, list.w - qrW - ui.dp(4.0f), switchHeight });
+                MuiRect qrRect = { list.right() - qrW, content.y, qrW, switchHeight };
+                if (ui.button("loadsave.lan_qr", qrRect, text(1606, "QR Share"), MuiButtonStyle::Normal)) {
+                    pendingLanTransfer = true;
+                }
+            } else {
+                buildTabs(ui, { list.x, content.y, list.w, switchHeight });
+            }
+        } else if (showLanBtn) {
+            MuiRect qrRect = { list.x, content.y, list.w, switchHeight };
+            if (ui.button("loadsave.lan_qr", qrRect, text(1604, "LAN QR Save Transfer"), MuiButtonStyle::Normal)) {
+                pendingLanTransfer = true;
+            }
         }
 
         buildList(ui, list);
@@ -862,11 +883,19 @@ namespace {
         int permanentSlot = pendingPermanent;
         int deleteSlot = pendingDelete;
         int actionSlot = pendingAction;
+        bool runLan = pendingLanTransfer;
         pendingPermanent = -1;
         pendingDelete = -1;
         pendingAction = -1;
+        pendingLanTransfer = false;
 
         if (editing) {
+            return;
+        }
+
+        if (runLan) {
+            muiLanSaveTransferRun();
+            refresh();
             return;
         }
 

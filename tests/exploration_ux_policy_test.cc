@@ -37,6 +37,88 @@ int main()
     CHECK(explorationUxResolvePinsPath(nullptr, nullptr) == "handheld_pins.ini");
     CHECK(explorationUxResolvePinsPath("", "") == "handheld_pins.ini");
 
+    // Corpse tap feedback policy:
+    // 1. NoSteal critters (ants, scorpions, rats, robots) immediately report NoLoot (1492).
+    CHECK(explorationUxEvaluateCorpseTap(true, true, false, false) == TapRejectReason::NoLoot);
+    CHECK(explorationUxEvaluateCorpseTap(true, true, true, true) == TapRejectReason::NoLoot);
+    // 2. Empty dead corpse with no nearby Area Loot immediately reports EmptyCorpse (1493).
+    CHECK(explorationUxEvaluateCorpseTap(false, true, false, false) == TapRejectReason::EmptyCorpse);
+    // 3. Empty dead corpse WITH nearby Area Loot proceeds to walk & open Area Loot.
+    CHECK(explorationUxEvaluateCorpseTap(false, true, false, true) == TapRejectReason::None);
+    // 4. Loot-bearing corpse proceeds normally.
+    CHECK(explorationUxEvaluateCorpseTap(false, true, true, false) == TapRejectReason::None);
+
+    // Item & container tap feedback policy:
+    // 1. Non-container item that cannot be picked up reports CannotPickUp (1495).
+    CHECK(explorationUxEvaluateItemTap(false, false, false, false, false, false, false) == TapRejectReason::CannotPickUp);
+    CHECK(explorationUxEvaluateItemTap(false, true, false, false, false, false, false) == TapRejectReason::None);
+    // 2. Unscripted unlocked empty non-CarTrunk container without nearby Area Loot reports EmptyContainer (1494).
+    CHECK(explorationUxEvaluateItemTap(true, false, false, false, false, false, false) == TapRejectReason::EmptyContainer);
+    // 3. Locked, scripted, CarTrunk, loot-bearing, or Area-Loot-adjacent containers proceed to engine handler.
+    CHECK(explorationUxEvaluateItemTap(true, false, true, false, false, false, false) == TapRejectReason::None);
+    CHECK(explorationUxEvaluateItemTap(true, false, false, true, false, false, false) == TapRejectReason::None);
+    CHECK(explorationUxEvaluateItemTap(true, false, false, false, true, false, false) == TapRejectReason::None);
+    CHECK(explorationUxEvaluateItemTap(true, false, false, false, false, true, false) == TapRejectReason::None);
+    CHECK(explorationUxEvaluateItemTap(true, false, false, false, false, false, true) == TapRejectReason::None);
+
+    // Phase-2 Feature 1: Item Lock & Junk PID CSV mutual exclusion and Bottle Caps protection:
+    {
+        std::string locked;
+        std::string junk;
+        CHECK(handheldToggleItemLockLists(74, &locked, &junk) == true);
+        CHECK(handheldCsvContainsPid(locked, 74));
+        CHECK(!handheldCsvContainsPid(junk, 74));
+
+        // Marking PID 74 as junk automatically unlocks it:
+        CHECK(handheldToggleItemJunkLists(74, 41, &locked, &junk) == JunkToggleResult::Marked);
+        CHECK(!handheldCsvContainsPid(locked, 74));
+        CHECK(handheldCsvContainsPid(junk, 74));
+
+        // Locking PID 74 again removes it from junk:
+        CHECK(handheldToggleItemLockLists(74, &locked, &junk) == true);
+        CHECK(handheldCsvContainsPid(locked, 74));
+        CHECK(!handheldCsvContainsPid(junk, 74));
+
+        // Bottle caps (PID 41) cannot be marked as junk:
+        CHECK(handheldToggleItemJunkLists(41, 41, &locked, &junk) == JunkToggleResult::RejectedMoney);
+        CHECK(!handheldCsvContainsPid(junk, 41));
+    }
+
+    // Phase-2 Feature 4: 3-Slot Loadout Presets serialization & parsing:
+    {
+        HandheldLoadoutSlot slots[3];
+        handheldParseLoadoutPresets("", slots);
+        CHECK(slots[0].isEmpty() && slots[1].isEmpty() && slots[2].isEmpty());
+
+        slots[0] = { 232, 396, 40 };
+        slots[1] = { 74, 0, 0 };
+        slots[2] = { 17, 75, 308 };
+        std::string encoded = handheldSerializeLoadoutPresets(slots);
+        CHECK(encoded == "232,396,40;74,0,0;17,75,308");
+
+        HandheldLoadoutSlot parsed[3];
+        handheldParseLoadoutPresets(encoded, parsed);
+        CHECK(parsed[0].armorPid == 232 && parsed[0].leftPid == 396 && parsed[0].rightPid == 40);
+        CHECK(parsed[1].armorPid == 74 && parsed[1].leftPid == 0 && parsed[1].rightPid == 0);
+        CHECK(parsed[2].armorPid == 17 && parsed[2].leftPid == 75 && parsed[2].rightPid == 308);
+    }
+
+    // Phase-2 Feature 5: Built-in ISO/IEC 18004 QR Code matrix generator:
+    {
+        int qrSize = 0;
+        std::vector<std::uint8_t> qrModules;
+        CHECK(handheldEncodeQrMatrix("http://192.168.1.108:18220/?k=654321", &qrSize, &qrModules));
+        CHECK(qrSize == 29); // 36 bytes fits in Version 3 (29x29) ECC-L
+        CHECK(qrModules.size() == static_cast<size_t>(qrSize * qrSize));
+        // Verify 7x7 finder corners at top-left (0,0), top-right (size-7,0), bottom-left (0,size-7):
+        auto at = [&](int x, int y) { return qrModules[static_cast<size_t>(y * qrSize + x)]; };
+        CHECK(at(0, 0) == 1 && at(6, 0) == 1 && at(3, 3) == 1 && at(1, 1) == 0);
+        CHECK(at(qrSize - 7, 0) == 1 && at(qrSize - 1, 0) == 1 && at(qrSize - 4, 3) == 1);
+        CHECK(at(0, qrSize - 7) == 1 && at(0, qrSize - 1) == 1 && at(3, qrSize - 4) == 1);
+        // Dark module at (8, size - 8):
+        CHECK(at(8, qrSize - 8) == 1);
+    }
+
     printf("exploration_ux_policy_test: ok\n");
     return EXIT_SUCCESS;
 }

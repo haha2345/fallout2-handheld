@@ -65,6 +65,9 @@ namespace {
         AutomapView view;
         bool viewDirty = true;
         bool pinsOpen = false;
+        bool showLootMarkers = true;
+        bool showInteractMarkers = true;
+        bool showNpcMarkers = true;
 
         bool toggle(MuiContext& ui, const std::string& id, const MuiRect& rect, const std::u32string& label, bool on, bool enabled);
     };
@@ -246,6 +249,13 @@ namespace {
         for (const auto& critter : view.critters) {
             markers.push_back({ static_cast<float>(critter.first), static_cast<float>(critter.second), kCritter, 3.0f });
         }
+        if (settings.handheld.automap_rich_markers) {
+            std::vector<RichMapMarker> rich;
+            explorationUxCollectRichMapMarkers(static_cast<int>(gElevation), showLootMarkers, showInteractMarkers, showNpcMarkers, &rich);
+            for (const RichMapMarker& rm : rich) {
+                markers.push_back({ rm.x, rm.y, rm.color, rm.radiusDp });
+            }
+        }
         for (const HandheldMapPin& pin : handheldPinsGetAll()) {
             if (pin.mapId == static_cast<int>(map) && pin.elevation == static_cast<int>(gElevation)) {
                 MuiColor col = pin.type == HandheldPinType::Lock ? muiRgb(0xFF7043)
@@ -257,7 +267,43 @@ namespace {
             markers.push_back({ static_cast<float>(view.dudeX), static_cast<float>(view.dudeY), kDude, 4.0f });
         }
 
-        mapView.build(ui, "automap.map", body.inset(ui.dp(settings.handheld.industrial_skin ? 7.0f : 4.0f)), markers);
+        MuiRect mapArea = body.inset(ui.dp(settings.handheld.industrial_skin ? 7.0f : 4.0f));
+        if (settings.handheld.automap_rich_markers) {
+            float barH = ui.dp(tall ? 32.0f : 26.0f);
+            MuiRect filterBar = { mapArea.x, mapArea.bottom() - barH, mapArea.w, barH };
+            mapArea.h = std::max(ui.dp(40.0f), mapArea.h - barH - ui.dp(4.0f));
+
+            const struct {
+                const char* id;
+                int msgId;
+                const char* fallback;
+                bool* flag;
+                MuiColor dotCol;
+            } filters[3] = {
+                { "automap.flt.loot", 1558, "Loot", &showLootMarkers, muiRgb(0xFFD54F) },
+                { "automap.flt.obj", 1559, "Interact", &showInteractMarkers, muiRgb(0x2DD4BF) },
+                { "automap.flt.npc", 1560, "NPCs", &showNpcMarkers, muiRgb(0x38BDF8) },
+            };
+            float fGap = ui.dp(6.0f);
+            float fW = std::min(ui.dp(116.0f), (filterBar.w - fGap * 2.0f) / 3.0f);
+            for (int i = 0; i < 3; i++) {
+                MuiRect chip = { filterBar.x + i * (fW + fGap), filterBar.y, fW, barH };
+                bool on = *(filters[i].flag);
+                bool pressed = false;
+                if (ui.touchable(filters[i].id, chip, &pressed)) {
+                    _gsound_toggle_butt_press_(-1, 0);
+                    *(filters[i].flag) = !on;
+                }
+                muiFillRoundRect(chip, ui.dp(4.0f), pressed ? muiRgb(0x234227) : (on ? muiRgb(0x112617) : muiRgb(0x080F0A)));
+                muiStrokeRoundRect(chip, ui.dp(4.0f), ui.dp(1.0f), on ? filters[i].dotCol : kSkinCrtGreenDim.withAlpha(110));
+                muiFillCircle(chip.x + ui.dp(10.0f), chip.centerY(), ui.dp(3.5f), on ? filters[i].dotCol : filters[i].dotCol.withAlpha(70));
+                std::u32string flabel = muiDecodeGameText(muiText(filters[i].msgId, filters[i].fallback));
+                MuiRect txtR = { chip.x + ui.dp(18.0f), chip.y, std::max(ui.dp(16.0f), chip.w - ui.dp(22.0f)), chip.h };
+                muiDrawTextAligned(flabel, txtR, muiFitTextSize(flabel, txtR.w, ui.dp(11.5f), ui.dp(8.5f)), on ? kSkinCrtGreenBright : kSkinCrtGreenDim, MuiAlign::Start, MuiAlign::Center);
+            }
+        }
+
+        mapView.build(ui, "automap.map", mapArea, markers);
     }
 
 } // namespace

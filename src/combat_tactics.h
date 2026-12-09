@@ -74,9 +74,19 @@ bool combatTacticsHasOverlay();
 // friendly-fire warnings) inside MapHintsScreen::build(MuiContext& ui).
 void combatTacticsDrawOverlay(MuiContext& ui);
 
+// Renders interactive HUD-layer combat widgets (such as the floating
+// Pure-Movement Undo button) inside HudScreen::build(MuiContext& ui) where
+// touch events are actively routed and consumed.
+void combatTacticsDrawHudInteractive(MuiContext& ui);
+
 // Triggers controller rumble for combat hits, criticals, and explosions.
 void combatTacticsNotifyAttackImpact(const Attack* attack, bool animated);
 void combatTacticsNotifyExplosion();
+
+// Phase-2 Feature 2: Pure-Movement Undo in Combat (invalidated immediately upon any attack, skill, item use, or state mutation):
+void combatTacticsRecordMoveUndoSnapshot();
+void combatTacticsInvalidateMoveUndo();
+bool combatTacticsCanUndoMove();
 
 } // namespace fallout
 

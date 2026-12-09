@@ -14,6 +14,9 @@ private:
     unsigned int _ticks;
 };
 
+// Marks recent user input activity so smart idle power-saving keeps full 60 FPS.
+void fpsLimiterNotifyInput();
+
 } // namespace fallout
 
 #endif /* FPS_LIMITER_H */

@@ -22,8 +22,10 @@
 #include "game_card.h"
 #include "game_charset.h"
 #include "game_sound.h"
+#include "gamepad_input.h"
 #include "input.h"
 #include "kb.h"
+#include "lan_save_transfer.h"
 #include "loadsave.h"
 #include "message.h"
 #include "mui_notify.h"
@@ -268,6 +270,24 @@ namespace {
         bool endTurnConfirm;
         int rightStickSensitivity;
         int touchHudOpacity;
+        int combatAutoStyle;
+        bool activeSearchPulse;
+        bool quickLootPopup;
+        bool tapDisambiguator;
+        bool customWheelSlots;
+        bool partyPortraitStrip;
+        bool lockTrapAssist;
+        bool dialogQuickBar;
+        int dialogFontTier;
+        bool idlePowerSaver;
+        bool automapRichMarkers;
+        bool hudMinimap;
+        int hudMinimapSize;
+        bool itemLockJunk;
+        bool combatMoveUndo;
+        bool worldmapSpeedCtrl;
+        bool loadoutPresetsEnabled;
+        bool lanSaveTransfer;
     };
 
     Values currentValues()
@@ -324,6 +344,24 @@ namespace {
         values.endTurnConfirm = settings.handheld.end_turn_confirm;
         values.rightStickSensitivity = settings.handheld.right_stick_sensitivity;
         values.touchHudOpacity = settings.handheld.touch_hud_opacity;
+        values.combatAutoStyle = settings.handheld.combat_auto_style;
+        values.activeSearchPulse = settings.handheld.active_search_pulse;
+        values.quickLootPopup = settings.handheld.quick_loot_popup;
+        values.tapDisambiguator = settings.handheld.tap_disambiguator;
+        values.customWheelSlots = settings.handheld.custom_wheel_slots;
+        values.partyPortraitStrip = settings.handheld.party_portrait_strip;
+        values.lockTrapAssist = settings.handheld.lock_trap_assist;
+        values.dialogQuickBar = settings.handheld.dialog_quick_bar;
+        values.dialogFontTier = settings.handheld.dialog_font_tier;
+        values.idlePowerSaver = settings.handheld.idle_power_saver;
+        values.automapRichMarkers = settings.handheld.automap_rich_markers;
+        values.hudMinimap = settings.handheld.hud_minimap;
+        values.hudMinimapSize = settings.handheld.hud_minimap_size;
+        values.itemLockJunk = settings.handheld.item_lock_junk;
+        values.combatMoveUndo = settings.handheld.combat_move_undo;
+        values.worldmapSpeedCtrl = settings.handheld.worldmap_speed_ctrl;
+        values.loadoutPresetsEnabled = settings.handheld.loadout_presets_enabled;
+        values.lanSaveTransfer = settings.handheld.lan_save_transfer;
         return values;
     }
 
@@ -385,6 +423,24 @@ namespace {
         values.endTurnConfirm = hh.end_turn_confirm;
         values.rightStickSensitivity = hh.right_stick_sensitivity;
         values.touchHudOpacity = hh.touch_hud_opacity;
+        values.combatAutoStyle = hh.combat_auto_style;
+        values.activeSearchPulse = hh.active_search_pulse;
+        values.quickLootPopup = hh.quick_loot_popup;
+        values.tapDisambiguator = hh.tap_disambiguator;
+        values.customWheelSlots = hh.custom_wheel_slots;
+        values.partyPortraitStrip = hh.party_portrait_strip;
+        values.lockTrapAssist = hh.lock_trap_assist;
+        values.dialogQuickBar = hh.dialog_quick_bar;
+        values.dialogFontTier = hh.dialog_font_tier;
+        values.idlePowerSaver = hh.idle_power_saver;
+        values.automapRichMarkers = hh.automap_rich_markers;
+        values.hudMinimap = hh.hud_minimap;
+        values.hudMinimapSize = hh.hud_minimap_size;
+        values.itemLockJunk = hh.item_lock_junk;
+        values.combatMoveUndo = hh.combat_move_undo;
+        values.worldmapSpeedCtrl = hh.worldmap_speed_ctrl;
+        values.loadoutPresetsEnabled = hh.loadout_presets_enabled;
+        values.lanSaveTransfer = hh.lan_save_transfer;
         return values;
     }
 
@@ -410,6 +466,24 @@ namespace {
         settings.handheld.end_turn_confirm = values.endTurnConfirm;
         settings.handheld.right_stick_sensitivity = values.rightStickSensitivity;
         settings.handheld.touch_hud_opacity = values.touchHudOpacity;
+        settings.handheld.combat_auto_style = values.combatAutoStyle;
+        settings.handheld.active_search_pulse = values.activeSearchPulse;
+        settings.handheld.quick_loot_popup = values.quickLootPopup;
+        settings.handheld.tap_disambiguator = values.tapDisambiguator;
+        settings.handheld.custom_wheel_slots = values.customWheelSlots;
+        settings.handheld.party_portrait_strip = values.partyPortraitStrip;
+        settings.handheld.lock_trap_assist = values.lockTrapAssist;
+        settings.handheld.dialog_quick_bar = values.dialogQuickBar;
+        settings.handheld.dialog_font_tier = values.dialogFontTier;
+        settings.handheld.idle_power_saver = values.idlePowerSaver;
+        settings.handheld.automap_rich_markers = values.automapRichMarkers;
+        settings.handheld.hud_minimap = values.hudMinimap;
+        settings.handheld.hud_minimap_size = values.hudMinimapSize;
+        settings.handheld.item_lock_junk = values.itemLockJunk;
+        settings.handheld.combat_move_undo = values.combatMoveUndo;
+        settings.handheld.worldmap_speed_ctrl = values.worldmapSpeedCtrl;
+        settings.handheld.loadout_presets_enabled = values.loadoutPresetsEnabled;
+        settings.handheld.lan_save_transfer = values.lanSaveTransfer;
         settings.touch.game_text_scale = values.gameTextSize;
         settings.touch.font = values.font;
     }
@@ -545,8 +619,9 @@ namespace {
         Files,
         // Version, notices, the source and the licenses.
         About,
-        // 4 Handheld Control Center tabs (OPBASE mechanical panel).
+        // 5 Handheld Control Center tabs (OPBASE mechanical panel).
         HandheldControls,
+        HandheldKeymap,
         HandheldDisplay,
         HandheldCombat,
         HandheldMods,
@@ -559,6 +634,7 @@ namespace {
         ReplaceGame,
         ImportSaves,
         ExportSaves,
+        LanQrSaves,
         DeleteSaves,
     };
 
@@ -992,6 +1068,11 @@ namespace {
             rows.push_back(row);
         }
         toggle(Section::HandheldControls, 1462, "Touch Walk Preview Confirm", Origin::Port, &Values::touchWalkConfirm);
+        toggle(Section::HandheldControls, 1525, "Overlapping Tap Disambiguator", Origin::Port, &Values::tapDisambiguator);
+        toggle(Section::HandheldControls, 1526, "Custom Tactics Wheel Slots", Origin::Port, &Values::customWheelSlots);
+        toggle(Section::HandheldControls, 1571, "Item Lock & Junk Quick-Sell", Origin::Port, &Values::itemLockJunk);
+        toggle(Section::HandheldControls, 1574, "3-Slot Equipment Loadout Presets", Origin::Port, &Values::loadoutPresetsEnabled);
+        toggle(Section::HandheldControls, 1575, "LAN QR Wireless Save Transfer", Origin::Port, &Values::lanSaveTransfer);
 
         // Handheld Tab 2: 5.5" Display & Font
         toggle(Section::HandheldDisplay, 1448, "1998 Industrial Skin", Origin::Port, &Values::industrialSkin);
@@ -1042,6 +1123,27 @@ namespace {
             row.set = [](Values& values, float value) { values.font = static_cast<int>(value); };
             rows.push_back(row);
         }
+        toggle(Section::HandheldDisplay, 1529, "Dialog Quick Font & History Bar", Origin::Port, &Values::dialogQuickBar);
+        {
+            Row row { Section::HandheldDisplay, RowKind::Choice, 1530, "Dialog Font Tier", Origin::Port };
+            row.options = { 1531, 1532, 1533 };
+            row.optionsFromCe = true;
+            row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.dialogFontTier, 0, 2)); };
+            row.set = [](Values& values, float value) { values.dialogFontTier = static_cast<int>(value); };
+            rows.push_back(row);
+        }
+        toggle(Section::HandheldDisplay, 1527, "Left-Edge Party Portrait Strip", Origin::Port, &Values::partyPortraitStrip);
+        toggle(Section::HandheldDisplay, 1536, "On-Screen HUD Minimap", Origin::Port, &Values::hudMinimap);
+        {
+            Row row { Section::HandheldDisplay, RowKind::Choice, 1537, "Minimap Size", Origin::Port };
+            row.options = { 1538, 1539, 1540 };
+            row.optionsFromCe = true;
+            row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.hudMinimapSize, 0, 2)); };
+            row.set = [](Values& values, float value) { values.hudMinimapSize = static_cast<int>(value); };
+            rows.push_back(row);
+        }
+        toggle(Section::HandheldDisplay, 1535, "Rich Map Markers (Loot / Obj / NPC)", Origin::Port, &Values::automapRichMarkers);
+        toggle(Section::HandheldDisplay, 1534, "Smart Idle Power Saver (30 FPS)", Origin::Port, &Values::idlePowerSaver);
 
         // Handheld Tab 3: Combat & Exploration Assist
         toggle(Section::HandheldCombat, 1340, "Approach & Attack", Origin::Port, &Values::approachAttack);
@@ -1063,11 +1165,24 @@ namespace {
         toggle(Section::HandheldCombat, 1343, "Hit Preview", Origin::Port, &Values::hitPreview);
         toggle(Section::HandheldCombat, 1344, "Range & Burst Warning", Origin::Port, &Values::rangePreview);
         toggle(Section::HandheldCombat, 1345, "Auto Combat", Origin::Port, &Values::combatAuto);
+        {
+            Row row { Section::HandheldCombat, RowKind::Choice, 1518, "Auto-Combat Style", Origin::Port };
+            row.options = { 1519, 1520, 1521, 1522 };
+            row.optionsFromCe = true;
+            row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.combatAutoStyle, 0, 3)); };
+            row.set = [](Values& values, float value) { values.combatAutoStyle = static_cast<int>(value); };
+            rows.push_back(row);
+        }
+        toggle(Section::HandheldCombat, 1523, "Hold Active Search Pulse", Origin::Port, &Values::activeSearchPulse);
+        toggle(Section::HandheldCombat, 1524, "Quick-Loot Hover Card", Origin::Port, &Values::quickLootPopup);
+        toggle(Section::HandheldCombat, 1528, "Lock & Trap Quick Skill Assist", Origin::Port, &Values::lockTrapAssist);
         toggle(Section::HandheldCombat, 1450, "Area Loot (Merge Nearby)", Origin::Port, &Values::areaLoot);
         toggle(Section::HandheldCombat, 1451, "Post-Combat Reload Prompt", Origin::Port, &Values::autoReloadPrompt);
         toggle(Section::HandheldCombat, 1463, "End Turn Confirm (Touch)", Origin::Port, &Values::endTurnConfirm);
         toggle(Section::HandheldCombat, 1411, "Visited Dimming", Origin::Port, &Values::visitedDialogDim);
         toggle(Section::HandheldCombat, 1409, "Auto-Save Ring", Origin::Port, &Values::autosaveRing);
+        toggle(Section::HandheldCombat, 1572, "Combat Pure-Move Undo", Origin::Port, &Values::combatMoveUndo);
+        toggle(Section::HandheldCombat, 1573, "Worldmap Speed & Scout Banner", Origin::Port, &Values::worldmapSpeedCtrl);
         return rows;
     }
 
@@ -1123,6 +1238,7 @@ namespace {
         bool pendingApply = false;
         bool pendingBack = false;
         FilesAction pendingFiles = FilesAction::None;
+        GamepadButton rebindAction = GamepadButton::Count;
 
         std::u32string optionLabel(const Row& row, int index);
         bool changed(const Row& row) const;
@@ -1131,6 +1247,7 @@ namespace {
         void capturePreview();
 
         void buildRows(MuiContext& ui, const MuiRect& rect);
+        void buildHandheldKeymap(MuiContext& ui, const MuiRect& rect);
         void buildHandheldMods(MuiContext& ui, const MuiRect& rect);
         void buildFiles(MuiContext& ui, const MuiRect& rect);
         void buildAbout(MuiContext& ui, const MuiRect& rect);
@@ -1162,6 +1279,7 @@ namespace {
 
     PreferencesScreen::~PreferencesScreen()
     {
+        gamepadSetListeningForRebind(false);
         messageListFree(&optionsMessages);
     }
 
@@ -1265,25 +1383,26 @@ namespace {
             Section sec;
             int msgId;
             const char* fallback;
-        } handheldTabs[4] = {
+        } handheldTabs[5] = {
             { Section::HandheldControls, 1440, "Gamepad & Controls" },
+            { Section::HandheldKeymap, 1502, "Gamepad Keymap" },
             { Section::HandheldDisplay, 1441, "5.5\" Display & Font" },
             { Section::HandheldCombat, 1442, "Combat & Exploration" },
             { Section::HandheldMods, 1443, "Mods & HF 1.6.2D" },
         };
         float tabTop = opbaseHeader.y + ui.dp(tall ? 25.0f : 22.0f);
         float tabH = opbaseHeader.bottom() - tabTop - ui.dp(5.0f);
-        float tabGap = ui.dp(6.0f);
+        float tabGap = ui.dp(5.0f);
         float tabPadX = ui.dp(8.0f);
-        float tabW = (opbaseHeader.w - tabPadX * 2.0f - tabGap * 3.0f) / 4.0f;
-        for (int i = 0; i < 4; i++) {
+        float tabW = (opbaseHeader.w - tabPadX * 2.0f - tabGap * 4.0f) / 5.0f;
+        for (int i = 0; i < 5; i++) {
             MuiRect tabRect = { opbaseHeader.x + tabPadX + i * (tabW + tabGap), tabTop, tabW, tabH };
             std::string tabId = "prefs.handheld_tab." + std::to_string(i);
             std::u32string tabLabel = muiDecodeGameText(muiText(handheldTabs[i].msgId, handheldTabs[i].fallback));
             bool active = section == handheldTabs[i].sec;
             bool pressed = false;
             bool tapped = ui.touchable(tabId, tabRect, &pressed);
-            float sz = muiFitTextSize(tabLabel, tabRect.w - ui.dp(8.0f), ui.dp(tall ? 13.5f : 11.5f), ui.dp(9.0f));
+            float sz = muiFitTextSize(tabLabel, tabRect.w - ui.dp(6.0f), ui.dp(tall ? 13.0f : 11.0f), ui.dp(8.5f));
             if (settings.handheld.industrial_skin) {
                 muiSkinDrawRedButton(tabRect, ui.pixelsPerDp, tabLabel, sz, pressed || active, false, ui.isFocused(tabId));
                 if (active) {
@@ -1296,6 +1415,8 @@ namespace {
             }
             if (tapped && !active) {
                 _gsound_red_butt_press(-1, 0);
+                gamepadSetListeningForRebind(false);
+                rebindAction = GamepadButton::Count;
                 section = handheldTabs[i].sec;
                 resetScroll = true;
             }
@@ -1349,6 +1470,8 @@ namespace {
         int current = secIt != shown.end() ? static_cast<int>(secIt - shown.begin()) : -1;
         int chosen = muiSectionList(ui, "prefs.sections", list, labels, current, marked, tall);
         if (chosen != current && chosen >= 0 && chosen < static_cast<int>(shown.size())) {
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
             section = shown[chosen];
             resetScroll = true;
             if (section == Section::Display) {
@@ -1371,6 +1494,10 @@ namespace {
         }
         if (section == Section::About) {
             buildAbout(ui, inner);
+            return;
+        }
+        if (section == Section::HandheldKeymap) {
+            buildHandheldKeymap(ui, inner);
             return;
         }
         if (section == Section::HandheldMods) {
@@ -1554,6 +1681,213 @@ namespace {
         muiPopClip();
     }
 
+    void PreferencesScreen::buildHandheldKeymap(MuiContext& ui, const MuiRect& rect)
+    {
+        if (gamepadIsListeningForRebind() && rebindAction != GamepadButton::Count) {
+            GamepadButton captured = gamepadPollRebindCapturedButton();
+            if (captured != GamepadButton::Count) {
+                gamepadBindActionToPhysical(rebindAction, captured);
+                rebindAction = GamepadButton::Count;
+                _gsound_red_butt_press(-1, 0);
+            }
+        } else {
+            rebindAction = GamepadButton::Count;
+        }
+
+        muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, true);
+        MuiRect inner = rect.inset(ui.dp(10.0f));
+
+        auto ceLabel = [](int id, const char* fallback) {
+            return muiDecodeGameText(muiText(id, fallback));
+        };
+
+        float footerH = ui.dp(tall ? 42.0f : 36.0f);
+        MuiRect resetBtn = { inner.x, inner.bottom() - footerH, inner.w, footerH };
+        bool hasCustom = gamepadHasCustomBindings();
+        if (ui.button("prefs.keymap.reset", resetBtn, ceLabel(1505, "Reset Keymap"), hasCustom ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
+            gamepadResetBindings();
+            _gsound_red_butt_press(-1, 0);
+        }
+
+        MuiRect scrollArea = { inner.x, inner.y, inner.w, std::max(ui.dp(60.0f), resetBtn.y - inner.y - ui.dp(8.0f)) };
+
+        struct BindRowDef {
+            GamepadButton action;
+            int descId;
+            const char* descFallback;
+        };
+        static const BindRowDef kBindRows[] = {
+            { GamepadButton::A, 1508, "Confirm / Primary Interact / Attack" },
+            { GamepadButton::B, 1509, "Back / Sneak / Stop Auto-Combat" },
+            { GamepadButton::X, 1510, "Reload / Area Info / Fire Mode" },
+            { GamepadButton::Y, 1511, "Highlight / Nearby / Called Shot" },
+            { GamepadButton::LB, 1512, "System Wheel / Prev Enemy" },
+            { GamepadButton::RB, 1513, "Tactics Wheel / Next Enemy" },
+            { GamepadButton::L3, 1514, "L3: Toggle Direct Stick / Hex Cursor" },
+            { GamepadButton::R3, 1515, "R3: Recenter / Hold 2.5x Magnifier" },
+            { GamepadButton::Select, 1516, "Area Map / Tactical View" },
+            { GamepadButton::Start, 1517, "Pause / Game Menu" },
+        };
+        constexpr int kBindRowCount = static_cast<int>(sizeof(kBindRows) / sizeof(kBindRows[0]));
+
+        float diagramH = ui.dp(tall ? 150.0f : 126.0f);
+        float sectionTitleH = ui.dp(24.0f);
+        float rowH = ui.dp(tall ? 44.0f : 38.0f);
+        float bannerH = gamepadIsListeningForRebind() ? ui.dp(34.0f) : 0.0f;
+        float contentH = sectionTitleH + diagramH + ui.dp(10.0f) + sectionTitleH + bannerH + kBindRowCount * rowH + ui.dp(8.0f);
+
+        if (resetScroll) {
+            ui.setScroll("prefs.keymap", 0.0f);
+            resetScroll = false;
+        }
+        float offset = ui.scroll("prefs.keymap", scrollArea, contentH);
+        bool scrolling = ui.isScrolling("prefs.keymap");
+
+        muiPushClip(scrollArea);
+        float y = scrollArea.y - offset;
+
+        // 1. Live Handheld Console Schematic Diagram
+        muiDrawTextAligned(ceLabel(1506, "Controller Layout & Live Button Test"), { scrollArea.x, y, scrollArea.w, sectionTitleH }, ui.dp(12.5f), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+        y += sectionTitleH;
+
+        MuiRect diag = { scrollArea.x, y, scrollArea.w, diagramH };
+        muiFillRoundRect(diag, ui.dp(8.0f), muiRgb(0x060E09, 220));
+        muiStrokeRoundRect(diag, ui.dp(8.0f), ui.dp(1.2f), kSkinCrtGreenDim);
+
+        float padW = std::min(diag.w - ui.dp(16.0f), ui.dp(360.0f));
+        float padH = diag.h - ui.dp(14.0f);
+        MuiRect shell = { diag.centerX() - padW * 0.5f, diag.centerY() - padH * 0.5f, padW, padH };
+        muiFillRoundRect(shell, ui.dp(16.0f), muiRgb(0x0D1B12));
+        muiStrokeRoundRect(shell, ui.dp(16.0f), ui.dp(1.5f), kSkinCrtGreen);
+
+        // Center screen silhouette inside the handheld shell.
+        MuiRect miniScreen = { shell.centerX() - padW * 0.21f, shell.y + ui.dp(22.0f), padW * 0.42f, padH - ui.dp(40.0f) };
+        muiFillRoundRect(miniScreen, ui.dp(4.0f), muiRgb(0x050A07));
+        muiStrokeRoundRect(miniScreen, ui.dp(4.0f), ui.dp(1.0f), kSkinCrtGreenDim);
+        muiDrawTextAligned(U"HF 1.6.2D", miniScreen, ui.dp(10.0f), kSkinCrtGreenDim, MuiAlign::Center, MuiAlign::Center);
+
+        auto drawKeyChip = [&](const MuiRect& r, const std::u32string& txt, bool down) {
+            muiFillRoundRect(r, ui.dp(4.0f), down ? kSkinAmber : muiRgb(0x13281A));
+            muiStrokeRoundRect(r, ui.dp(4.0f), ui.dp(1.1f), down ? kSkinFocusGold : kSkinCrtGreen);
+            float sz = muiFitTextSize(txt, r.w - ui.dp(4.0f), ui.dp(9.5f), ui.dp(7.5f));
+            muiDrawTextAligned(txt, r, sz, down ? muiRgb(0x08100A) : kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+        };
+
+        bool sw = settings.handheld.button_style == 1;
+        bool flip = sw != settings.handheld.abxy_swap;
+        float shW = ui.dp(34.0f);
+        float shH = ui.dp(15.0f);
+        drawKeyChip({ shell.x + ui.dp(12.0f), shell.y + ui.dp(4.0f), shW, shH }, sw ? U"ZL" : U"LT", gamepadLeftTrigger() > 0.25f);
+        drawKeyChip({ shell.x + ui.dp(50.0f), shell.y + ui.dp(4.0f), shW, shH }, sw ? U"L" : U"LB", gamepadRawPhysicalPressed(GamepadButton::LB));
+        drawKeyChip({ shell.right() - ui.dp(50.0f) - shW, shell.y + ui.dp(4.0f), shW, shH }, sw ? U"R" : U"RB", gamepadRawPhysicalPressed(GamepadButton::RB));
+        drawKeyChip({ shell.right() - ui.dp(12.0f) - shW, shell.y + ui.dp(4.0f), shW, shH }, sw ? U"ZR" : U"RT", gamepadRightTrigger() > 0.25f);
+
+        // Left stick (LS/L3) & D-Pad
+        float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
+        gamepadLeftStick(&lx, &ly);
+        gamepadRightStick(&rx, &ry);
+        float lsCx = shell.x + padW * 0.14f;
+        float lsCy = shell.y + padH * 0.38f;
+        float stickR = ui.dp(13.0f);
+        bool l3Down = gamepadRawPhysicalPressed(GamepadButton::L3);
+        muiStrokeCircle(lsCx, lsCy, stickR, ui.dp(1.2f), l3Down ? kSkinAmber : kSkinCrtGreen);
+        muiFillCircle(lsCx + lx * ui.dp(6.0f), lsCy + ly * ui.dp(6.0f), ui.dp(5.5f), l3Down ? kSkinAmber : kSkinCrtGreenBright);
+
+        float dpCx = shell.x + padW * 0.16f;
+        float dpCy = shell.y + padH * 0.74f;
+        float dpS = ui.dp(12.0f);
+        drawKeyChip({ dpCx - dpS * 0.5f, dpCy - dpS * 1.45f, dpS, dpS }, U"^", gamepadRawPhysicalPressed(GamepadButton::DPadUp));
+        drawKeyChip({ dpCx - dpS * 0.5f, dpCy + dpS * 0.45f, dpS, dpS }, U"v", gamepadRawPhysicalPressed(GamepadButton::DPadDown));
+        drawKeyChip({ dpCx - dpS * 1.45f, dpCy - dpS * 0.5f, dpS, dpS }, U"<", gamepadRawPhysicalPressed(GamepadButton::DPadLeft));
+        drawKeyChip({ dpCx + dpS * 0.45f, dpCy - dpS * 0.5f, dpS, dpS }, U">", gamepadRawPhysicalPressed(GamepadButton::DPadRight));
+
+        // Center Select / Start
+        drawKeyChip({ miniScreen.x, shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"-" : U"SEL", gamepadRawPhysicalPressed(GamepadButton::Select));
+        drawKeyChip({ miniScreen.right() - ui.dp(34.0f), shell.bottom() - ui.dp(16.0f), ui.dp(34.0f), ui.dp(13.0f) }, sw ? U"+" : U"STA", gamepadRawPhysicalPressed(GamepadButton::Start));
+
+        // Right face diamond (Y top, X left, B right, A bottom) & Right stick (RS/R3)
+        float fbCx = shell.right() - padW * 0.14f;
+        float fbCy = shell.y + padH * 0.40f;
+        float fbS = ui.dp(15.0f);
+        drawKeyChip({ fbCx - fbS * 0.5f, fbCy - fbS * 1.2f, fbS, fbS }, flip ? U"X" : U"Y", gamepadRawPhysicalPressed(GamepadButton::Y));
+        drawKeyChip({ fbCx - fbS * 1.3f, fbCy - fbS * 0.4f, fbS, fbS }, flip ? U"Y" : U"X", gamepadRawPhysicalPressed(GamepadButton::X));
+        drawKeyChip({ fbCx + fbS * 0.3f, fbCy - fbS * 0.4f, fbS, fbS }, flip ? U"A" : U"B", gamepadRawPhysicalPressed(GamepadButton::B));
+        drawKeyChip({ fbCx - fbS * 0.5f, fbCy + fbS * 0.4f, fbS, fbS }, flip ? U"B" : U"A", gamepadRawPhysicalPressed(GamepadButton::A));
+
+        float rsCx = shell.right() - padW * 0.16f;
+        float rsCy = shell.y + padH * 0.76f;
+        bool r3Down = gamepadRawPhysicalPressed(GamepadButton::R3);
+        muiStrokeCircle(rsCx, rsCy, stickR, ui.dp(1.2f), r3Down ? kSkinAmber : kSkinCrtGreen);
+        muiFillCircle(rsCx + rx * ui.dp(6.0f), rsCy + ry * ui.dp(6.0f), ui.dp(5.5f), r3Down ? kSkinAmber : kSkinCrtGreenBright);
+
+        y += diagramH + ui.dp(10.0f);
+
+        // 2. Action Bindings & Interactive Rebinding Rows
+        muiDrawTextAligned(ceLabel(1507, "Action Bindings (Explore / Combat)"), { scrollArea.x, y, scrollArea.w, sectionTitleH }, ui.dp(12.5f), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+        y += sectionTitleH;
+
+        if (gamepadIsListeningForRebind()) {
+            MuiRect banner = { scrollArea.x, y, scrollArea.w, bannerH - ui.dp(4.0f) };
+            muiFillRoundRect(banner, ui.dp(5.0f), muiRgb(0x332406, 235));
+            muiStrokeRoundRect(banner, ui.dp(5.0f), ui.dp(1.3f), kSkinFocusGold);
+            std::u32string prompt = ceLabel(1503, "Press a controller button to bind (tap outside to cancel)...");
+            float pSize = muiFitTextSize(prompt, banner.w - ui.dp(12.0f), ui.dp(12.0f), ui.dp(9.5f));
+            muiDrawTextAligned(prompt, banner, pSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            bool cancelPressed = false;
+            if (ui.touchable("prefs.keymap.cancel_banner", banner, &cancelPressed) && !scrolling) {
+                gamepadSetListeningForRebind(false);
+                rebindAction = GamepadButton::Count;
+            }
+            y += bannerH;
+        }
+
+        for (int i = 0; i < kBindRowCount; i++) {
+            MuiRect row = { scrollArea.x, y, scrollArea.w, rowH };
+            y += rowH;
+            if (row.bottom() < scrollArea.y || row.y > scrollArea.bottom()) {
+                continue;
+            }
+
+            muiFillRect({ row.x, row.bottom() - ui.dp(1.0f), row.w, ui.dp(1.0f) }, kRowLine);
+
+            GamepadButton action = kBindRows[i].action;
+            GamepadButton boundPhys = gamepadGetBoundPhysical(action);
+            bool customized = boundPhys != action;
+            bool listeningThis = gamepadIsListeningForRebind() && rebindAction == action;
+
+            float btnW = ui.dp(tall ? 82.0f : 68.0f);
+            float badgeW = ui.dp(tall ? 76.0f : 64.0f);
+            MuiRect rebindRect = { row.right() - btnW, row.y + ui.dp(5.0f), btnW, row.h - ui.dp(10.0f) };
+            MuiRect keyBadge = { rebindRect.x - ui.dp(8.0f) - badgeW, row.y + ui.dp(6.0f), badgeW, row.h - ui.dp(12.0f) };
+            MuiRect descRect = { row.x + ui.dp(4.0f), row.y, std::max(ui.dp(40.0f), keyBadge.x - row.x - ui.dp(10.0f)), row.h };
+
+            std::u32string desc = ceLabel(kBindRows[i].descId, kBindRows[i].descFallback);
+            float descSize = muiFitTextSize(desc, descRect.w, ui.dp(tall ? 14.0f : 12.5f), ui.dp(9.5f));
+            muiDrawTextAligned(desc, descRect, descSize, listeningThis ? kSkinAmber : kSkinCrtGreenBright, MuiAlign::Start, MuiAlign::Center);
+
+            std::u32string physLabel = listeningThis ? U"[...]" : gamepadPhysicalLabel(boundPhys);
+            muiFillRoundRect(keyBadge, ui.dp(4.0f), listeningThis ? muiRgb(0x3A2908) : muiRgb(0x0E1F14));
+            muiStrokeRoundRect(keyBadge, ui.dp(4.0f), ui.dp(1.1f), (listeningThis || customized) ? kSkinFocusGold : kSkinCrtGreenDim);
+            float badgeSz = muiFitTextSize(physLabel, keyBadge.w - ui.dp(6.0f), ui.dp(12.0f), ui.dp(9.0f));
+            muiDrawTextAligned(physLabel, keyBadge, badgeSz, (listeningThis || customized) ? kSkinAmber : kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+
+            if (ui.button("prefs.keymap.bind." + std::to_string(i), rebindRect, ceLabel(1504, "Rebind"), listeningThis ? MuiButtonStyle::Primary : MuiButtonStyle::Normal) && !scrolling) {
+                _gsound_med_butt_press(-1, 0);
+                if (listeningThis) {
+                    gamepadSetListeningForRebind(false);
+                    rebindAction = GamepadButton::Count;
+                } else {
+                    rebindAction = action;
+                    gamepadSetListeningForRebind(true);
+                }
+            }
+        }
+
+        muiPopClip();
+    }
+
     void PreferencesScreen::buildHandheldMods(MuiContext& ui, const MuiRect& rect)
     {
         muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, true);
@@ -1673,6 +2007,7 @@ namespace {
         };
         static const Action kActions[] = {
             { FilesAction::ReplaceGame, "prefs.files.replace", kTextReplaceGame, "Replace game", kTextReplaceGameNote, "New build or new mods; saves and settings stay", kTextReplaceButton, "Replace" },
+            { FilesAction::LanQrSaves, "prefs.files.lan_qr", 1604, "LAN QR Save Transfer", 1605, "Scan QR on phone/PC browser over Wi-Fi to backup or upload saves", 1606, "QR Share" },
             { FilesAction::ImportSaves, "prefs.files.import", kTextImportSaves, "Import saves", kTextImportSavesNote, "From a folder or an archive: add or replace all", kTextImportButton, "Import" },
             { FilesAction::ExportSaves, "prefs.files.export", kTextExportSaves, "Export saves", kTextExportSavesNote, "All saves in one archive", kTextExportButton, "Export" },
             { FilesAction::DeleteSaves, "prefs.files.delete", kTextDeleteSaves, "Delete all saves", kTextDeleteSavesNote, "Export them first if they may be needed", kTextDeleteButton, "Delete" },
@@ -1681,6 +2016,14 @@ namespace {
         // done there (the game closed): its "Replace files" (game_card.h).
         std::vector<const Action*> shown;
         for (const Action& action : kActions) {
+#if defined(__EMSCRIPTEN__)
+            if (action.action == FilesAction::LanQrSaves) {
+                continue;
+            }
+#endif
+            if (action.action == FilesAction::LanQrSaves && !edited.lanSaveTransfer) {
+                continue;
+            }
             if (action.action != FilesAction::ReplaceGame || gameCardName().empty()) {
                 shown.push_back(&action);
             }
@@ -1755,6 +2098,11 @@ namespace {
                 const char* failure[] = { muiText(kTextDeleteSavesFailed, "Not all saves could be deleted.") };
                 showDialogBox(muiText(kTextDeleteSavesTitle, "Delete all saves?"), failure, 1, 0, 0, COLOR_AMBER, nullptr, COLOR_AMBER, 0);
             }
+            return;
+        }
+
+        if (action == FilesAction::LanQrSaves) {
+            muiLanSaveTransferRun();
             return;
         }
 

@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_charset.h"
 #include "game_dialog.h"
@@ -411,8 +412,22 @@ namespace {
 
         if (!view.partyMemberBarter) {
             float btnGap = ui.dp(4.0f);
-            float balW = std::floor(controlsW * 0.52f);
-            MuiRect balRect = { controlsX, centerBottom.y, balW, centerBottom.h };
+            bool showJunkBtn = settings.handheld.item_lock_junk;
+            float junkW = showJunkBtn ? std::floor(controlsW * 0.28f) : 0.0f;
+            float balW = showJunkBtn ? std::floor(controlsW * 0.31f) : std::floor(controlsW * 0.52f);
+            float curX = controlsX;
+            if (showJunkBtn) {
+                MuiRect junkRect = { curX, centerBottom.y, junkW, centerBottom.h };
+                std::u32string junkLabel = muiDecodeGameText(muiText(1588, "Offer Junk"));
+                if (ui.button("barter.offer_junk", junkRect, junkLabel, MuiButtonStyle::Normal)) {
+                    BarterAction action;
+                    action.type = BarterActionType::MoveAllJunk;
+                    action.playerSide = true;
+                    barterQueueAction(action);
+                }
+                curX = junkRect.right() + btnGap;
+            }
+            MuiRect balRect = { curX, centerBottom.y, balW, centerBottom.h };
             MuiRect offerRect = { balRect.right() + btnGap, centerBottom.y, controlsX + controlsW - (balRect.right() + btnGap), centerBottom.h };
 
             std::u32string balLabel = muiDecodeGameText(muiText(kTextBalanceCaps, "Balance Caps"));
@@ -599,6 +614,19 @@ namespace {
                 price = barterGetItemPrice(items[index].item, 1, playerSide);
             }
             muiDrawItemCell(ui, cellRect, items[index].item, items[index].quantity, pressed, price);
+            if (playerSide && settings.handheld.item_lock_junk) {
+                bool locked = explorationUxIsItemLocked(items[index].item);
+                bool junk = !locked && explorationUxIsItemJunk(items[index].item);
+                if (locked || junk) {
+                    std::u32string bLbl = muiDecodeGameText(muiText(locked ? 1576 : 1577, locked ? "LOCK" : "JUNK"));
+                    float fSz = ui.dp(9.0f);
+                    float bw = std::max(ui.dp(17.0f), muiTextWidth(bLbl, fSz) + ui.dp(5.0f));
+                    MuiRect badge = { cellRect.x + ui.dp(2.5f), cellRect.y + ui.dp(2.5f), bw, ui.dp(13.0f) };
+                    muiFillRoundRect(badge, ui.dp(3.0f), locked ? muiRgb(0x3D2B07, 232) : muiRgb(0x16291A, 228));
+                    muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), locked ? kSkinFocusGold : kSkinCrtGreenDim);
+                    muiDrawTextAligned(bLbl, badge, fSz, locked ? kSkinAmber : kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+                }
+            }
 
             if (tapped && !scrolling) {
                 handleTap(list, items[index].item);
@@ -625,6 +653,11 @@ namespace {
     void BarterScreen::handleQuickMove(const BarterView& view, int list, Object* item)
     {
         if (item == nullptr) {
+            return;
+        }
+        if (list == LIST_PLAYER && !view.partyMemberBarter && explorationUxIsItemLocked(item)) {
+            soundPlayFile("iisxxxx1");
+            muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
             return;
         }
 
@@ -656,6 +689,11 @@ namespace {
 
     void BarterScreen::handleTap(int list, Object* item)
     {
+        if (list == LIST_PLAYER && !gGameDialogSpeakerIsPartyMember && explorationUxIsItemLocked(item)) {
+            soundPlayFile("iisxxxx1");
+            muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
+            return;
+        }
         switch (list) {
         case LIST_PLAYER:
             queue(BarterActionType::MoveToTable, true, item);

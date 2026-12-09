@@ -106,7 +106,9 @@ namespace {
 
     float dialogTextScaleFactor()
     {
-        return std::clamp(settings.touch.game_text_scale / 130.0f, 0.75f, 1.30f);
+        static const float kTierMult[3] = { 1.0f, 1.18f, 1.36f };
+        int tier = std::clamp(settings.handheld.dialog_font_tier, 0, 2);
+        return std::clamp((settings.touch.game_text_scale / 130.0f) * kTierMult[tier], 0.75f, 1.75f);
     }
 
     bool canReplayDialogVoice()
@@ -484,11 +486,38 @@ namespace {
             }
         }
 
-        // Row 2: [🔊] Replay Voice (+ Party Control toggle if speaker is party member)
+        // Row 2: [🔊] Replay Voice (+ Dialog Font Tier chip + Party Control toggle if speaker is party member)
         float row2Y = topRowY + rowH + innerGap;
         bool hasVoice = canReplayDialogVoice();
         std::u32string replayLabel = U"♪ " + partyText(kTextReplayVoice, "Replay Voice");
-        if (isParty) {
+        bool showFontChip = settings.handheld.dialog_quick_bar;
+        static const int kTierIds[3] = { 1531, 1532, 1533 };
+        static const char* const kTierFallbacks[3] = { "Standard", "Large", "Extra Large" };
+        int curTier = std::clamp(settings.handheld.dialog_font_tier, 0, 2);
+        std::u32string fontLabel = partyText(1557, "Font") + U": " + partyText(kTierIds[curTier], kTierFallbacks[curTier]);
+
+        if (isParty && showFontChip) {
+            float thirdW = (inner.w - innerGap * 2.0f) / 3.0f;
+            MuiRect replayRect = { inner.x, row2Y, thirdW, rowH };
+            MuiRect fontRect = { replayRect.right() + innerGap, row2Y, thirdW, rowH };
+            MuiRect partyRect = { fontRect.right() + innerGap, row2Y, inner.right() - (fontRect.right() + innerGap), rowH };
+            if (drawConsoleBtn("talk.console.replay", replayRect, replayLabel, false, false, hasVoice)) {
+                muiSkinPlayButtonSound(false);
+                replayDialogVoice();
+            }
+            if (drawConsoleBtn("talk.console.font", fontRect, fontLabel, false, curTier > 0, true)) {
+                muiSkinPlayButtonSound(false);
+                settings.handheld.dialog_font_tier = (curTier + 1) % 3;
+                settingsSave();
+            }
+            if (drawConsoleBtn("talk.console.party", partyRect, hintBracketLabel(GamepadHintButton::RB, partyText(kTextPartyOrders, "Party orders")), false, partyOpen, true)) {
+                muiSkinPlayButtonSound(false);
+                partyOpen = !partyOpen;
+                if (partyOpen) {
+                    reviewOpen = false;
+                }
+            }
+        } else if (isParty) {
             float halfW = (inner.w - innerGap) * 0.5f;
             MuiRect replayRect = { inner.x, row2Y, halfW, rowH };
             MuiRect partyRect = { replayRect.right() + innerGap, row2Y, inner.right() - (replayRect.right() + innerGap), rowH };
@@ -502,6 +531,19 @@ namespace {
                 if (partyOpen) {
                     reviewOpen = false;
                 }
+            }
+        } else if (showFontChip) {
+            float halfW = (inner.w - innerGap) * 0.5f;
+            MuiRect replayRect = { inner.x, row2Y, halfW, rowH };
+            MuiRect fontRect = { replayRect.right() + innerGap, row2Y, inner.right() - (replayRect.right() + innerGap), rowH };
+            if (drawConsoleBtn("talk.console.replay", replayRect, replayLabel, false, false, hasVoice)) {
+                muiSkinPlayButtonSound(false);
+                replayDialogVoice();
+            }
+            if (drawConsoleBtn("talk.console.font", fontRect, fontLabel, false, curTier > 0, true)) {
+                muiSkinPlayButtonSound(false);
+                settings.handheld.dialog_font_tier = (curTier + 1) % 3;
+                settingsSave();
             }
         } else {
             MuiRect replayRect = { inner.x, row2Y, inner.w, rowH };

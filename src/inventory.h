@@ -137,6 +137,8 @@ enum class BarterActionType {
     OpenActionMenu,
     // Balances caps between player side and trader side to match table totals.
     AutoBalanceCaps,
+    // Moves all unlocked junk-tagged items from player bag onto player offer table.
+    MoveAllJunk,
 };
 
 struct BarterAction {
@@ -231,6 +233,8 @@ enum class InventoryActionType {
     // All `items` of the list to the ground.
     DropAll,
     CloseContainer,
+    // Applies 3-slot handheld equipment preset index stored in `x`.
+    ApplyLoadout,
 };
 
 struct InventoryAction {

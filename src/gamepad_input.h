@@ -49,6 +49,17 @@ float gamepadRightTrigger();
 void gamepadRumble(float lowFreq, float highFreq, unsigned int durationMs);
 std::u32string gamepadHintLabel(GamepadHintButton btn);
 
+// Custom keymap & live button test support:
+std::u32string gamepadPhysicalLabel(GamepadButton physicalBtn);
+GamepadButton gamepadGetBoundPhysical(GamepadButton logicalAction);
+void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton physicalBtn);
+void gamepadResetBindings();
+bool gamepadHasCustomBindings();
+bool gamepadRawPhysicalPressed(GamepadButton physicalBtn);
+void gamepadSetListeningForRebind(bool listening);
+bool gamepadIsListeningForRebind();
+GamepadButton gamepadPollRebindCapturedButton();
+
 } // namespace fallout
 
 #endif /* FALLOUT_GAMEPAD_INPUT_H_ */

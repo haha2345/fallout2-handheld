@@ -46,6 +46,7 @@
 #include "pipboy.h"
 #include "preferences.h"
 #include "proto.h"
+#include "proto_instance.h"
 #include "proto_types.h"
 #include "settings.h"
 #include "sfall_ini.h"
@@ -73,8 +74,12 @@ namespace {
     constexpr int kEventAreaInfo = 7;
     constexpr int kEventOpenSystemRadial = 8;
     constexpr int kEventOpenTacticalRadial = 9;
+    constexpr int kEventSearchPulse = 10;
+    constexpr int kEventSwitchLoadout = 11;
     // Attack mode chip `index` - `kEventModeBase + index`.
     constexpr int kEventModeBase = 100;
+    // Custom pinned wheel slot `index` - `kEventPinnedWheelBase + index`.
+    constexpr int kEventPinnedWheelBase = 200;
 
     // Highlight follows dude's line of sight (the mod updates every 10
     // frames while its key is held).
@@ -299,6 +304,11 @@ namespace {
         kRadialTacQuickMeds,
         kRadialTacTacticalView,
         kRadialTacStartCombat,
+        kRadialTacAutoCombatStyle,
+        kRadialTacMinimap,
+        kRadialTacSearchPulse,
+        kRadialTacSwitchLoadout,
+        kRadialTacPinnedBase = 1000,
     };
 
     const char* text(const HudText& text)
@@ -1452,6 +1462,9 @@ namespace {
             if (container && !config.containers) {
                 return 0;
             }
+            if (!container && !_proto_action_can_pickup(ProtoId(object))) {
+                return 0;
+            }
             // The game's "no highlight" things: containers as the mod has
             // them (furniture, graves), the rest that can be picked up by
             // the port's setting.
@@ -1462,7 +1475,10 @@ namespace {
                 return 0;
             }
             if (container) {
-                return object->data.inventory.length == 0 ? config.containerEmptyColor : config.containerColor;
+                if (objectIsLocked(object)) {
+                    return OUTLINE_TYPE_SAME_TEAM;
+                }
+                return !explorationUxObjectHasVisibleLoot(object) ? config.containerEmptyColor : config.containerColor;
             }
             return config.itemColor;
         }
@@ -1478,7 +1494,7 @@ namespace {
             if (config.checkLineOfSight && !dudeCanSee(object)) {
                 return 0;
             }
-            return object->data.inventory.length == 0 ? config.corpseEmptyColor : config.corpseColor;
+            return !explorationUxObjectHasVisibleLoot(object) ? config.corpseEmptyColor : config.corpseColor;
         }
 
         // Living critters as combat highlights them; in combat the game
@@ -1959,6 +1975,12 @@ namespace {
             ui.isInteractive = baseInteractive;
             muiRadialRender(ui);
         } else {
+            if (!gLogOpen) {
+                ui.isInteractive = baseInteractive;
+                combatTacticsDrawHudInteractive(ui);
+                explorationUxDrawHudInteractive(ui);
+            }
+            ui.isInteractive = baseInteractive;
             buildTargetHint(ui);
             buildTooltip(ui);
         }
@@ -2146,6 +2168,21 @@ bool touchHudHandleEvent(int eventCode)
     case kEventOpenTacticalRadial:
         touchHudOpenTacticalRadial();
         return true;
+    case kEventSearchPulse:
+        explorationUxTriggerSearchPulse();
+        return true;
+    case kEventSwitchLoadout:
+        explorationUxApplyLoadoutNow(-1);
+        return true;
+    }
+
+    if (eventCode >= kEventPinnedWheelBase && eventCode < kEventPinnedWheelBase + 8) {
+        int slotIdx = eventCode - kEventPinnedWheelBase;
+        std::vector<int> pinned = explorationUxGetPinnedWheelPids();
+        if (slotIdx >= 0 && slotIdx < static_cast<int>(pinned.size())) {
+            explorationUxExecutePinnedWheelPid(pinned[slotIdx]);
+        }
+        return true;
     }
 
     if (eventCode >= kEventModeBase && eventCode < kEventModeBase + static_cast<int>(gModeChips.size())) {
@@ -2236,6 +2273,15 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         medCount += objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::HealingPowder));
     }
 
+    static const HudText kAutoStyles[4] = {
+        { 1519, "Balanced" },
+        { 1520, "Aggressive" },
+        { 1521, "Ranged" },
+        { 1522, "Auto-Heal" },
+    };
+    int autoStyleIdx = std::clamp(settings.handheld.combat_auto_style, 0, 3);
+    std::u32string autoStyleDetail = muiDecodeGameText(text(kAutoStyles[autoStyleIdx]));
+
     std::vector<MuiRadialItem> items = {
         { kRadialTacQuickSave, MuiIcon::QuickSave, muiDecodeGameText(text({ 101, "Quick save" })), U"", true, false },
         { kRadialTacQuickLoad, MuiIcon::QuickLoad, muiDecodeGameText(text({ 102, "Quick load" })), U"", true, false },
@@ -2244,12 +2290,40 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         { kRadialTacApproachAttack, MuiIcon::Kick, muiDecodeGameText(text({ 1340, "Approach & Attack" })), onOff(settings.handheld.approach_attack), true, settings.handheld.approach_attack },
         { kRadialTacRangePreview, MuiIcon::Target, muiDecodeGameText(text({ 1344, "Range & Burst Warning" })), onOff(settings.handheld.range_preview), true, settings.handheld.range_preview },
         { kRadialTacAutoCombat, MuiIcon::Burst, muiDecodeGameText(text({ 1345, "Auto Combat" })), onOff(settings.handheld.combat_auto), true, settings.handheld.combat_auto },
+        { kRadialTacAutoCombatStyle, MuiIcon::Skills, muiDecodeGameText(text({ 1518, "Auto-Combat Style" })), autoStyleDetail, true, autoStyleIdx != 0 },
         { kRadialTacQuickMeds, MuiIcon::Stimpak, muiDecodeGameText(text({ 1329, "Quick Meds" })), numberText(medCount), medCount > 0, medCount > 0 },
+        { kRadialTacMinimap, MuiIcon::Map, muiDecodeGameText(text({ 1561, "Minimap" })), onOff(settings.handheld.hud_minimap), true, settings.handheld.hud_minimap },
         { kRadialTacTacticalView, MuiIcon::TacticalView, muiDecodeGameText(text({ 373, "Tactical view" })), onOff(tacticalViewIsOn()), settings.enhancements.tactical_view, tacticalViewIsOn() },
     };
 
     if (!isInCombat()) {
         items.insert(items.begin(), { kRadialTacStartCombat, MuiIcon::Aim, muiDecodeGameText(text(kTextStartCombat)), U"", true, false });
+        if (settings.handheld.active_search_pulse) {
+            items.push_back({ kRadialTacSearchPulse, MuiIcon::Highlight, muiDecodeGameText(text({ 1562, "Sonar Scan" })), U"", true, touchHudIsHighlightActive() });
+        }
+    }
+
+    if (settings.handheld.loadout_presets_enabled && gDude != nullptr) {
+        static const HudText kLoadoutNames[3] = {
+            { 1596, "Combat" },
+            { 1597, "Speech" },
+            { 1598, "Tech" },
+        };
+        int curLoadout = std::clamp(settings.handheld.active_loadout, 0, 2);
+        items.push_back({ kRadialTacSwitchLoadout, MuiIcon::FilterArmor, muiDecodeGameText(text({ 1603, "Switch Loadout" })), muiDecodeGameText(text(kLoadoutNames[curLoadout])), true, false });
+    }
+
+    if (settings.handheld.custom_wheel_slots && gDude != nullptr) {
+        std::vector<int> pinned = explorationUxGetPinnedWheelPids();
+        for (size_t i = 0; i < pinned.size() && i < 4; i++) {
+            Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pinned[i]));
+            int qty = objectGetCarriedQuantityByProtoId(gDude, ProtoId(pinned[i]));
+            if (item != nullptr && qty > 0) {
+                ItemType it = itemGetType(item);
+                MuiIcon icon = (it == ITEM_TYPE_DRUG) ? MuiIcon::Stimpak : (it == ITEM_TYPE_WEAPON ? MuiIcon::FilterWeapons : MuiIcon::Use);
+                items.push_back({ kRadialTacPinnedBase + static_cast<int>(i), icon, muiDecodeGameText(objectGetName(item)), U"x" + numberText(qty), true, false });
+            }
+        }
     }
 
     muiRadialOpen(text({ 1306, "Tactics Wheel" }), centerX, centerY, items, [](int id) {
@@ -2292,6 +2366,30 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
             settings.handheld.combat_auto = !settings.handheld.combat_auto;
             notifySetting({ 1345, "Auto Combat" }, settings.handheld.combat_auto ? U"ON" : U"OFF");
             break;
+        case kRadialTacAutoCombatStyle: {
+            static const HudText kStyles[4] = {
+                { 1519, "Balanced" },
+                { 1520, "Aggressive" },
+                { 1521, "Ranged" },
+                { 1522, "Auto-Heal" },
+            };
+            int next = (std::clamp(settings.handheld.combat_auto_style, 0, 3) + 1) % 4;
+            settings.handheld.combat_auto_style = next;
+            settingsSave();
+            notifySetting({ 1518, "Auto-Combat Style" }, muiDecodeGameText(text(kStyles[next])));
+            break;
+        }
+        case kRadialTacMinimap:
+            settings.handheld.hud_minimap = !settings.handheld.hud_minimap;
+            settingsSave();
+            notifySetting({ 1561, "Minimap" }, settings.handheld.hud_minimap ? U"ON" : U"OFF");
+            break;
+        case kRadialTacSearchPulse:
+            gameCommandPost(GameCommandType::Hud, kEventSearchPulse);
+            break;
+        case kRadialTacSwitchLoadout:
+            gameCommandPost(GameCommandType::Hud, kEventSwitchLoadout);
+            break;
         case kRadialTacQuickMeds:
             gameCommandPost(GameCommandType::Hud, kEventQuickMeds);
             break;
@@ -2301,6 +2399,11 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         case kRadialTacStartCombat:
             gameCommandPost(GameCommandType::StartCombat);
             break;
+        default:
+            if (id >= kRadialTacPinnedBase && id < kRadialTacPinnedBase + 8) {
+                gameCommandPost(GameCommandType::Hud, kEventPinnedWheelBase + (id - kRadialTacPinnedBase));
+            }
+            break;
         }
     });
 }
@@ -2308,6 +2411,30 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
 void touchHudToggleHighlight()
 {
     gameCommandPost(GameCommandType::Hud, kEventHighlight);
+}
+
+void touchHudSetHighlight(bool active)
+{
+    if (!gInitialized) {
+        return;
+    }
+    if (gHighlightActive != active) {
+        setHighlight(active);
+    }
+}
+
+bool touchHudInvokePartyOrder(const char* iniKey)
+{
+    if (iniKey == nullptr || gPartyOrders.empty()) {
+        return false;
+    }
+    for (const AvailableOrder& avail : gPartyOrders) {
+        if (avail.order != nullptr && avail.order->iniKey != nullptr && strcmp(avail.order->iniKey, iniKey) == 0) {
+            sfall_kb_press_hotkey(avail.keys.data(), static_cast<int>(avail.keys.size()));
+            return true;
+        }
+    }
+    return false;
 }
 
 void touchHudToggleLog()

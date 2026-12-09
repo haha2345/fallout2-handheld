@@ -3461,6 +3461,14 @@ void wmWorldMap()
     wmWorldMapFunc(0);
 }
 
+static unsigned int wmHandheldSpeedDivisor()
+{
+    if (!settings.handheld.worldmap_speed_ctrl) {
+        return 1;
+    }
+    return static_cast<unsigned int>(std::clamp(settings.handheld.worldmap_speed, 1, 3));
+}
+
 // The party's travel this frame, at the game's pace: its steps (more in the
 // car, which uses gas), healing, time, random encounters. [stopX] / [stopY]
 // is the place matched to an area when the car runs out of gas (the game's
@@ -3530,7 +3538,7 @@ static bool wmTravelUpdate(unsigned int now, int stopX, int stopY, unsigned int*
 
         wmInterfaceRefresh();
 
-        if (getTicksBetween(now, *partyHealTimePtr) > 1000) {
+        if (getTicksBetween(now, *partyHealTimePtr) > (1000 / wmHandheldSpeedDivisor())) {
             if (_partyMemberRestingHeal(3)) {
                 interfaceRenderHitPoints(false);
                 *partyHealTimePtr = now;
@@ -3989,7 +3997,7 @@ static int wmRndEncounterOccurred(Map* mapToLoadPtr)
     *mapToLoadPtr = MAP_INVALID;
 
     unsigned int now = getTicks();
-    if (getTicksBetween(now, wmLastRndTime) < 1500) {
+    if (getTicksBetween(now, wmLastRndTime) < (1500 / wmHandheldSpeedDivisor())) {
         return 0;
     }
 
@@ -5041,12 +5049,14 @@ static bool wmTravelTickDue(unsigned int now)
         return true;
     }
 
-    if (getTicksBetween(now, wmLastTravelTick) < worldmapTravelDelay) {
+    unsigned int effectiveDelay = std::max<unsigned int>(1, worldmapTravelDelay / wmHandheldSpeedDivisor());
+
+    if (getTicksBetween(now, wmLastTravelTick) < effectiveDelay) {
         return false;
     }
 
-    wmLastTravelTick += worldmapTravelDelay;
-    if (getTicksBetween(now, wmLastTravelTick) >= worldmapTravelDelay) {
+    wmLastTravelTick += effectiveDelay;
+    if (getTicksBetween(now, wmLastTravelTick) >= effectiveDelay) {
         // Drop accumulated ticks after a stall instead of advancing in bursts.
         wmLastTravelTick = now;
     }
@@ -7873,7 +7883,7 @@ void wmBlinkRndEncounterIcon(bool special)
         }
 
         renderPresent();
-        inputBlockForTocks(200);
+        inputBlockForTocks(std::max<unsigned int>(60, 200 / wmHandheldSpeedDivisor()));
     }
 
     wmGenData.encounterIconIsVisible = false;

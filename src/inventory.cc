@@ -26,6 +26,7 @@
 #include "dialog.h"
 #include "display_monitor.h"
 #include "draw.h"
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_dialog.h"
 #include "game_mouse.h"
@@ -40,6 +41,7 @@
 #include "message.h"
 #include "mouse.h"
 #include "mui.h"
+#include "mui_notify.h"
 #include "object.h"
 #include "party_member.h"
 #include "perk.h"
@@ -5318,6 +5320,12 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
 // lets the player choose how many).
 static void inventoryDropToGround(int keyCode, Object* item, Object** itemSlot, Object* owner, int quantity, bool askQuantity)
 {
+    if (explorationUxIsItemLocked(item)) {
+        soundPlayFile("iisxxxx1");
+        muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
+        return;
+    }
+
     bool inventoryMoveAlreadyChecked = false;
     if (itemSlot != nullptr) {
         if (!scriptHooks_InventoryMove(HOOK_INVENTORYMOVE_GROUND, item, nullptr)) {
@@ -5576,7 +5584,7 @@ static int inventoryItemKeyCode(Object* item, InventorySlot slot)
 
 static void inventoryLogAction(const InventoryAction& action)
 {
-    static const char* const kTypes[] = { "move", "use on self", "action menu", "drop", "drop all", "close container" };
+    static const char* const kTypes[] = { "move", "use on self", "action menu", "drop", "drop all", "close container", "apply loadout" };
     static const char* const kSlots[] = { "list", "left hand", "right hand", "armor" };
     static const char* const kTargets[] = { "list", "left hand", "right hand", "armor", "body" };
     actionLog("inventory%s: %s%s from %s%s%s%s",
@@ -5680,6 +5688,83 @@ static void inventoryPerformAction(const InventoryAction& action)
     case InventoryActionType::CloseContainer:
         _container_exit(2500, INVENTORY_WINDOW_TYPE_NORMAL);
         break;
+    case InventoryActionType::ApplyLoadout: {
+        if (_curr_stack != 0 || _stack[0] != gDude || _pud == nullptr) {
+            break;
+        }
+        HandheldLoadoutSlot preset = explorationUxGetLoadoutSlot(action.x);
+        auto unequipSlotToBackpack = [](Object* slotObj, InventorySlot whichSlot) {
+            if (slotObj == nullptr) {
+                return;
+            }
+            int kc = inventoryItemKeyCode(slotObj, whichSlot);
+            if (kc == -1) {
+                return;
+            }
+            Object* popped = nullptr;
+            Object** poppedSlot = nullptr;
+            int cnt = _inven_from_button(kc, &popped, &poppedSlot, nullptr);
+            if (cnt > 0) {
+                InventoryDropTarget dst = InventoryDropTarget::Backpack;
+                inventoryPlaceItem(popped, poppedSlot, -1, cnt, kc, false, &dst, nullptr);
+            }
+        };
+        auto equipFromBackpackByPid = [](int rawPid, InventoryDropTarget dst, bool requireArmor) {
+            if (rawPid <= 0 || _pud == nullptr) {
+                return;
+            }
+            Object* found = nullptr;
+            for (int i = 0; i < _pud->length; i++) {
+                Object* cand = _pud->items[i].item;
+                if (cand == nullptr || (cand->pid & 0xFFFFFF) != rawPid) {
+                    continue;
+                }
+                bool isArmor = itemGetType(cand) == ITEM_TYPE_ARMOR;
+                if (requireArmor != isArmor) {
+                    continue;
+                }
+                found = cand;
+                break;
+            }
+            if (found == nullptr) {
+                return;
+            }
+            int kc = inventoryItemKeyCode(found, InventorySlot::None);
+            if (kc == -1) {
+                return;
+            }
+            Object* popped = nullptr;
+            Object** poppedSlot = nullptr;
+            int cnt = _inven_from_button(kc, &popped, &poppedSlot, nullptr);
+            if (cnt > 0) {
+                inventoryPlaceItem(popped, poppedSlot, kc - 1000, cnt, kc, false, &dst, nullptr);
+            }
+        };
+
+        if (gInventoryArmor != nullptr && (preset.armorPid <= 0 || (gInventoryArmor->pid & 0xFFFFFF) != preset.armorPid)) {
+            unequipSlotToBackpack(gInventoryArmor, InventorySlot::Armor);
+        }
+        if (gInventoryLeftHandItem != nullptr && (preset.leftPid <= 0 || (gInventoryLeftHandItem->pid & 0xFFFFFF) != preset.leftPid)) {
+            unequipSlotToBackpack(gInventoryLeftHandItem, InventorySlot::LeftHand);
+        }
+        if (gInventoryRightHandItem != nullptr && (preset.rightPid <= 0 || (gInventoryRightHandItem->pid & 0xFFFFFF) != preset.rightPid)) {
+            unequipSlotToBackpack(gInventoryRightHandItem, InventorySlot::RightHand);
+        }
+
+        if (preset.armorPid > 0 && gInventoryArmor == nullptr) {
+            equipFromBackpackByPid(preset.armorPid, InventoryDropTarget::Armor, true);
+        }
+        if (preset.leftPid > 0 && gInventoryLeftHandItem == nullptr) {
+            equipFromBackpackByPid(preset.leftPid, InventoryDropTarget::LeftHand, false);
+        }
+        if (preset.rightPid > 0 && gInventoryRightHandItem == nullptr) {
+            equipFromBackpackByPid(preset.rightPid, InventoryDropTarget::RightHand, false);
+        }
+
+        _inven_update_lighting(nullptr);
+        inventoryAfterItemMove(0);
+        break;
+    }
     }
 }
 
@@ -7018,6 +7103,44 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
             }
 
             soundPlayFile(moved > 0 ? "iputdown" : "iisxxxx1");
+            break;
+        }
+        case BarterActionType::MoveAllJunk: {
+            if (gGameDialogSpeakerIsPartyMember || barterer == nullptr || playerTable == nullptr || _inven_dude == nullptr) {
+                break;
+            }
+            std::vector<std::pair<Object*, int>> candidates;
+            Inventory* inv = &(_inven_dude->data.inventory);
+            for (int i = 0; i < inv->length; i++) {
+                Object* item = inv->items[i].item;
+                int qty = inv->items[i].quantity;
+                if (item == nullptr || qty <= 0) {
+                    continue;
+                }
+                if ((item->flags & (OBJECT_WORN | OBJECT_IN_ANY_HAND)) != 0) {
+                    continue;
+                }
+                if (explorationUxIsItemLocked(item) || !explorationUxIsItemJunk(item)) {
+                    continue;
+                }
+                candidates.push_back({ item, qty });
+            }
+            int movedStacks = 0;
+            for (const auto& entry : candidates) {
+                int curQty = barterItemQuantity(_inven_dude, entry.first);
+                if (curQty > 0 && barterMovePlayerItemToTable(entry.first, curQty, playerTable) == 0) {
+                    ++movedStacks;
+                }
+            }
+            if (movedStacks > 0) {
+                soundPlayFile("iputdown");
+                char msg[192];
+                snprintf(msg, sizeof(msg), muiText(1589, "Moved %d junk item(s) to table"), movedStacks);
+                muiNotify(msg, MuiNoticeKind::Log);
+            } else {
+                soundPlayFile("iisxxxx1");
+                muiNotify(muiText(1590, "No unlocked junk items in bag"), MuiNoticeKind::Warning);
+            }
             break;
         }
         }

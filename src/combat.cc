@@ -3334,6 +3334,7 @@ void _combat_turn_run()
 static int _combat_input()
 {
     ScopedGameMode gm(GameMode::kPlayerTurn);
+    combatTacticsInvalidateMoveUndo();
 
     while ((gCombatState & COMBAT_STATE_PLAYER_TURN) != 0) {
         sharedFpsLimiter.mark();
@@ -3403,7 +3404,7 @@ static int _combat_input()
             _combat_turn_run();
         }
 
-        if (gDude->data.critter.combat.ap <= 0 && _combat_free_move <= 0) {
+        if (gDude->data.critter.combat.ap <= 0 && _combat_free_move <= 0 && !combatTacticsCanUndoMove()) {
             break;
         }
 
@@ -3447,6 +3448,7 @@ static int _combat_input()
         sharedFpsLimiter.throttle();
     }
 
+    combatTacticsInvalidateMoveUndo();
     combatTacticsCancel();
 
     GameQuitRequest gameQuitRequest = _game_user_wants_to_quit;

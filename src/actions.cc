@@ -17,6 +17,7 @@
 #include "critter.h"
 #include "debug.h"
 #include "display_monitor.h"
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_sound.h"
 #include "geometry.h"
@@ -1034,12 +1035,18 @@ int _action_ranged(Attack* attack, AnimationType anim)
 int _is_next_to(Object* obj1, Object* obj2)
 {
     if (objectGetDistanceBetween(obj1, obj2) > 1) {
-        if (obj2 == gDude) {
+        if (obj1 == gDude || obj2 == gDude) {
             MessageListItem messageListItem;
             // You cannot get there.
             messageListItem.num = 2000;
             if (messageListGetItem(&gMiscMessageList, &messageListItem)) {
                 displayMonitorAddMessage(messageListItem.text);
+            }
+            Object* targetObj = (obj1 == gDude) ? obj2 : obj1;
+            if (isInCombat() && gDude != nullptr && gDude->data.critter.combat.ap + _combat_free_move <= 0) {
+                explorationUxShowWorldFeedback(targetObj, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+            } else {
+                explorationUxShowWorldFeedback(targetObj, -1, WorldFeedbackKind::Blocked, 1496, "Cannot reach");
             }
         }
         return -1;
@@ -1319,6 +1326,9 @@ int actionLootCritter(Object* critter, Object* target)
 
     // SFALL: Fix for trying to loot corpses with the "NoSteal" flag.
     if (critterFlagCheck(target, CRITTER_NO_STEAL)) {
+        if (critter == gDude) {
+            explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1492, "No loot");
+        }
         return -1;
     }
 

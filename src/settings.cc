@@ -440,6 +440,7 @@ void initSettingsRegistry(bool isMapper)
     SETTING_P(steer_mode, clamp(0, 1));
     SETTING(rumble);
     SETTING_P(enemy_turn_speed, clamp(1, 4));
+    SETTING_P(combat_auto_style, clamp(0, 3));
     SETTING(approach_attack);
     SETTING_P(health_bars, clamp(0, 2));
     SETTING(hit_preview);
@@ -454,6 +455,30 @@ void initSettingsRegistry(bool isMapper)
     SETTING(end_turn_confirm);
     SETTING_P(right_stick_sensitivity, clamp(50, 200));
     SETTING_P(touch_hud_opacity, clamp(30, 100));
+    SETTING(active_search_pulse);
+    SETTING(quick_loot_popup);
+    SETTING(tap_disambiguator);
+    SETTING(custom_wheel_slots);
+    SETTING(wheel_pinned_pids);
+    SETTING(party_portrait_strip);
+    SETTING(lock_trap_assist);
+    SETTING(dialog_quick_bar);
+    SETTING_P(dialog_font_tier, clamp(0, 2));
+    SETTING(idle_power_saver);
+    SETTING(automap_rich_markers);
+    SETTING(hud_minimap);
+    SETTING_P(hud_minimap_size, clamp(0, 2));
+    SETTING(gamepad_remap);
+    SETTING(item_lock_junk);
+    SETTING(locked_item_pids);
+    SETTING(junk_item_pids);
+    SETTING(combat_move_undo);
+    SETTING(worldmap_speed_ctrl);
+    SETTING_P(worldmap_speed, clamp(1, 3));
+    SETTING(loadout_presets_enabled);
+    SETTING(loadout_presets);
+    SETTING_P(active_loadout, clamp(0, 2));
+    SETTING(lan_save_transfer);
 #undef SECT
 
     if (isMapper) {

@@ -582,3 +582,126 @@
 {1489}{}{Offline logs saved to}
 {1490}{}{Share diagnostic logs}
 {1491}{}{Diagnostic logs exported}
+{1492}{}{No loot}
+{1493}{}{Empty corpse / No items}
+{1494}{}{Empty container / No items}
+{1495}{}{Cannot pick up}
+{1496}{}{Cannot reach}
+{1497}{}{Not enough AP}
+{1498}{}{Locked}
+{1499}{}{Overencumbered}
+{1500}{}{[EMPTY]}
+{1501}{}{[NO LOOT]}
+{1502}{}{Gamepad Keymap}
+{1503}{}{Press a controller button to bind (tap outside to cancel)...}
+{1504}{}{Rebind}
+{1505}{}{Reset Keymap}
+{1506}{}{Controller Layout & Live Button Test}
+{1507}{}{Action Bindings (Explore / Combat)}
+{1508}{}{Confirm / Primary Interact / Attack}
+{1509}{}{Back / Sneak / Stop Auto-Combat}
+{1510}{}{Reload / Area Info / Fire Mode}
+{1511}{}{Highlight / Nearby / Called Shot}
+{1512}{}{System Wheel / Prev Enemy}
+{1513}{}{Tactics Wheel / Next Enemy}
+{1514}{}{L3: Toggle Direct Stick / Hex Cursor}
+{1515}{}{R3: Recenter / Hold 2.5x Magnifier}
+{1516}{}{Area Map / Tactical View}
+{1517}{}{Pause / Game Menu}
+{1518}{}{Auto-Combat Style}
+{1519}{}{Balanced}
+{1520}{}{Aggressive}
+{1521}{}{Ranged}
+{1522}{}{Auto-Heal}
+{1523}{}{Hold Active Search Pulse}
+{1524}{}{Quick-Loot Hover Card}
+{1525}{}{Overlapping Tap Disambiguator}
+{1526}{}{Custom Tactics Wheel Slots}
+{1527}{}{Left-Edge Party Portrait Strip}
+{1528}{}{Lock & Trap Quick Skill Assist}
+{1529}{}{Dialog Quick Font & History Bar}
+{1530}{}{Dialog Font Tier}
+{1531}{}{Standard}
+{1532}{}{Large}
+{1533}{}{Extra Large}
+{1534}{}{Smart Idle Power Saver (30 FPS)}
+{1535}{}{Rich Map Markers (Loot / Obj / NPC)}
+{1536}{}{On-Screen HUD Minimap}
+{1537}{}{Minimap Size}
+{1538}{}{Small}
+{1539}{}{Medium}
+{1540}{}{Large}
+{1541}{}{Take All}
+{1542}{}{Quick Loot}
+{1543}{}{Select Target}
+{1544}{}{Pin to Tactics Wheel}
+{1545}{}{Unpin from Wheel}
+{1546}{}{Pinned to Tactics Wheel}
+{1547}{}{Removed from Tactics Wheel}
+{1548}{}{Party}
+{1549}{}{Talk}
+{1550}{}{Bag}
+{1551}{}{Heal}
+{1552}{}{All Wait}
+{1553}{}{All Follow}
+{1554}{}{Lockpick}
+{1555}{}{Use Item}
+{1556}{}{Traps}
+{1557}{}{Font}
+{1558}{}{Loot}
+{1559}{}{Interact}
+{1560}{}{NPCs}
+{1561}{}{Minimap}
+{1562}{}{Sonar Scan}
+{1563}{}{Auto-Combat: }
+{1564}{}{ (Tap / B to stop)}
+{1565}{}{Auto-Combat used Stimpak}
+{1566}{}{Poison}
+{1567}{}{Rad}
+{1568}{}{Heavy}
+{1569}{}{Modern Handheld Features & Custom Guide}
+{1570}{}{New CRPG Handheld Features (all optional in Handheld Control Center):\n- Active Search Pulse: Hold Y or Highlight button to scan nearby loot & objects.\n- Quick-Loot Hover Card: Stand next to a corpse/box to grab items without opening full inventory.\n- Overlapping Tap Disambiguator: Tap stacked corpses/doors/NPCs to pick the exact target.\n- Custom Tactics Wheel Slots: Pin up to 4 items in Inventory onto the RB Tactics Wheel.\n- Party Strip, Lockpick Assist, HUD Minimap & Rich Automap Markers.\n- Custom Guide: Put a UTF-8 file named handheld_guide.txt (# Chapter Title) in the game folder to append custom walkthroughs here.}
+{1571}{}{Item Lock & Junk Quick-Sell}
+{1572}{}{Combat Pure-Move Undo}
+{1573}{}{Worldmap Speed & Scout Banner}
+{1574}{}{3-Slot Equipment Loadout Presets}
+{1575}{}{LAN QR Wireless Save Transfer}
+{1576}{}{LOCK}
+{1577}{}{JUNK}
+{1578}{}{Lock Item}
+{1579}{}{Locked}
+{1580}{}{Mark Junk}
+{1581}{}{Junked}
+{1582}{}{Item is locked against drop or sale}
+{1583}{}{Item locked}
+{1584}{}{Item unlocked}
+{1585}{}{Marked as junk}
+{1586}{}{Removed junk mark}
+{1587}{}{Bottle caps cannot be marked as junk}
+{1588}{}{Offer Junk}
+{1589}{}{Moved %d junk item(s) to table}
+{1590}{}{No unlocked junk items in bag}
+{1591}{}{Undo Move (+%d AP)}
+{1592}{}{Movement undone}
+{1593}{}{Speed %dx}
+{1594}{}{! Wasteland Encounter Detected}
+{1595}{}{* Special Encounter Detected}
+{1596}{}{Combat}
+{1597}{}{Speech}
+{1598}{}{Tech}
+{1599}{}{Save Set}
+{1600}{}{Saved to [%s] preset}
+{1601}{}{Equipped [%s] preset}
+{1602}{}{Preset empty (saved current gear)}
+{1603}{}{Switch Loadout}
+{1604}{}{LAN QR Save Transfer}
+{1605}{}{Scan QR on phone/PC browser over Wi-Fi to backup or upload saves}
+{1606}{}{QR Share}
+{1607}{}{Same Wi-Fi: scan QR or open URL in browser}
+{1608}{}{Access PIN: %s   /   Active Saves: %d}
+{1609}{}{Status: Waiting for browser connection...}
+{1610}{}{Status: Connected (%d req) - %s}
+{1611}{}{Status: Failed to start local server}
+{1612}{}{Imported %d save slot(s) via Wi-Fi}
+{1613}{}{Sent save archive to browser}
+{1614}{}{Close Server}

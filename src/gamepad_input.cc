@@ -3,6 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
 #include <vector>
 
 #include "settings.h"
@@ -41,6 +45,92 @@ namespace {
     std::array<unsigned int, kButtonCount> gPressStartMs {};
     std::array<unsigned int, kButtonCount> gHeldMs {};
     std::array<unsigned int, kButtonCount> gNextRepeatMs {};
+
+    std::array<bool, kButtonCount> gRawPhysDown {};
+    std::array<bool, kButtonCount> gPrevRawPhysDown {};
+    bool gListeningForRebind = false;
+    GamepadButton gCapturedRebindButton = GamepadButton::Count;
+
+    std::string gCachedRemapSpec;
+    // Maps logical action index -> physical button index.
+    std::array<int, kButtonCount> gPhysForAction {};
+    // Maps physical button index -> logical action index.
+    std::array<int, kButtonCount> gActionForPhys {};
+    bool gRemapInitialized = false;
+
+    void rebuildIdentityRemap()
+    {
+        for (int i = 0; i < kButtonCount; i++) {
+            gPhysForAction[i] = i;
+            gActionForPhys[i] = i;
+        }
+    }
+
+    void syncCustomRemapTable()
+    {
+        if (gRemapInitialized && gCachedRemapSpec == settings.handheld.gamepad_remap) {
+            return;
+        }
+        gRemapInitialized = true;
+        gCachedRemapSpec = settings.handheld.gamepad_remap;
+        rebuildIdentityRemap();
+
+        if (gCachedRemapSpec.empty()) {
+            return;
+        }
+
+        std::array<int, kButtonCount> parsed {};
+        std::array<bool, kButtonCount> used {};
+        int count = 0;
+        const char* p = gCachedRemapSpec.c_str();
+        while (*p != '\0' && count < kButtonCount) {
+            while (*p == ' ' || *p == ',') {
+                ++p;
+            }
+            if (*p == '\0') {
+                break;
+            }
+            char* endPtr = nullptr;
+            long val = std::strtol(p, &endPtr, 10);
+            if (endPtr == p || val < 0 || val >= kButtonCount || used[static_cast<size_t>(val)]) {
+                count = -1;
+                break;
+            }
+            parsed[static_cast<size_t>(count)] = static_cast<int>(val);
+            used[static_cast<size_t>(val)] = true;
+            ++count;
+            p = endPtr;
+        }
+
+        if (count == kButtonCount) {
+            gPhysForAction = parsed;
+            for (int action = 0; action < kButtonCount; action++) {
+                gActionForPhys[static_cast<size_t>(gPhysForAction[action])] = action;
+            }
+        }
+    }
+
+    std::string serializePhysForAction()
+    {
+        bool isIdentity = true;
+        for (int i = 0; i < kButtonCount; i++) {
+            if (gPhysForAction[i] != i) {
+                isIdentity = false;
+                break;
+            }
+        }
+        if (isIdentity) {
+            return std::string();
+        }
+        std::string out;
+        for (int i = 0; i < kButtonCount; i++) {
+            if (i > 0) {
+                out.push_back(',');
+            }
+            out += std::to_string(gPhysForAction[i]);
+        }
+        return out;
+    }
 
     int btnIndex(GamepadButton btn)
     {
@@ -258,6 +348,8 @@ namespace {
         gPressStartMs.fill(0);
         gHeldMs.fill(0);
         gNextRepeatMs.fill(0);
+        gRawPhysDown.fill(false);
+        gPrevRawPhysDown.fill(false);
     }
 
     void resetAllStates()
@@ -432,28 +524,52 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
 
 void gamepadUpdateFrame(unsigned int nowMs)
 {
-    std::array<bool, kButtonCount> rawDown {};
+    syncCustomRemapTable();
+
+    std::array<bool, kButtonCount> physDown {};
     for (int b = 0; b < SDL_CONTROLLER_BUTTON_MAX; b++) {
         if (gSdlButtonDown[b]) {
             GamepadButton mapped = mapSdlButton(static_cast<Uint8>(b));
             if (isValidButton(mapped)) {
-                rawDown[btnIndex(mapped)] = true;
+                physDown[btnIndex(mapped)] = true;
             }
         }
     }
 
     for (int i = 0; i < kButtonCount; i++) {
         if (gKeyButtonDown[i]) {
-            rawDown[i] = true;
+            physDown[i] = true;
         }
     }
     if (gAcBackButtonDown) {
-        rawDown[btnIndex(GamepadButton::B)] = true;
+        physDown[btnIndex(GamepadButton::B)] = true;
+    }
+
+    for (int phys = 0; phys < kButtonCount; phys++) {
+        bool downNow = physDown[phys] || gLatchedPress[phys];
+        gLatchedPress[phys] = false;
+        if (gListeningForRebind && downNow && !gPrevRawPhysDown[phys]) {
+            // Allow rebinding non-DPad buttons (or any button except DPad navigation if desired; allow all buttons!).
+            gCapturedRebindButton = static_cast<GamepadButton>(phys);
+        }
+        gRawPhysDown[phys] = downNow;
+        gPrevRawPhysDown[phys] = downNow;
+    }
+
+    if (gListeningForRebind) {
+        // Suppress logical button dispatch while capturing a keybind so B/Start won't close settings.
+        gCurrentDown.fill(false);
+        gJustPressed.fill(false);
+        gJustReleased.fill(false);
+        gRepeatPressed.fill(false);
+        gPrevDown.fill(false);
+        gHeldMs.fill(0);
+        return;
     }
 
     for (int i = 0; i < kButtonCount; i++) {
-        bool effectiveDown = rawDown[i] || gLatchedPress[i];
-        gLatchedPress[i] = false;
+        int phys = gPhysForAction[i];
+        bool effectiveDown = (phys >= 0 && phys < kButtonCount) ? gRawPhysDown[phys] : false;
 
         gCurrentDown[i] = effectiveDown;
         gJustPressed[i] = effectiveDown && !gPrevDown[i];
@@ -586,24 +702,142 @@ void gamepadRumble(float lowFreq, float highFreq, unsigned int durationMs)
     }
 }
 
-std::u32string gamepadHintLabel(GamepadHintButton btn)
+std::u32string gamepadPhysicalLabel(GamepadButton physicalBtn)
 {
     bool switchStyle = settings.handheld.button_style == 1;
     bool flippedFace = switchStyle != settings.handheld.abxy_swap;
 
+    switch (physicalBtn) {
+    case GamepadButton::A:
+        return flippedFace ? U"[B]" : U"[A]";
+    case GamepadButton::B:
+        return flippedFace ? U"[A]" : U"[B]";
+    case GamepadButton::X:
+        return flippedFace ? U"[Y]" : U"[X]";
+    case GamepadButton::Y:
+        return flippedFace ? U"[X]" : U"[Y]";
+    case GamepadButton::DPadUp:
+        return U"[D-Up]";
+    case GamepadButton::DPadDown:
+        return U"[D-Down]";
+    case GamepadButton::DPadLeft:
+        return U"[D-Left]";
+    case GamepadButton::DPadRight:
+        return U"[D-Right]";
+    case GamepadButton::LB:
+        return switchStyle ? U"[L]" : U"[LB]";
+    case GamepadButton::RB:
+        return switchStyle ? U"[R]" : U"[RB]";
+    case GamepadButton::L3:
+        return U"[L3]";
+    case GamepadButton::R3:
+        return U"[R3]";
+    case GamepadButton::Start:
+        return switchStyle ? U"[+]" : U"[Start]";
+    case GamepadButton::Select:
+        return switchStyle ? U"[-]" : U"[Select]";
+    default:
+        return U"[?]";
+    }
+}
+
+GamepadButton gamepadGetBoundPhysical(GamepadButton logicalAction)
+{
+    syncCustomRemapTable();
+    if (!isValidButton(logicalAction)) {
+        return GamepadButton::Count;
+    }
+    return static_cast<GamepadButton>(gPhysForAction[btnIndex(logicalAction)]);
+}
+
+void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton physicalBtn)
+{
+    syncCustomRemapTable();
+    if (!isValidButton(logicalAction) || !isValidButton(physicalBtn)) {
+        return;
+    }
+    int targetAction = btnIndex(logicalAction);
+    int newPhys = btnIndex(physicalBtn);
+    int oldPhys = gPhysForAction[targetAction];
+    if (oldPhys == newPhys) {
+        return;
+    }
+    int conflictingAction = gActionForPhys[newPhys];
+    gPhysForAction[targetAction] = newPhys;
+    gActionForPhys[newPhys] = targetAction;
+    if (conflictingAction >= 0 && conflictingAction < kButtonCount) {
+        gPhysForAction[conflictingAction] = oldPhys;
+        gActionForPhys[oldPhys] = conflictingAction;
+    }
+    settings.handheld.gamepad_remap = serializePhysForAction();
+    gCachedRemapSpec = settings.handheld.gamepad_remap;
+    settingsSave();
+}
+
+void gamepadResetBindings()
+{
+    rebuildIdentityRemap();
+    settings.handheld.gamepad_remap.clear();
+    gCachedRemapSpec.clear();
+    gRemapInitialized = true;
+    settingsSave();
+}
+
+bool gamepadHasCustomBindings()
+{
+    syncCustomRemapTable();
+    for (int i = 0; i < kButtonCount; i++) {
+        if (gPhysForAction[i] != i) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool gamepadRawPhysicalPressed(GamepadButton physicalBtn)
+{
+    return isValidButton(physicalBtn) && gRawPhysDown[btnIndex(physicalBtn)];
+}
+
+void gamepadSetListeningForRebind(bool listening)
+{
+    gListeningForRebind = listening;
+    gCapturedRebindButton = GamepadButton::Count;
+}
+
+bool gamepadIsListeningForRebind()
+{
+    return gListeningForRebind;
+}
+
+GamepadButton gamepadPollRebindCapturedButton()
+{
+    GamepadButton captured = gCapturedRebindButton;
+    if (isValidButton(captured)) {
+        gCapturedRebindButton = GamepadButton::Count;
+        gListeningForRebind = false;
+    }
+    return captured;
+}
+
+std::u32string gamepadHintLabel(GamepadHintButton btn)
+{
+    syncCustomRemapTable();
+    bool switchStyle = settings.handheld.button_style == 1;
+
     switch (btn) {
     case GamepadHintButton::A:
-        return flippedFace ? U"[B]" : U"[A]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::A));
     case GamepadHintButton::B:
-        return flippedFace ? U"[A]" : U"[B]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::B));
     case GamepadHintButton::X:
-        return flippedFace ? U"[Y]" : U"[X]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::X));
     case GamepadHintButton::Y:
-        return flippedFace ? U"[X]" : U"[Y]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::Y));
     case GamepadHintButton::LB:
-        return switchStyle ? U"[L]" : U"[LB]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::LB));
     case GamepadHintButton::RB:
-        return switchStyle ? U"[R]" : U"[RB]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::RB));
     case GamepadHintButton::LT:
         return switchStyle ? U"[ZL]" : U"[LT]";
     case GamepadHintButton::RT:
@@ -615,9 +849,9 @@ std::u32string gamepadHintLabel(GamepadHintButton btn)
     case GamepadHintButton::DPad:
         return U"[D-Pad]";
     case GamepadHintButton::Start:
-        return switchStyle ? U"[+]" : U"[Start]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::Start));
     case GamepadHintButton::Select:
-        return switchStyle ? U"[-]" : U"[Select]";
+        return gamepadPhysicalLabel(gamepadGetBoundPhysical(GamepadButton::Select));
     default:
         return U"";
     }

@@ -189,6 +189,8 @@ set(FALLOUT_ENGINE_SOURCES
     "src/item.h"
     "src/kb.cc"
     "src/kb.h"
+    "src/lan_save_transfer.cc"
+    "src/lan_save_transfer.h"
     "src/light.cc"
     "src/light.h"
     "src/lips.cc"
@@ -568,6 +570,7 @@ endif()
 if(WIN32)
     target_link_libraries(${EXECUTABLE_NAME}
         winmm
+        ws2_32
     )
 endif()
 
@@ -848,6 +851,7 @@ if((NOT ANDROID) AND (NOT IOS) AND (NOT CMAKE_SYSTEM_NAME MATCHES "Emscripten"))
 
         target_link_libraries(mapper-ce
             winmm
+            ws2_32
         )
         
         if(MSVC)

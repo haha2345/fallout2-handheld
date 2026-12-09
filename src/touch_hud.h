@@ -51,7 +51,9 @@ bool touchHudHandleEvent(int eventCode);
 void touchHudOpenSystemRadial(float centerX = 0.0f, float centerY = 0.0f);
 void touchHudOpenTacticalRadial(float centerX = 0.0f, float centerY = 0.0f);
 void touchHudToggleHighlight();
+void touchHudSetHighlight(bool active);
 void touchHudToggleLog();
+bool touchHudInvokePartyOrder(const char* iniKey);
 
 // Indicators (SNEAK, LEVEL, ...) are shown by HUD instead of the bar.
 void touchHudSetIndicators(const InterfaceIndicator* indicators, int count);

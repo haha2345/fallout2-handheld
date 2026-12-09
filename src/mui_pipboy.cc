@@ -7,15 +7,20 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <string>
 #include <vector>
 
 #include "automap.h"
 #include "critter.h"
+#include "db.h"
 #include "dev_autotest.h"
 #include "exploration_ux.h"
+#include "exploration_ux_policy.h"
 #include "fps_limiter.h"
 #include "game.h"
+#include "game_config.h"
 #include "game_movie.h"
 #include "game_sound.h"
 #include "input.h"
@@ -24,6 +29,7 @@
 #include "movie.h"
 #include "object.h"
 #include "pipboy.h"
+#include "platform_compat.h"
 #include "scripts.h"
 #include "settings.h"
 #include "stat.h"
@@ -155,6 +161,12 @@ namespace {
         int mapEntry = 0;
         int video = 0;
         int guideTopic = 0;
+        struct ResolvedGuideTopic {
+            std::u32string title;
+            std::u32string rawBody;
+        };
+        std::vector<ResolvedGuideTopic> cachedGuideTopics;
+        bool guideTopicsLoaded = false;
         // Movie playing in the player (-1 none), shown over the whole screen.
         int playingMovie = -1;
         bool fullscreen = false;
@@ -204,6 +216,8 @@ namespace {
         fullscreen = false;
         detailKey.clear();
         mapKey.clear();
+        cachedGuideTopics.clear();
+        guideTopicsLoaded = false;
 
         // Opened to rest where it isn't allowed: the game's message.
         if (rest && !pipboyCanRest()) {
@@ -944,21 +958,146 @@ namespace {
                 1478,
                 "Map Pins (handheld_pins.ini): Place Lock, Stash, or Quest pins on Automap or Worldmap (Gamepad [Y] at cursor or touch Map Pins menu). Long-press or press [Y] near a pin to remove it.\n\nAuto-Save Ring (Slots 996-1000): Automatically saves safely at map entry, post-combat, and background transitions without overwriting manual or quick saves."
             },
+            {
+                1569,
+                "Modern Handheld Features & Custom Guide",
+                1570,
+                "New CRPG Handheld Features (all optional in Handheld Control Center):\n- Active Search Pulse: Hold Y or Highlight button to scan nearby loot & objects.\n- Quick-Loot Hover Card: Stand next to a corpse/box to grab items without opening full inventory.\n- Overlapping Tap Disambiguator: Tap stacked corpses/doors/NPCs to pick the exact target.\n- Custom Tactics Wheel Slots: Pin up to 4 items in Inventory onto the RB Tactics Wheel.\n- Party Strip, Lockpick Assist, HUD Minimap & Rich Automap Markers.\n- Custom Guide: Put a UTF-8 file named handheld_guide.txt (# Chapter Title) in the game folder to append custom walkthroughs here."
+            },
         };
 
-        constexpr int kTopicCount = static_cast<int>(sizeof(kTopics) / sizeof(kTopics[0]));
-        guideTopic = std::clamp(guideTopic, 0, kTopicCount - 1);
+        if (!guideTopicsLoaded) {
+            guideTopicsLoaded = true;
+            cachedGuideTopics.clear();
+            constexpr int kBuiltInCount = static_cast<int>(sizeof(kTopics) / sizeof(kTopics[0]));
+            cachedGuideTopics.reserve(kBuiltInCount + 24);
+            for (int i = 0; i < kBuiltInCount; i++) {
+                cachedGuideTopics.push_back({ ceText(kTopics[i].titleId, kTopics[i].titleFallback), ceText(kTopics[i].bodyId, kTopics[i].bodyFallback) });
+            }
+
+            auto upsertUtf8GuideText = [&](const std::string& utf8Content) {
+                auto commitSection = [&](const std::string& rawTitle, const std::string& rawBody) {
+                    if (rawTitle.empty() || rawBody.empty()) {
+                        return;
+                    }
+                    std::u32string t = muiDecodeUtf8(rawTitle.c_str());
+                    std::u32string b = muiDecodeUtf8(rawBody.c_str());
+                    for (ResolvedGuideTopic& existing : cachedGuideTopics) {
+                        if (existing.title == t) {
+                            existing.rawBody = std::move(b);
+                            return;
+                        }
+                    }
+                    cachedGuideTopics.push_back({ std::move(t), std::move(b) });
+                };
+
+                std::string curTitle;
+                std::string curBody;
+                size_t pos = 0;
+                while (pos < utf8Content.size()) {
+                    size_t nl = utf8Content.find('\n', pos);
+                    std::string ln = nl == std::string::npos ? utf8Content.substr(pos) : utf8Content.substr(pos, nl - pos);
+                    pos = nl == std::string::npos ? utf8Content.size() : nl + 1;
+
+                    if (ln.size() >= 3
+                        && static_cast<unsigned char>(ln[0]) == 0xEF
+                        && static_cast<unsigned char>(ln[1]) == 0xBB
+                        && static_cast<unsigned char>(ln[2]) == 0xBF) {
+                        ln.erase(0, 3);
+                    }
+                    while (!ln.empty() && (ln.back() == '\r' || ln.back() == '\n')) {
+                        ln.pop_back();
+                    }
+                    if (!ln.empty() && ln[0] == '#') {
+                        commitSection(curTitle, curBody);
+                        size_t hPos = 1;
+                        while (hPos < ln.size() && (ln[hPos] == '#' || ln[hPos] == ' ')) {
+                            ++hPos;
+                        }
+                        curTitle = ln.substr(hPos);
+                        curBody.clear();
+                    } else {
+                        if (curTitle.empty() && !ln.empty()) {
+                            curTitle = "handheld_guide.txt";
+                        }
+                        if (!curTitle.empty()) {
+                            curBody += ln + "\n";
+                        }
+                    }
+                }
+                commitSection(curTitle, curBody);
+            };
+
+            // 1. Load built-in multi-chapter walkthrough bundled inside ce.dat (`text\chinese\game\handheld_guide.txt`).
+            File* vf = fileOpen("text\\chinese\\game\\handheld_guide.txt", "rb");
+            if (vf != nullptr) {
+                std::string vfsBuf;
+                char chunk[4096];
+                for (;;) {
+                    size_t n = fileRead(chunk, 1, sizeof(chunk), vf);
+                    if (n == 0) {
+                        break;
+                    }
+                    vfsBuf.append(chunk, n);
+                    if (vfsBuf.size() > 2u * 1024u * 1024u) {
+                        break;
+                    }
+                }
+                fileClose(vf);
+                if (!vfsBuf.empty()) {
+                    upsertUtf8GuideText(vfsBuf);
+                }
+            }
+
+            // 2. Optional external UTF-8 walkthrough override/append (`handheld_guide.txt` next to fallout2.cfg / game directory).
+            const char* internalDir = nullptr;
+#ifdef __ANDROID__
+            internalDir = SDL_AndroidGetInternalStoragePath();
+#endif
+            std::string pinsPath = explorationUxResolvePinsPath(gGameConfigFilePath, internalDir);
+            std::string guidePath = "handheld_guide.txt";
+            size_t slash = pinsPath.find_last_of("/\\");
+            if (slash != std::string::npos) {
+                guidePath = pinsPath.substr(0, slash + 1) + "handheld_guide.txt";
+            }
+            FILE* gf = compat_fopen(guidePath.c_str(), "rb");
+            if (gf == nullptr) {
+                gf = compat_fopen("handheld_guide.txt", "rb");
+            }
+            if (gf != nullptr) {
+                std::string diskBuf;
+                char chunk[4096];
+                for (;;) {
+                    size_t n = fread(chunk, 1, sizeof(chunk), gf);
+                    if (n == 0) {
+                        break;
+                    }
+                    diskBuf.append(chunk, n);
+                    if (diskBuf.size() > 2u * 1024u * 1024u) {
+                        break;
+                    }
+                }
+                fclose(gf);
+                if (!diskBuf.empty()) {
+                    upsertUtf8GuideText(diskBuf);
+                }
+            }
+        }
+
+        const std::vector<ResolvedGuideTopic>& allTopics = cachedGuideTopics;
+
+        int topicCount = static_cast<int>(allTopics.size());
+        guideTopic = std::clamp(guideTopic, 0, std::max(0, topicCount - 1));
 
         std::vector<std::u32string> names;
-        names.reserve(kTopicCount);
-        for (int i = 0; i < kTopicCount; i++) {
-            names.push_back(ceText(kTopics[i].titleId, kTopics[i].titleFallback));
+        names.reserve(topicCount);
+        for (int i = 0; i < topicCount; i++) {
+            names.push_back(allTopics[i].title);
         }
         listRows(ui, "pipboy.guide", list, names, {}, &guideTopic);
 
-        const GuideTopicDef& topic = kTopics[guideTopic];
-        std::u32string title = ceText(topic.titleId, topic.titleFallback);
-        std::u32string rawBody = ceText(topic.bodyId, topic.bodyFallback);
+        const std::u32string& title = allTopics[guideTopic].title;
+        const std::u32string& rawBody = allTopics[guideTopic].rawBody;
         std::vector<std::u32string> paragraphs;
         size_t start = 0;
         while (start <= rawBody.size()) {

@@ -7,10 +7,15 @@
 #include "combat.h"
 #include "combat_tactics.h"
 #include "critter.h"
+#include "exploration_ux.h"
+#include "exploration_ux_policy.h"
 #include "interface.h"
 #include "item.h"
+#include "map_hints.h"
 #include "object.h"
+#include "proto.h"
 #include "proto_instance.h"
+#include "proto_types.h"
 #include "settings.h"
 #include "tile.h"
 
@@ -63,11 +68,15 @@ Object* playerPrimaryTargetAt(int worldX, int worldY, MapElevation elevation)
     case OBJ_TYPE_WALL:
     case OBJ_TYPE_SCENERY:
     case OBJ_TYPE_MISC: {
-        // Outlined item in front of or behind the object (must be in sync
-        // with `gameMouseRefresh`).
+        // Outlined item or outlined dead critter in front of or behind the
+        // object (must be in sync with `gameMouseRefresh`).
         Object* item = playerObjectAt(worldX, worldY, OBJ_TYPE_ITEM, true, elevation);
         if (objectHasVisibleOutline(item)) {
             return item;
+        }
+        Object* critter = playerObjectAt(worldX, worldY, OBJ_TYPE_CRITTER, false, elevation);
+        if (critter != nullptr && critterIsDead(critter) && objectHasVisibleOutline(critter)) {
+            return critter;
         }
         break;
     }
@@ -96,9 +105,29 @@ void playerPrimaryAction(Object* target)
             playerLook(target);
         }
         break;
-    case OBJ_TYPE_ITEM:
+    case OBJ_TYPE_ITEM: {
+        bool isContainer = itemGetType(target) == ITEM_TYPE_CONTAINER;
+        TapRejectReason reject = explorationUxEvaluateItemTap(
+            isContainer,
+            _proto_action_can_pickup(ProtoId(target)) != 0,
+            isContainer && objectIsLocked(target),
+            target->sid != -1,
+            ProtoId(target) == ItemProtoTypeId::CarTrunk,
+            isContainer && explorationUxObjectHasVisibleLoot(target),
+            isContainer && explorationUxHasNearbyAreaLootFor(target));
+        if (reject == TapRejectReason::CannotPickUp) {
+            mapHintsSetInteraction(nullptr);
+            explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1495, "Cannot pick up");
+            break;
+        }
+        if (reject == TapRejectReason::EmptyContainer) {
+            mapHintsSetInteraction(nullptr);
+            explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1494, "Empty container / No items");
+            break;
+        }
         actionPickUp(gDude, target);
         break;
+    }
     case OBJ_TYPE_CRITTER:
         if (target == gDude) {
             if (FrmId(gDude).animationType() == ANIM_STAND) {
@@ -114,7 +143,22 @@ void playerPrimaryAction(Object* target)
                 actionTalk(gDude, target);
             }
         } else {
-            actionLootCritter(gDude, target);
+            bool noSteal = critterFlagCheck(target, CRITTER_NO_STEAL);
+            bool dead = critterIsDead(target);
+            TapRejectReason reject = explorationUxEvaluateCorpseTap(
+                noSteal,
+                dead,
+                !noSteal && dead && explorationUxObjectHasVisibleLoot(target),
+                !noSteal && dead && explorationUxHasNearbyAreaLootFor(target));
+            if (reject == TapRejectReason::NoLoot) {
+                mapHintsSetInteraction(nullptr);
+                explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1492, "No loot");
+            } else if (reject == TapRejectReason::EmptyCorpse) {
+                mapHintsSetInteraction(nullptr);
+                explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Empty, 1493, "Empty corpse / No items");
+            } else {
+                actionLootCritter(gDude, target);
+            }
         }
         break;
     default:
@@ -125,6 +169,9 @@ void playerPrimaryAction(Object* target)
 int playerMoveTo(int tile, bool alternate)
 {
     combatTacticsCancel();
+    if (isInCombat()) {
+        combatTacticsRecordMoveUndoSnapshot();
+    }
 
     int actionPoints = isInCombat()
         ? _combat_free_move + gDude->data.critter.combat.ap
@@ -138,6 +185,7 @@ int playerMoveTo(int tile, bool alternate)
 
 void playerAttack(Object* target)
 {
+    combatTacticsInvalidateMoveUndo();
     if (target != nullptr) {
         if (settings.handheld.approach_attack && isInCombat()) {
             combatTacticsAttack(target);
@@ -150,6 +198,7 @@ void playerAttack(Object* target)
 
 void playerUseActiveItemOn(Object* target)
 {
+    combatTacticsInvalidateMoveUndo();
     combatTacticsCancel();
 
     Object* item;
@@ -179,6 +228,7 @@ void playerUseActiveItemOn(Object* target)
 
 int playerUseSkillOn(Skill skill, Object* target)
 {
+    combatTacticsInvalidateMoveUndo();
     combatTacticsCancel();
     return actionUseSkill(gDude, target, skill);
 }
