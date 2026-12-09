@@ -2,9 +2,8 @@
 
 基于 `fallout2-ce`（Community Edition 移动端分支）重构定制的《辐射 2》Android 掌机版，专为 **5.5 英寸 1080p（16:9 横屏）内置实体手柄安卓掌机**与 Android 平板优化，完整适配 **HF 1.6.2D**（RPU 2.4.34 + 拓展队友 + 语音头像包 + 中文整合）。
 
-- **当前版本**：`v1.1.0`（见 [VERSION](VERSION)）
-- **主仓库**：<https://github.com/haha2345/fallout2-handheld>
-- **引擎子模块**：<https://github.com/haha2345/fallout2-handheld-engine>（分支 `feat/handheld-hf162d`）
+- **当前版本**：`v1.1.0`（见 [VERSION](VERSION)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
+- **开源单仓库**：<https://github.com/haha2345/fallout2-handheld>（已整合 `engine/` C++/Android 引擎源码、构建工具与 HF 1.6.2D 掌机修复层）
 - **问题反馈 / 联系邮箱**：`woden3702@gmail.com`
 
 ---
@@ -74,8 +73,8 @@
 > [!IMPORTANT]
 > 本开源仓库**不包含**任何受版权保护的《辐射 2》游戏本体资产（`master.dat`、`critter.dat`、`HF 1.6.2D` 整合包、构建产物 `.apk` 等）。请使用您合法拥有的正版《辐射 2》与相应补丁包。
 
-1. **获取并编译安装包（或安装自行构建的 Release APK）**
-   - 详见下方「从源码构建」生成 `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk`。
+1. **获取安装包（推荐直接下载 GitHub Release 编译成品，或自行从源码构建）**
+   - 直接从 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载 `Fallout2-Handheld-HF162D-v1.1.0-arm64.apk`（或详见下方「从源码构建」本地生成）。
 2. **导入游戏数据与掌机修复包**
    - 首次启动可通过 App 内置导入界面导入电脑端 **HF 1.6.2D** 游戏文件夹或压缩包（`.zip` / `.7z` / `.rar`）；
    - 将仓库 `releases/` 目录下的修复包与配置覆盖到设备的游戏目录（或直接运行 `tools/deploy_to_handheld.ps1`）：
@@ -89,10 +88,10 @@
 
 ## 从源码构建
 
-### 1. 克隆仓库（含 `engine` 子模块）
+### 1. 克隆仓库
 
 ```bash
-git clone --recursive https://github.com/haha2345/fallout2-handheld.git
+git clone https://github.com/haha2345/fallout2-handheld.git
 cd fallout2-handheld
 ```
 
