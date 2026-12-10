@@ -284,6 +284,8 @@ namespace {
         bool automapRichMarkers;
         bool hudMinimap;
         int hudMinimapSize;
+        int hudPreset;
+        bool partyStripCollapsed;
         bool itemLockJunk;
         bool combatMoveUndo;
         bool worldmapSpeedCtrl;
@@ -358,6 +360,8 @@ namespace {
         values.automapRichMarkers = settings.handheld.automap_rich_markers;
         values.hudMinimap = settings.handheld.hud_minimap;
         values.hudMinimapSize = settings.handheld.hud_minimap_size;
+        values.hudPreset = settings.handheld.hud_preset;
+        values.partyStripCollapsed = settings.handheld.party_strip_collapsed;
         values.itemLockJunk = settings.handheld.item_lock_junk;
         values.combatMoveUndo = settings.handheld.combat_move_undo;
         values.worldmapSpeedCtrl = settings.handheld.worldmap_speed_ctrl;
@@ -437,6 +441,8 @@ namespace {
         values.automapRichMarkers = hh.automap_rich_markers;
         values.hudMinimap = hh.hud_minimap;
         values.hudMinimapSize = hh.hud_minimap_size;
+        values.hudPreset = hh.hud_preset;
+        values.partyStripCollapsed = hh.party_strip_collapsed;
         values.itemLockJunk = hh.item_lock_junk;
         values.combatMoveUndo = hh.combat_move_undo;
         values.worldmapSpeedCtrl = hh.worldmap_speed_ctrl;
@@ -480,6 +486,8 @@ namespace {
         settings.handheld.automap_rich_markers = values.automapRichMarkers;
         settings.handheld.hud_minimap = values.hudMinimap;
         settings.handheld.hud_minimap_size = values.hudMinimapSize;
+        settings.handheld.hud_preset = values.hudPreset;
+        settings.handheld.party_strip_collapsed = values.partyStripCollapsed;
         settings.handheld.item_lock_junk = values.itemLockJunk;
         settings.handheld.combat_move_undo = values.combatMoveUndo;
         settings.handheld.worldmap_speed_ctrl = values.worldmapSpeedCtrl;
@@ -495,6 +503,83 @@ namespace {
             settings.touch.font = values.font;
         } else {
             applyHandheldValues(values);
+        }
+    }
+
+    void syncHandheldApplied(Values& applied, const Values& edited)
+    {
+        applied.gameTextSize = edited.gameTextSize;
+        applied.font = edited.font;
+        applied.abxySwap = edited.abxySwap;
+        applied.buttonStyle = edited.buttonStyle;
+        applied.steerMode = edited.steerMode;
+        applied.rumble = edited.rumble;
+        applied.industrialSkin = edited.industrialSkin;
+        applied.defaultMapZoomPercent = edited.defaultMapZoomPercent;
+        applied.approachAttack = edited.approachAttack;
+        applied.enemyTurnSpeed = edited.enemyTurnSpeed;
+        applied.healthBars = edited.healthBars;
+        applied.hitPreview = edited.hitPreview;
+        applied.rangePreview = edited.rangePreview;
+        applied.combatAuto = edited.combatAuto;
+        applied.areaLoot = edited.areaLoot;
+        applied.autoReloadPrompt = edited.autoReloadPrompt;
+        applied.visitedDialogDim = edited.visitedDialogDim;
+        applied.autosaveRing = edited.autosaveRing;
+        applied.touchWalkConfirm = edited.touchWalkConfirm;
+        applied.endTurnConfirm = edited.endTurnConfirm;
+        applied.rightStickSensitivity = edited.rightStickSensitivity;
+        applied.touchHudOpacity = edited.touchHudOpacity;
+        applied.combatAutoStyle = edited.combatAutoStyle;
+        applied.activeSearchPulse = edited.activeSearchPulse;
+        applied.quickLootPopup = edited.quickLootPopup;
+        applied.tapDisambiguator = edited.tapDisambiguator;
+        applied.customWheelSlots = edited.customWheelSlots;
+        applied.partyPortraitStrip = edited.partyPortraitStrip;
+        applied.lockTrapAssist = edited.lockTrapAssist;
+        applied.dialogQuickBar = edited.dialogQuickBar;
+        applied.dialogFontTier = edited.dialogFontTier;
+        applied.idlePowerSaver = edited.idlePowerSaver;
+        applied.automapRichMarkers = edited.automapRichMarkers;
+        applied.hudMinimap = edited.hudMinimap;
+        applied.hudMinimapSize = edited.hudMinimapSize;
+        applied.hudPreset = edited.hudPreset;
+        applied.partyStripCollapsed = edited.partyStripCollapsed;
+        applied.itemLockJunk = edited.itemLockJunk;
+        applied.combatMoveUndo = edited.combatMoveUndo;
+        applied.worldmapSpeedCtrl = edited.worldmapSpeedCtrl;
+        applied.loadoutPresetsEnabled = edited.loadoutPresetsEnabled;
+        applied.lanSaveTransfer = edited.lanSaveTransfer;
+    }
+
+    void applyHudPresetValues(Values& values, int preset)
+    {
+        int clamped = std::clamp(preset, 0, 2);
+        values.hudPreset = clamped;
+        switch (clamped) {
+        case 0: // Classic Clean
+            values.hudMinimap = false;
+            values.partyPortraitStrip = false;
+            values.quickLootPopup = false;
+            values.autoReloadPrompt = false;
+            break;
+        case 1: // Handheld Ergonomic (default)
+            values.hudMinimap = true;
+            values.hudMinimapSize = 0;
+            values.partyPortraitStrip = true;
+            values.partyStripCollapsed = true;
+            values.quickLootPopup = true;
+            values.lockTrapAssist = true;
+            values.tapDisambiguator = true;
+            break;
+        case 2: // Tablet Full
+            values.hudMinimap = true;
+            values.hudMinimapSize = 1;
+            values.partyPortraitStrip = true;
+            values.partyStripCollapsed = false;
+            values.quickLootPopup = true;
+            values.lockTrapAssist = true;
+            break;
         }
     }
 
@@ -696,6 +781,7 @@ namespace {
         Choice,
         Toggle,
         Slider,
+        Action,
     };
 
     // Where a setting comes from: the game's window, Fallout 2 CE, this port.
@@ -722,6 +808,11 @@ namespace {
         Origin origin = Origin::Game;
         int noteId = -1;
         const char* noteFallback = nullptr;
+        std::function<std::pair<int, const char*>(const Values&)> dynamicNote;
+        // Action row button.
+        int actionButtonTextId = -1;
+        const char* actionButtonFallback = nullptr;
+        FilesAction filesAction = FilesAction::None;
         // Choice: labels (OPTIONS.MSG, or ce.msg with `optionsFromCe`, or `customOptions`).
         std::vector<int> options;
         bool optionsFromCe = false;
@@ -1090,8 +1181,38 @@ namespace {
         toggle(Section::HandheldControls, 1571, "Item Lock & Junk Quick-Sell", Origin::Port, &Values::itemLockJunk);
         toggle(Section::HandheldControls, 1574, "3-Slot Equipment Loadout Presets", Origin::Port, &Values::loadoutPresetsEnabled);
         toggle(Section::HandheldControls, 1575, "LAN QR Wireless Save Transfer", Origin::Port, &Values::lanSaveTransfer);
+#if !defined(__EMSCRIPTEN__)
+        {
+            Row row { Section::HandheldControls, RowKind::Action, 1604, "LAN QR Save Transfer", Origin::Port, 1605, "Scan QR on phone/PC browser over Wi-Fi to backup or upload saves" };
+            row.actionButtonTextId = 1666;
+            row.actionButtonFallback = "Open QR Save Server";
+            row.filesAction = FilesAction::LanQrSaves;
+            row.shown = [](const Values& values) { return values.lanSaveTransfer; };
+            rows.push_back(row);
+        }
+#endif
 
         // Handheld Tab 2: 5.5" Display & Font
+        {
+            Row row { Section::HandheldDisplay, RowKind::Choice, 1657, "HUD Complexity Preset", Origin::Port };
+            row.options = { 1658, 1659, 1660 };
+            row.optionsFromCe = true;
+            row.optionFallbacks = { "Classic Clean", "Handheld Ergonomic", "Tablet Full" };
+            row.dynamicNote = [](const Values& values) -> std::pair<int, const char*> {
+                switch (std::clamp(values.hudPreset, 0, 2)) {
+                case 0:
+                    return { 1661, "Hide floating assists; keep core status & weapon bar only" };
+                case 2:
+                    return { 1663, "Medium radar & expanded party portrait strip for large screens" };
+                case 1:
+                default:
+                    return { 1662, "Small radar, collapsed party badge & mutex interactive cards" };
+                }
+            };
+            row.get = [](const Values& values) { return static_cast<float>(std::clamp(values.hudPreset, 0, 2)); };
+            row.set = [](Values& values, float value) { applyHudPresetValues(values, static_cast<int>(value)); };
+            rows.push_back(row);
+        }
         toggle(Section::HandheldDisplay, 1448, "1998 Industrial Skin", Origin::Port, &Values::industrialSkin);
         {
             Row row { Section::HandheldDisplay, RowKind::Slider, 1465, "Touch HUD Opacity (%)", Origin::Port };
@@ -1152,6 +1273,7 @@ namespace {
             rows.push_back(row);
         }
         toggle(Section::HandheldDisplay, 1527, "Left-Edge Party Portrait Strip", Origin::Port, &Values::partyPortraitStrip);
+        toggle(Section::HandheldDisplay, 1668, "Collapsed Party Badge", Origin::Port, &Values::partyStripCollapsed);
         toggle(Section::HandheldDisplay, 1536, "On-Screen HUD Minimap", Origin::Port, &Values::hudMinimap);
         {
             Row row { Section::HandheldDisplay, RowKind::Choice, 1537, "Minimap Size", Origin::Port };
@@ -1233,7 +1355,9 @@ namespace {
         bool inGame;
         // Tablet windows: the roomy sizes (`muiIsTallContent`).
         bool tall = false;
-        Section section = Section::Game;
+        Section section = Section::HandheldControls;
+        Section lastHandheldSection = Section::HandheldControls;
+        Section lastVanillaSection = Section::Game;
         bool resetScroll = true;
         bool pendingLicenses = false;
         // "Report a problem": the problem window (error_report.h).
@@ -1257,6 +1381,8 @@ namespace {
         unsigned int previewVersion = 0;
 
         bool pendingReset = false;
+        bool pendingResetPage = false;
+        Section pendingResetPageSection = Section::HandheldControls;
         bool pendingApply = false;
         bool pendingBack = false;
         FilesAction pendingFiles = FilesAction::None;
@@ -1274,6 +1400,7 @@ namespace {
         bool anyChanged() const;
         void previewChanges(const Values& before);
         void capturePreview();
+        void resetHandheldPageDefaults(Section targetSection);
 
         void buildRows(MuiContext& ui, const MuiRect& rect);
         void buildHandheldKeymap(MuiContext& ui, const MuiRect& rect);
@@ -1293,6 +1420,9 @@ namespace {
         : inGame(inGame)
     {
         modal = true;
+        if (devAutotestIsEnabled()) {
+            section = Section::Game;
+        }
         rows = makeRows();
         applied = currentValues();
         edited = applied;
@@ -1343,7 +1473,7 @@ namespace {
 
     bool PreferencesScreen::changed(const Row& row) const
     {
-        return row.kind != RowKind::Header && row.get(edited) != row.get(applied);
+        return row.kind != RowKind::Header && row.kind != RowKind::Action && row.get(edited) != row.get(applied);
     }
 
     bool PreferencesScreen::anyChanged() const
@@ -1410,118 +1540,196 @@ namespace {
         tall = muiIsTallContent(ui);
         float gap = ui.dp(tall ? 12.0f : 8.0f);
 
-        // Top OPBASE Handheld & Mod Control Center 4-tab bar.
-        float opbaseH = ui.dp(tall ? 68.0f : 56.0f);
-        MuiRect opbaseHeader = { content.x, content.y, content.w, opbaseH };
-        std::u32string ccTitle = muiDecodeGameText(muiText(1459, "Handheld Control Center"));
-        if (settings.handheld.industrial_skin) {
-            muiSkinDrawMetalPanel(opbaseHeader, ui.pixelsPerDp, true, true, ccTitle);
-        } else {
-            muiFillRoundRect(opbaseHeader, ui.dp(7.0f), kPanel);
-            muiStrokeRoundRect(opbaseHeader, ui.dp(7.0f), ui.dp(1.0f), theme.panelBorder);
-            muiDrawTextAligned(ccTitle, { opbaseHeader.x + ui.dp(8.0f), opbaseHeader.y + ui.dp(2.0f), opbaseHeader.w - ui.dp(16.0f), ui.dp(18.0f) }, ui.dp(12.0f), theme.accent, MuiAlign::Start, MuiAlign::Center);
-        }
-
-        const struct {
-            Section sec;
-            int msgId;
-            const char* fallback;
-        } handheldTabs[5] = {
-            { Section::HandheldControls, 1440, "Gamepad & Controls" },
-            { Section::HandheldKeymap, 1502, "Gamepad Keymap" },
-            { Section::HandheldDisplay, 1441, "5.5\" Display & Font" },
-            { Section::HandheldCombat, 1442, "Combat & Exploration" },
-            { Section::HandheldMods, 1443, "Mods & HF 1.6.2D" },
+        auto isHandheldSec = [](Section s) {
+            return s >= Section::HandheldControls && s <= Section::HandheldMods;
         };
-        float tabTop = opbaseHeader.y + ui.dp(tall ? 25.0f : 22.0f);
-        float tabH = opbaseHeader.bottom() - tabTop - ui.dp(5.0f);
-        float tabGap = ui.dp(5.0f);
-        float tabPadX = ui.dp(8.0f);
-        float tabW = (opbaseHeader.w - tabPadX * 2.0f - tabGap * 4.0f) / 5.0f;
-        for (int i = 0; i < 5; i++) {
-            MuiRect tabRect = { opbaseHeader.x + tabPadX + i * (tabW + tabGap), tabTop, tabW, tabH };
-            std::string tabId = "prefs.handheld_tab." + std::to_string(i);
-            std::u32string tabLabel = muiDecodeGameText(muiText(handheldTabs[i].msgId, handheldTabs[i].fallback));
-            bool active = section == handheldTabs[i].sec;
-            bool pressed = false;
-            bool tapped = ui.touchable(tabId, tabRect, &pressed);
-            float sz = muiFitTextSize(tabLabel, tabRect.w - ui.dp(6.0f), ui.dp(tall ? 13.0f : 11.0f), ui.dp(8.5f));
-            if (settings.handheld.industrial_skin) {
-                muiSkinDrawRedButton(tabRect, ui.pixelsPerDp, tabLabel, sz, pressed || active, false, ui.isFocused(tabId));
-                if (active) {
-                    muiStrokeRoundRect(tabRect.inset(ui.dp(1.0f)), ui.dp(2.0f), ui.dp(1.2f), kSkinAmber);
-                }
-            } else {
-                muiFillRoundRect(tabRect, ui.dp(5.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
-                muiStrokeRoundRect(tabRect, ui.dp(5.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
-                muiDrawTextAligned(tabLabel, tabRect, sz, active && !pressed ? theme.buttonPrimaryText : theme.buttonText, MuiAlign::Center, MuiAlign::Center);
+        bool handheldMode = isHandheldSec(section);
+
+        auto switchTopMode = [&](bool toHandheld) {
+            if (toHandheld == handheldMode) {
+                return;
             }
-            if (tapped && !active) {
-                _gsound_red_butt_press(-1, 0);
-                gamepadSetListeningForRebind(false);
-                rebindAction = GamepadButton::Count;
-                section = handheldTabs[i].sec;
+            _gsound_red_butt_press(-1, 0);
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
+            if (toHandheld) {
+                lastVanillaSection = section;
+                section = lastHandheldSection;
                 if (section == Section::HandheldMods) {
                     modsCacheValid = false;
                 }
-                resetScroll = true;
+            } else {
+                lastHandheldSection = section;
+                section = lastVanillaSection;
+                if (section == Section::Display) {
+                    capturePreview();
+                }
             }
-        }
-
-        float bodyY = opbaseHeader.bottom() + gap;
-        float bodyH = std::max(ui.dp(60.0f), content.bottom() - bodyY);
-        float listWidth = tall ? std::floor(content.w * 0.26f) : std::max(ui.dp(130.0f), content.w * 0.22f);
-        MuiRect list = { content.x, bodyY, listWidth, bodyH };
-        MuiRect panel = { list.right() + gap, bodyY, content.right() - list.right() - gap, bodyH };
-
-        // Sections, a dot where something changed.
-        static const struct {
-            int textId;
-            const char* fallback;
-        } kSections[] = {
-            { kTextSectionGame, "Game" },
-            { kTextSectionCombat, "Combat" },
-            { kTextSectionSound, "Sound" },
-            { kTextSectionDisplay, "Display" },
-        };
-        std::vector<std::u32string> labels;
-        std::vector<Section> shown;
-        for (const auto& entry : kSections) {
-            labels.push_back(muiDecodeGameText(muiText(entry.textId, entry.fallback)));
-            shown.push_back(static_cast<Section>(shown.size()));
-        }
-        if (gameFilesAvailable()) {
-            labels.push_back(muiDecodeGameText(muiText(kTextSectionFiles, "Game files")));
-            shown.push_back(Section::Files);
-        }
-        labels.push_back(muiDecodeGameText(muiText(kTextSectionAbout, "About")));
-        shown.push_back(Section::About);
-
-        std::vector<bool> marked(shown.size(), false);
-        for (const Row& row : rows) {
-            if (static_cast<size_t>(row.section) < marked.size() && changed(row)) {
-                marked[static_cast<size_t>(row.section)] = true;
-            }
-        }
-        // The same quiet marker as changed settings, with separate state:
-        // an update never makes settings dirty or asks to apply changes.
-        if (appUpdateHasRelease()) {
-            size_t index = std::find(shown.begin(), shown.end(), Section::About) - shown.begin();
-            marked[index] = true;
-            ui.mark("prefs.about.notice", list);
-        }
-
-        muiFillRoundRect(list, ui.dp(7.0f), kPanel);
-        auto secIt = std::find(shown.begin(), shown.end(), section);
-        int current = secIt != shown.end() ? static_cast<int>(secIt - shown.begin()) : -1;
-        int chosen = muiSectionList(ui, "prefs.sections", list, labels, current, marked, tall);
-        if (chosen != current && chosen >= 0 && chosen < static_cast<int>(shown.size())) {
-            gamepadSetListeningForRebind(false);
-            rebindAction = GamepadButton::Count;
-            section = shown[chosen];
             resetScroll = true;
-            if (section == Section::Display) {
-                capturePreview();
+            handheldMode = toHandheld;
+        };
+
+        if (ui.interactive() && !gamepadIsListeningForRebind()) {
+            if (gamepadUiJustPressed(GamepadButton::LB) || gamepadUiJustPressed(GamepadButton::RB)) {
+                switchTopMode(!handheldMode);
+            }
+        }
+
+        // Top-level Single-Level Control Center mode switcher.
+        float modeBarH = ui.dp(tall ? 42.0f : 36.0f);
+        MuiRect modeBar = { content.x, content.y, content.w, modeBarH };
+        float modeGap = ui.dp(8.0f);
+        float modeBtnW = (modeBar.w - modeGap) * 0.5f;
+        MuiRect handheldModeRect = { modeBar.x, modeBar.y, modeBtnW, modeBar.h };
+        MuiRect vanillaModeRect = { handheldModeRect.right() + modeGap, modeBar.y, modeBtnW, modeBar.h };
+
+        auto drawModeButton = [&](const char* id, const MuiRect& rect, std::u32string labelText, bool active) {
+            bool pressed = false;
+            bool tapped = ui.touchable(id, rect, &pressed);
+            float sz = muiFitTextSize(labelText, rect.w - ui.dp(12.0f), ui.dp(tall ? 14.0f : 12.0f), ui.dp(9.0f));
+            if (settings.handheld.industrial_skin) {
+                muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, labelText, sz, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, pressed, ui.isFocused(id));
+                if (active) {
+                    muiStrokeRoundRect(rect.inset(ui.dp(1.0f)), ui.dp(3.0f), ui.dp(1.2f), kSkinAmber);
+                }
+            } else {
+                muiFillRoundRect(rect, ui.dp(6.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
+                muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
+                muiDrawTextAligned(labelText, rect, sz, active && !pressed ? theme.buttonPrimaryText : theme.buttonText, MuiAlign::Center, MuiAlign::Center);
+            }
+            return tapped;
+        };
+
+        if (drawModeButton("prefs.mode.handheld", handheldModeRect, muiDecodeGameText(muiText(1655, "Handheld & Mod Control Center")), handheldMode) && !handheldMode) {
+            switchTopMode(true);
+        }
+        if (drawModeButton("prefs.mode.vanilla", vanillaModeRect, muiDecodeGameText(muiText(1656, "Vanilla Game & System")), !handheldMode) && handheldMode) {
+            switchTopMode(false);
+        }
+
+        float bodyY = modeBar.bottom() + gap;
+        MuiRect list = {};
+        MuiRect panel = {};
+
+        if (handheldMode) {
+            // 5 Handheld Control Center sub-tabs (vanilla sidebar collapsed for 100% width).
+            float opbaseH = ui.dp(tall ? 64.0f : 52.0f);
+            MuiRect opbaseHeader = { content.x, bodyY, content.w, opbaseH };
+            std::u32string ccTitle = muiDecodeGameText(muiText(1459, "Handheld Control Center"));
+            if (settings.handheld.industrial_skin) {
+                muiSkinDrawMetalPanel(opbaseHeader, ui.pixelsPerDp, true, true, ccTitle);
+            } else {
+                muiFillRoundRect(opbaseHeader, ui.dp(7.0f), kPanel);
+                muiStrokeRoundRect(opbaseHeader, ui.dp(7.0f), ui.dp(1.0f), theme.panelBorder);
+                muiDrawTextAligned(ccTitle, { opbaseHeader.x + ui.dp(8.0f), opbaseHeader.y + ui.dp(2.0f), opbaseHeader.w - ui.dp(16.0f), ui.dp(18.0f) }, ui.dp(12.0f), theme.accent, MuiAlign::Start, MuiAlign::Center);
+            }
+
+            const struct {
+                Section sec;
+                int msgId;
+                const char* fallback;
+            } handheldTabs[5] = {
+                { Section::HandheldControls, 1440, "Gamepad & Controls" },
+                { Section::HandheldKeymap, 1502, "Gamepad Keymap" },
+                { Section::HandheldDisplay, 1441, "5.5\" Display & Font" },
+                { Section::HandheldCombat, 1442, "Combat & Exploration" },
+                { Section::HandheldMods, 1443, "Mods & HF 1.6.2D" },
+            };
+            float tabTop = opbaseHeader.y + ui.dp(tall ? 24.0f : 20.0f);
+            float tabH = opbaseHeader.bottom() - tabTop - ui.dp(5.0f);
+            float tabGap = ui.dp(5.0f);
+            float tabPadX = ui.dp(8.0f);
+            float tabW = (opbaseHeader.w - tabPadX * 2.0f - tabGap * 4.0f) / 5.0f;
+            for (int i = 0; i < 5; i++) {
+                MuiRect tabRect = { opbaseHeader.x + tabPadX + i * (tabW + tabGap), tabTop, tabW, tabH };
+                std::string tabId = "prefs.handheld_tab." + std::to_string(i);
+                std::u32string tabLabel = muiDecodeGameText(muiText(handheldTabs[i].msgId, handheldTabs[i].fallback));
+                bool active = section == handheldTabs[i].sec;
+                bool pressed = false;
+                bool tapped = ui.touchable(tabId, tabRect, &pressed);
+                float sz = muiFitTextSize(tabLabel, tabRect.w - ui.dp(6.0f), ui.dp(tall ? 13.0f : 11.0f), ui.dp(8.5f));
+                if (settings.handheld.industrial_skin) {
+                    muiSkinDrawRedButton(tabRect, ui.pixelsPerDp, tabLabel, sz, pressed || active, false, ui.isFocused(tabId));
+                    if (active) {
+                        muiStrokeRoundRect(tabRect.inset(ui.dp(1.0f)), ui.dp(2.0f), ui.dp(1.2f), kSkinAmber);
+                    }
+                } else {
+                    muiFillRoundRect(tabRect, ui.dp(5.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
+                    muiStrokeRoundRect(tabRect, ui.dp(5.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
+                    muiDrawTextAligned(tabLabel, tabRect, sz, active && !pressed ? theme.buttonPrimaryText : theme.buttonText, MuiAlign::Center, MuiAlign::Center);
+                }
+                if (tapped && !active) {
+                    _gsound_red_butt_press(-1, 0);
+                    gamepadSetListeningForRebind(false);
+                    rebindAction = GamepadButton::Count;
+                    section = handheldTabs[i].sec;
+                    lastHandheldSection = section;
+                    if (section == Section::HandheldMods) {
+                        modsCacheValid = false;
+                    }
+                    resetScroll = true;
+                }
+            }
+
+            bodyY = opbaseHeader.bottom() + gap;
+            float bodyH = std::max(ui.dp(60.0f), content.bottom() - bodyY);
+            panel = { content.x, bodyY, content.w, bodyH };
+        } else {
+            float bodyH = std::max(ui.dp(60.0f), content.bottom() - bodyY);
+            float listWidth = tall ? std::floor(content.w * 0.26f) : std::max(ui.dp(130.0f), content.w * 0.22f);
+            list = { content.x, bodyY, listWidth, bodyH };
+            panel = { list.right() + gap, bodyY, content.right() - list.right() - gap, bodyH };
+
+            // Sections, a dot where something changed.
+            static const struct {
+                int textId;
+                const char* fallback;
+            } kSections[] = {
+                { kTextSectionGame, "Game" },
+                { kTextSectionCombat, "Combat" },
+                { kTextSectionSound, "Sound" },
+                { kTextSectionDisplay, "Display" },
+            };
+            std::vector<std::u32string> labels;
+            std::vector<Section> shown;
+            for (const auto& entry : kSections) {
+                labels.push_back(muiDecodeGameText(muiText(entry.textId, entry.fallback)));
+                shown.push_back(static_cast<Section>(shown.size()));
+            }
+            if (gameFilesAvailable()) {
+                labels.push_back(muiDecodeGameText(muiText(kTextSectionFiles, "Game files")));
+                shown.push_back(Section::Files);
+            }
+            labels.push_back(muiDecodeGameText(muiText(kTextSectionAbout, "About")));
+            shown.push_back(Section::About);
+
+            std::vector<bool> marked(shown.size(), false);
+            for (const Row& row : rows) {
+                if (static_cast<size_t>(row.section) < marked.size() && changed(row)) {
+                    marked[static_cast<size_t>(row.section)] = true;
+                }
+            }
+            // The same quiet marker as changed settings, with separate state:
+            // an update never makes settings dirty or asks to apply changes.
+            if (appUpdateHasRelease()) {
+                size_t index = std::find(shown.begin(), shown.end(), Section::About) - shown.begin();
+                marked[index] = true;
+                ui.mark("prefs.about.notice", list);
+            }
+
+            muiFillRoundRect(list, ui.dp(7.0f), kPanel);
+            auto secIt = std::find(shown.begin(), shown.end(), section);
+            int current = secIt != shown.end() ? static_cast<int>(secIt - shown.begin()) : -1;
+            int chosen = muiSectionList(ui, "prefs.sections", list, labels, current, marked, tall);
+            if (chosen != current && chosen >= 0 && chosen < static_cast<int>(shown.size())) {
+                gamepadSetListeningForRebind(false);
+                rebindAction = GamepadButton::Count;
+                section = shown[chosen];
+                lastVanillaSection = section;
+                resetScroll = true;
+                if (section == Section::Display) {
+                    capturePreview();
+                }
             }
         }
 
@@ -1556,16 +1764,37 @@ namespace {
         buildRows(ui, rowsRect);
 
         float buttonGap = ui.dp(tall ? 12.0f : 8.0f);
-        MuiRect reset = { buttons.x, buttons.y, (buttons.w - buttonGap) / 2.0f, buttons.h };
-        MuiRect apply = { reset.right() + buttonGap, buttons.y, reset.w, buttons.h };
-        if (ui.button("prefs.reset", reset, muiDecodeGameText(muiText(kTextResetAll, "Reset all")))) {
-            pendingReset = true;
-        }
+        if (handheldMode) {
+            float resetW = std::min(buttons.w * 0.48f, ui.dp(tall ? 250.0f : 210.0f));
+            MuiRect noteRect = { buttons.x + ui.dp(4.0f), buttons.y, std::max(ui.dp(40.0f), buttons.w - resetW - buttonGap - ui.dp(4.0f)), buttons.h };
+            MuiRect resetPageRect = { buttons.right() - resetW, buttons.y, resetW, buttons.h };
 
-        bool dirty = anyChanged();
-        if (ui.button("prefs.apply", apply, muiDecodeGameText(muiText(kTextApply, "Apply")), dirty ? MuiButtonStyle::Primary : MuiButtonStyle::Normal) && dirty) {
-            _gsound_red_butt_press(-1, 0);
-            pendingApply = true;
+            std::u32string instantNote = muiDecodeGameText(muiText(1667, "Settings on this tab apply and save immediately"));
+            float noteSz = ui.dp(tall ? 12.5f : 11.0f);
+            auto noteLines = muiWrapText(instantNote, noteRect.w, noteSz);
+            float noteLineH = muiLineHeight(noteSz);
+            size_t lineCount = std::min(noteLines.size(), static_cast<size_t>(2));
+            float noteTop = noteRect.centerY() - static_cast<float>(lineCount) * noteLineH * 0.5f;
+            for (size_t i = 0; i < lineCount; i++) {
+                muiDrawTextAligned(noteLines[i], { noteRect.x, noteTop + static_cast<float>(i) * noteLineH, noteRect.w, noteLineH }, noteSz, theme.textDim, MuiAlign::Start, MuiAlign::Center);
+            }
+
+            if (ui.button("prefs.reset_page", resetPageRect, muiDecodeGameText(muiText(1664, "Reset This Page Defaults")))) {
+                pendingResetPage = true;
+                pendingResetPageSection = section;
+            }
+        } else {
+            MuiRect reset = { buttons.x, buttons.y, (buttons.w - buttonGap) / 2.0f, buttons.h };
+            MuiRect apply = { reset.right() + buttonGap, buttons.y, reset.w, buttons.h };
+            if (ui.button("prefs.reset", reset, muiDecodeGameText(muiText(kTextResetAll, "Reset all")))) {
+                pendingReset = true;
+            }
+
+            bool dirty = anyChanged();
+            if (ui.button("prefs.apply", apply, muiDecodeGameText(muiText(kTextApply, "Apply")), dirty ? MuiButtonStyle::Primary : MuiButtonStyle::Normal) && dirty) {
+                _gsound_red_butt_press(-1, 0);
+                pendingApply = true;
+            }
         }
     }
 
@@ -2277,8 +2506,15 @@ namespace {
         }
 
         float height = lineHeight(ui, row);
-        if (row.noteId != -1) {
-            std::u32string note = muiDecodeGameText(muiText(row.noteId, row.noteFallback));
+        int noteId = row.noteId;
+        const char* noteFallback = row.noteFallback;
+        if (row.dynamicNote) {
+            auto resolved = row.dynamicNote(edited);
+            noteId = resolved.first;
+            noteFallback = resolved.second;
+        }
+        if (noteId != -1) {
+            std::u32string note = muiDecodeGameText(muiText(noteId, noteFallback));
             float size = noteSize(ui);
             size_t lines = std::max(muiWrapText(note, width - ui.dp(8.0f), size).size(), static_cast<size_t>(1));
             height += lines * muiLineHeight(size) + ui.dp(tall ? 10.0f : 8.0f);
@@ -2289,7 +2525,8 @@ namespace {
     float PreferencesScreen::lineHeight(MuiContext& ui, const Row& row) const
     {
         // A bit lower over a note.
-        return ui.dp(tall ? 64.0f : 50.0f) - (row.noteId != -1 ? ui.dp(6.0f) : 0.0f);
+        bool hasNote = row.noteId != -1 || static_cast<bool>(row.dynamicNote);
+        return ui.dp(tall ? 64.0f : 50.0f) - (hasNote ? ui.dp(6.0f) : 0.0f);
     }
 
     float PreferencesScreen::noteSize(MuiContext& ui) const
@@ -2321,6 +2558,8 @@ namespace {
             controlWidth = std::min(rect.w * 0.6f, ui.dp(400.0f));
         } else if (row.kind == RowKind::Toggle) {
             controlWidth = ui.dp(52.0f);
+        } else if (row.kind == RowKind::Action) {
+            controlWidth = std::min(rect.w * 0.46f, ui.dp(220.0f));
         } else {
             controlWidth = std::min(rect.w * 0.48f, ui.dp(300.0f));
         }
@@ -2329,7 +2568,14 @@ namespace {
         float x = rect.x + ui.dp(4.0f);
         float labelWidth = control.x - x - ui.dp(12.0f);
 
-        bool hasNote = row.noteId != -1;
+        int noteId = row.noteId;
+        const char* noteFallback = row.noteFallback;
+        if (row.dynamicNote) {
+            auto resolved = row.dynamicNote(edited);
+            noteId = resolved.first;
+            noteFallback = resolved.second;
+        }
+        bool hasNote = noteId != -1;
         float labelTop = rect.y;
         float labelHeight = line;
         if (changed(row)) {
@@ -2363,7 +2609,7 @@ namespace {
         }
 
         if (hasNote) {
-            std::u32string note = muiDecodeGameText(muiText(row.noteId, row.noteFallback));
+            std::u32string note = muiDecodeGameText(muiText(noteId, noteFallback));
             float size = noteSize(ui);
             float noteLine = muiLineHeight(size);
             float y = rect.y + line;
@@ -2374,9 +2620,9 @@ namespace {
         }
 
         // By its name's text: stays when rows move (automated tests).
-        std::string id = "prefs.rows." + std::to_string(row.textId);
+        std::string id = "prefs.rows." + std::to_string(row.kind == RowKind::Action ? row.actionButtonTextId : row.textId);
         Values before = edited;
-        float value = row.get(edited);
+        float value = row.get ? row.get(edited) : 0.0f;
 
         switch (row.kind) {
         case RowKind::Choice: {
@@ -2391,8 +2637,11 @@ namespace {
                 row.set(edited, static_cast<float>(selected));
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
                     applyHandheldRowSetting(row.textId, edited);
-                    row.set(applied, static_cast<float>(selected));
+                    syncHandheldApplied(applied, edited);
                     settingsSave();
+                    if (row.textId == 1657) {
+                        muiNotify(muiText(1673, "Preset Applied"), MuiNoticeKind::Log);
+                    }
                 }
             }
             break;
@@ -2416,7 +2665,7 @@ namespace {
                 row.set(edited, on ? 1.0f : 0.0f);
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
                     applyHandheldRowSetting(row.textId, edited);
-                    row.set(applied, on ? 1.0f : 0.0f);
+                    syncHandheldApplied(applied, edited);
                     settingsSave();
                 }
             }
@@ -2431,14 +2680,14 @@ namespace {
                 row.set(edited, newValue);
                 if (row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
                     applyHandheldRowSetting(row.textId, edited);
-                    row.set(applied, row.get(edited));
+                    syncHandheldApplied(applied, edited);
                     if (!dragging) {
                         settingsSave();
                     }
                 }
             } else if (!dragging && heldSlider == static_cast<int>(index) && row.section >= Section::HandheldControls && row.section <= Section::HandheldCombat) {
                 applyHandheldRowSetting(row.textId, edited);
-                row.set(applied, row.get(edited));
+                syncHandheldApplied(applied, edited);
                 settingsSave();
             }
 
@@ -2459,11 +2708,82 @@ namespace {
             }
             break;
         }
+        case RowKind::Action: {
+            std::u32string btnLabel = muiDecodeGameText(muiText(row.actionButtonTextId, row.actionButtonFallback));
+            if (ui.button(id, control, btnLabel, MuiButtonStyle::Primary)) {
+                _gsound_red_butt_press(-1, 0);
+                pendingFiles = row.filesAction;
+            }
+            break;
+        }
         case RowKind::Header:
             break;
         }
 
         previewChanges(before);
+    }
+
+    void PreferencesScreen::resetHandheldPageDefaults(Section targetSection)
+    {
+        const Values def = defaultValues();
+        switch (targetSection) {
+        case Section::HandheldControls:
+            edited.abxySwap = def.abxySwap;
+            edited.buttonStyle = def.buttonStyle;
+            edited.steerMode = def.steerMode;
+            edited.rumble = def.rumble;
+            edited.rightStickSensitivity = def.rightStickSensitivity;
+            edited.touchWalkConfirm = def.touchWalkConfirm;
+            edited.tapDisambiguator = def.tapDisambiguator;
+            edited.customWheelSlots = def.customWheelSlots;
+            edited.itemLockJunk = def.itemLockJunk;
+            edited.loadoutPresetsEnabled = def.loadoutPresetsEnabled;
+            edited.lanSaveTransfer = def.lanSaveTransfer;
+            break;
+        case Section::HandheldDisplay:
+            edited.hudPreset = def.hudPreset;
+            edited.industrialSkin = def.industrialSkin;
+            edited.touchHudOpacity = def.touchHudOpacity;
+            edited.defaultMapZoomPercent = def.defaultMapZoomPercent;
+            edited.gameTextSize = def.gameTextSize;
+            edited.font = def.font;
+            edited.dialogQuickBar = def.dialogQuickBar;
+            edited.dialogFontTier = def.dialogFontTier;
+            edited.partyPortraitStrip = def.partyPortraitStrip;
+            edited.partyStripCollapsed = def.partyStripCollapsed;
+            edited.hudMinimap = def.hudMinimap;
+            edited.hudMinimapSize = def.hudMinimapSize;
+            edited.automapRichMarkers = def.automapRichMarkers;
+            edited.idlePowerSaver = def.idlePowerSaver;
+            settings.touch.game_text_scale = edited.gameTextSize;
+            settings.touch.font = edited.font;
+            break;
+        case Section::HandheldCombat:
+            edited.approachAttack = def.approachAttack;
+            edited.enemyTurnSpeed = def.enemyTurnSpeed;
+            edited.healthBars = def.healthBars;
+            edited.hitPreview = def.hitPreview;
+            edited.rangePreview = def.rangePreview;
+            edited.combatAuto = def.combatAuto;
+            edited.combatAutoStyle = def.combatAutoStyle;
+            edited.activeSearchPulse = def.activeSearchPulse;
+            edited.quickLootPopup = def.quickLootPopup;
+            edited.lockTrapAssist = def.lockTrapAssist;
+            edited.areaLoot = def.areaLoot;
+            edited.autoReloadPrompt = def.autoReloadPrompt;
+            edited.endTurnConfirm = def.endTurnConfirm;
+            edited.visitedDialogDim = def.visitedDialogDim;
+            edited.autosaveRing = def.autosaveRing;
+            edited.combatMoveUndo = def.combatMoveUndo;
+            edited.worldmapSpeedCtrl = def.worldmapSpeedCtrl;
+            break;
+        default:
+            return;
+        }
+        applyHandheldValues(edited);
+        syncHandheldApplied(applied, edited);
+        settingsSave();
+        muiNotify(muiText(1665, "Page settings reset and saved"), MuiNoticeKind::Log);
     }
 
     void PreferencesScreen::runPending()
@@ -2511,6 +2831,15 @@ namespace {
                 Values before = edited;
                 edited = defaultValues();
                 previewChanges(before);
+            }
+        }
+
+        if (pendingResetPage) {
+            pendingResetPage = false;
+            Section targetSection = pendingResetPageSection;
+            const char* body[] = { muiText(1664, "Reset This Page Defaults") };
+            if (showDialogBox(muiText(kTextResetTitle, "Reset all settings?"), body, 1, 0, 0, COLOR_AMBER, nullptr, COLOR_AMBER, DIALOG_BOX_YES_NO) != 0) {
+                resetHandheldPageDefaults(targetSection);
             }
         }
 

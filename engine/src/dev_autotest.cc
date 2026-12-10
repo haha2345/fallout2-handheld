@@ -63,11 +63,13 @@
 #include "party_member.h"
 #include "perf_monitor.h"
 #include "perk.h"
+#include "pipboy.h"
 #include "platform_compat.h"
 #include "player_commands.h"
 #include "preferences.h"
 #include "proto.h"
 #include "proto_instance.h"
+#include "quest_tracker.h"
 #include "queue.h"
 #include "save_storage.h"
 #include "scripts.h"
@@ -699,7 +701,9 @@ enum DevAutotestAction {
     // A problem the engine knows (error_report.h): [a] - `ErrorReason`,
     // [widget] - its detail; the main loop shows it.
     DEV_AUTOTEST_ACTION_RAISE_REPORT,
-    // Handheld verification assertions: [a] 1=combat, 2=autosave ([b]=phase), 3=controls.
+    // Handheld verification assertions: [a] 1=combat, 2=autosave ([b]=phase), 3=controls,
+    // 4=skill_gamepad ([b]=phase), 5=quest_lifecycle, 6=inv_barter_ergo ([b]=phase),
+    // 7=combat_undo_b ([b]=phase).
     DEV_AUTOTEST_ACTION_HANDHELD_VERIFY,
 };
 
@@ -4823,6 +4827,58 @@ static const DevAutotestStep kDevAutotestHandheldControlsSteps[] = {
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 3, 0, 0, 5, "hk01_controls_verify" },
 };
 
+static const DevAutotestStep kDevAutotestHandheldSkillGamepadSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "hs00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 0, 0, 2, "hs01_setup_lockpick" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 1, 0, 2, "hs02_verify_snap_cycle" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 2, 0, 4, "hs03_apply_lockpick_a" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 3, 0, 2, "hs04_setup_first_aid" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 4, 0, 2, "hs05_verify_dude_cancel_b" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 4, 5, 0, 1, "hs06_verify_canceled" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldQuestLifecycleSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "hq00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 5, 0, 0, 5, "hq01_quest_lifecycle" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldInvBarterErgoSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "hib00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 6, 0, 0, 5, "hib02_setup_loadouts" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Inventory), 0, 0, 30, "hib03_open_inv" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "hib04_wait_inv", "inv.loadout.save" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "hib05_enter_save_mode", "inv.loadout.save" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "hib06_save_slot_1", "inv.loadout.1" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "hib07_select_knife", "inventory.pid.4" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 6, 1, 0, 5, "hib08_verify_inv_ergo" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "hib09_lock_knife", "inv.toggle_lock" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "hib10_close_inv", "inventory.back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 6, 2, 0, 5, "hib11_prep_barter_copies" },
+    { DEV_AUTOTEST_ACTION_CENTER_CRITTER, 0, 0, 0, 10, "hib12_center_trader" },
+    { DEV_AUTOTEST_ACTION_TOUCH_TAP_CRITTER, 0, 0, 0, 30, "hib13_talk_trader" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 900, 0, 0, 20, "hib14_talking" },
+    { DEV_AUTOTEST_ACTION_DIALOG_BARTER, 0, 0, 0, 40, "hib15_open_barter" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 10, "hib16_wait_barter", "barter.offer.button" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 20, "hib17_offer_spare_locked", "barter.player.pid.4" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 6, 3, 0, 5, "hib18_verify_locked_sale_limit" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 6, 4, 0, 5, "hib18b_verify_blocked" },
+    { DEV_AUTOTEST_ACTION_BARTER_TALK, 0, 0, 0, 20, "hib19_back_to_talk" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 20, "hib20_close_dialog" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldCombatUndoBSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 45, "hcu00_map" },
+    { DEV_AUTOTEST_ACTION_SPAWN_ENEMY, 245, 5, ROTATION_SW, 10, "hcu01_enemy" },
+    { DEV_AUTOTEST_ACTION_START_COMBAT, 0, 0, 0, 60, "hcu02_combat" },
+    { DEV_AUTOTEST_ACTION_SET_ACTION_POINTS, 14, 0, 0, 2, "hcu03_ap" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 0, 0, 45, "hcu04_pure_move" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 1, 0, 5, "hcu05_press_b_undo" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 2, 0, 45, "hcu06_verify_undone_and_move" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 3, 0, 90, "hcu08_attack_invalidates" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 4, 0, 5, "hcu09_press_b_after_action" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 5, 0, 2, "hcu10_verify_no_revert" },
+};
+
 // The map's view moves while the dude takes out his weapon (the game waits
 // for the animation), not while a script holds the game's UI.
 static const DevAutotestStep kDevAutotestWeaponPanSteps[] = {
@@ -5158,6 +5214,10 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("firstmap", kDevAutotestFirstMapSteps),
     devAutotestScenario("handheld_combat", kDevAutotestHandheldCombatSteps),
     devAutotestScenario("handheld_controls", kDevAutotestHandheldControlsSteps),
+    devAutotestScenario("handheld_skill_gamepad", kDevAutotestHandheldSkillGamepadSteps),
+    devAutotestScenario("handheld_quest_lifecycle", kDevAutotestHandheldQuestLifecycleSteps),
+    devAutotestScenario("handheld_inv_barter_ergo", kDevAutotestHandheldInvBarterErgoSteps),
+    devAutotestScenario("handheld_combat_undo_b", kDevAutotestHandheldCombatUndoBSteps),
     devAutotestScenario("dispositions", kDevAutotestDispositionsSteps),
     devAutotestScenario("sonoraparty", kDevAutotestSonoraPartySteps),
     devAutotestScenario("dogmeatcontrol", kDevAutotestDogmeatControlSteps),
@@ -10080,6 +10140,447 @@ void devAutotestTick()
                 }
                 devAutotestLog("  handheld_controls PASS (pinsPath=%s, zoomSettingPreserved=%.3f)\n",
                     pinsPath.c_str(), origZoomSetting);
+            } else if (mode == 4) {
+                // handheld_skill_gamepad
+                static int origSteerMode = 0;
+                static bool origAbxySwap = false;
+                static Object* sDoor = nullptr;
+                static Object* sFirstTarget = nullptr;
+                static Object* sCycledTarget = nullptr;
+                static int sTargetableCount = 0;
+                auto sendGamepadTap = [](Uint8 sdlBtn) {
+                    SDL_Event ev;
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONDOWN;
+                    ev.cbutton.which = 0;
+                    ev.cbutton.button = sdlBtn;
+                    ev.cbutton.state = SDL_PRESSED;
+                    gamepadHandleSdlEvent(&ev);
+                    ev.type = SDL_CONTROLLERBUTTONUP;
+                    ev.cbutton.state = SDL_RELEASED;
+                    gamepadHandleSdlEvent(&ev);
+                };
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad missing gDude\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    origSteerMode = settings.handheld.steer_mode;
+                    origAbxySwap = settings.handheld.abxy_swap;
+                    settings.handheld.steer_mode = 0;
+                    settings.handheld.abxy_swap = false;
+
+                    sDoor = nullptr;
+                    for (Object* obj = objectFindFirstAtElevation(gDude->elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+                        Proto* proto = nullptr;
+                        if (FrmId(obj).objectType() != OBJ_TYPE_SCENERY || protoGetProto(obj, &proto) == -1 || proto->scenery.type != SCENERY_TYPE_DOOR) {
+                            continue;
+                        }
+                        if ((obj->data.scenery.door.openFlags & (DOOR_FLAG_OPEN | DOOR_FLAG_JAMMED)) != 0) {
+                            continue;
+                        }
+                        if (objectIsLocked(obj)) {
+                            sDoor = obj;
+                            break;
+                        }
+                        if (sDoor == nullptr) {
+                            sDoor = obj;
+                        }
+                    }
+                    if (sDoor != nullptr) {
+                        if (!objectIsLocked(sDoor)) {
+                            objectLock(sDoor);
+                        }
+                        for (int rot = 0; rot < ROTATION_COUNT; rot++) {
+                            int nearTile = tileGetTileInDirection(sDoor->tile, static_cast<Rotation>(rot), 1);
+                            if (tileIsValid(nearTile)
+                                && _obj_blocking_at(nullptr, nearTile, sDoor->elevation) == nullptr
+                                && !_combat_is_shot_blocked(gDude, nearTile, sDoor->tile, sDoor, nullptr)) {
+                                Rect dirty;
+                                objectSetLocation(gDude, nearTile, sDoor->elevation, &dirty);
+                                tileSetCenter(gDude->tile, TILE_SET_CENTER_REFRESH_WINDOW);
+                                break;
+                            }
+                        }
+                    }
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+                    gameMouseSetMode(GAME_MOUSE_MODE_USE_LOCKPICK);
+                } else if (phase == 1) {
+                    if (!touchControlsIsTargetingMode(gameMouseGetMode()) || gameMouseGetMode() != GAME_MOUSE_MODE_USE_LOCKPICK) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad lockpick targeting mode inactive (%d)\n", gameMouseGetMode());
+                        exit(EXIT_FAILURE);
+                    }
+                    sTargetableCount = 0;
+                    for (Object* obj = objectFindFirstAtElevation(gDude->elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+                        if (touchControlsIsSkillTargetable(obj, GAME_MOUSE_MODE_USE_LOCKPICK)) {
+                            sTargetableCount++;
+                        }
+                    }
+                    Object* snapped = nullptr;
+                    if (!touchControlsGetGamepadCursor(nullptr, &snapped) || snapped == nullptr
+                        || !touchControlsIsSkillTargetable(snapped, GAME_MOUSE_MODE_USE_LOCKPICK)) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad did not snap to targetable object (snapped=%p)\n", static_cast<void*>(snapped));
+                        exit(EXIT_FAILURE);
+                    }
+                    if (sDoor != nullptr && snapped != sDoor) {
+                        Proto* sp = nullptr;
+                        if (FrmId(snapped).objectType() != OBJ_TYPE_SCENERY || protoGetProto(snapped, &sp) == -1 || sp->scenery.type != SCENERY_TYPE_DOOR) {
+                            devAutotestLog("FAIL: handheld_skill_gamepad did not snap to nearby locked door\n");
+                            exit(EXIT_FAILURE);
+                        }
+                    }
+                    sFirstTarget = snapped;
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_DPAD_RIGHT);
+                } else if (phase == 2) {
+                    Object* cycled = nullptr;
+                    if (!touchControlsGetGamepadCursor(nullptr, &cycled) || cycled == nullptr
+                        || !touchControlsIsSkillTargetable(cycled, GAME_MOUSE_MODE_USE_LOCKPICK)) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad DPadRight lost valid target\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (sTargetableCount >= 2 && cycled == sFirstTarget) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad DPadRight did not cycle among %d targets\n", sTargetableCount);
+                        exit(EXIT_FAILURE);
+                    }
+                    sCycledTarget = cycled;
+                    if (sDoor != nullptr && sCycledTarget != sDoor) {
+                        // Move adjacent to cycled target or cycle back to the adjacent locked door so A executes cleanly.
+                        sendGamepadTap(SDL_CONTROLLER_BUTTON_DPAD_LEFT);
+                    }
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_A);
+                } else if (phase == 3) {
+                    if (gameMouseGetMode() != GAME_MOUSE_MODE_MOVE) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad A did not reset mode to MOVE (%d)\n", gameMouseGetMode());
+                        exit(EXIT_FAILURE);
+                    }
+                    int maxHp = critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS);
+                    if (critterGetHitPoints(gDude) >= maxHp) {
+                        critterAdjustHitPoints(gDude, -std::min(5, std::max(1, maxHp - 1)));
+                    }
+                    gameMouseSetMode(GAME_MOUSE_MODE_USE_FIRST_AID);
+                } else if (phase == 4) {
+                    if (gameMouseGetMode() != GAME_MOUSE_MODE_USE_FIRST_AID) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad First Aid mode inactive (%d)\n", gameMouseGetMode());
+                        exit(EXIT_FAILURE);
+                    }
+                    Object* snapped = nullptr;
+                    if (!touchControlsGetGamepadCursor(nullptr, &snapped) || snapped != gDude) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad First Aid did not snap onto gDude (snapped=%p)\n", static_cast<void*>(snapped));
+                        exit(EXIT_FAILURE);
+                    }
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_B);
+                } else if (phase == 5) {
+                    Object* snapped = nullptr;
+                    touchControlsGetGamepadCursor(nullptr, &snapped);
+                    if (gameMouseGetMode() != GAME_MOUSE_MODE_MOVE || snapped != nullptr) {
+                        devAutotestLog("FAIL: handheld_skill_gamepad B did not cancel cleanly (mode=%d, snapped=%p)\n",
+                            gameMouseGetMode(), static_cast<void*>(snapped));
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.steer_mode = origSteerMode;
+                    settings.handheld.abxy_swap = origAbxySwap;
+                    devAutotestLog("  handheld_skill_gamepad PASS (targetables=%d, cycled=%d)\n",
+                        sTargetableCount, (sCycledTarget != sFirstTarget) ? 1 : 0);
+                }
+            } else if (mode == 5) {
+                // handheld_quest_lifecycle
+                if (gGameGlobalVars == nullptr || gGameGlobalVarsLength <= 0) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle missing global vars\n");
+                    exit(EXIT_FAILURE);
+                }
+                std::vector<PipboyQuestDef> defs = pipboyGetQuestDefs();
+                const PipboyQuestDef* chosen = nullptr;
+                for (const PipboyQuestDef& def : defs) {
+                    if (def.gvar >= 0 && def.gvar < gGameGlobalVarsLength && def.completedThreshold > def.displayThreshold) {
+                        chosen = &def;
+                        break;
+                    }
+                }
+                if (chosen == nullptr) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle found no suitable quest def\n");
+                    exit(EXIT_FAILURE);
+                }
+                int origGvarVal = gGameGlobalVars[chosen->gvar];
+                gGameGlobalVars[chosen->gvar] = chosen->displayThreshold - 1;
+                questTrackerSyncBaseline(-1);
+                QuestTransitionToast drainedToast;
+                while (questTrackerPopToast(&drainedToast)) {
+                }
+
+                int active0 = 0, done0 = 0, total0 = 0;
+                questTrackerGetCounts(&active0, &done0, &total0);
+
+                // Activate quest
+                gGameGlobalVars[chosen->gvar] = chosen->displayThreshold;
+                questTrackerPollTransitions(true);
+
+                QuestTransitionToast acceptToast;
+                if (!questTrackerPopToast(&acceptToast) || acceptToast.isCompleted) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle did not emit accepted toast\n");
+                    exit(EXIT_FAILURE);
+                }
+                int active1 = 0, done1 = 0, total1 = 0;
+                questTrackerGetCounts(&active1, &done1, &total1);
+                if (active1 != active0 + 1) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle active count expected %d, got %d\n", active0 + 1, active1);
+                    exit(EXIT_FAILURE);
+                }
+
+                std::vector<QuestItemView> activeItems = questTrackerGetItems(QuestFilterTab::Active);
+                int pinnedKey = -1;
+                std::string pinnedCity;
+                for (const QuestItemView& item : activeItems) {
+                    if (item.gvar == chosen->gvar && item.questIndex == chosen->index) {
+                        pinnedKey = item.questKey;
+                        pinnedCity = item.locationName;
+                        break;
+                    }
+                }
+                if (pinnedKey < 0 || questTrackerTogglePin(pinnedKey) != QuestPinToggleResult::Pinned || !questTrackerIsPinned(pinnedKey)) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle failed to pin quest (key=%d)\n", pinnedKey);
+                    exit(EXIT_FAILURE);
+                }
+                if (!questTrackerCityHasPinnedQuest(chosen->location)
+                    && (pinnedCity.empty() || !questTrackerCityNameHasPinnedQuest(pinnedCity.c_str()))) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle worldmap city pin check returned false\n");
+                    exit(EXIT_FAILURE);
+                }
+
+                // Complete quest
+                gGameGlobalVars[chosen->gvar] = chosen->completedThreshold;
+                questTrackerPollTransitions(true);
+
+                QuestTransitionToast doneToast;
+                if (!questTrackerPopToast(&doneToast) || !doneToast.isCompleted) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle did not emit completed toast\n");
+                    exit(EXIT_FAILURE);
+                }
+                int active2 = 0, done2 = 0, total2 = 0;
+                questTrackerGetCounts(&active2, &done2, &total2);
+                if (active2 != active0 || done2 != done0 + 1 || questTrackerIsPinned(pinnedKey)) {
+                    devAutotestLog("FAIL: handheld_quest_lifecycle completion mismatch (active=%d->%d, done=%d->%d, pinned=%d)\n",
+                        active0, active2, done0, done2, questTrackerIsPinned(pinnedKey) ? 1 : 0);
+                    exit(EXIT_FAILURE);
+                }
+
+                gGameGlobalVars[chosen->gvar] = origGvarVal;
+                questTrackerSyncBaseline(-1);
+                devAutotestLog("  handheld_quest_lifecycle PASS (gvar=%d, key=%d)\n", chosen->gvar, pinnedKey);
+            } else if (mode == 6) {
+                // handheld_inv_barter_ergo
+                static bool origLoadouts = false;
+                static bool origLockJunk = false;
+                static bool origCustomWheel = false;
+                static std::string origLockedPids;
+                static std::string origJunkPids;
+                static std::string origLoadoutPresets;
+                if (phase == 0) {
+                    origLoadouts = settings.handheld.loadout_presets_enabled;
+                    origLockJunk = settings.handheld.item_lock_junk;
+                    origCustomWheel = settings.handheld.custom_wheel_slots;
+                    origLockedPids = settings.handheld.locked_item_pids;
+                    origJunkPids = settings.handheld.junk_item_pids;
+                    origLoadoutPresets = settings.handheld.loadout_presets;
+                    settings.handheld.loadout_presets_enabled = true;
+                    settings.handheld.item_lock_junk = true;
+                    settings.handheld.custom_wheel_slots = true;
+                    settings.handheld.locked_item_pids.clear();
+                    settings.handheld.junk_item_pids.clear();
+                    settings.handheld.loadout_presets.clear();
+
+                    Object* knife = nullptr;
+                    Object* spear = nullptr;
+                    if (objectCreateWithProtoId(&knife, ProtoId(4)) == 0 && itemAdd(gDude, knife, 1) == 0) {
+                        _obj_disconnect(knife, nullptr);
+                        inventoryEquipFunc(gDude, knife, HAND_LEFT, false);
+                    }
+                    if (objectCreateWithProtoId(&spear, ProtoId(7)) == 0 && itemAdd(gDude, spear, 1) == 0) {
+                        _obj_disconnect(spear, nullptr);
+                    }
+                    explorationUxSaveLoadoutSlot(0, critterGetArmor(gDude), critterGetItem1(gDude), critterGetItem2(gDude));
+                    if (spear != nullptr) {
+                        inventoryEquipFunc(gDude, spear, HAND_LEFT, false);
+                    }
+                    interfaceUpdateItems(false, INTERFACE_ITEM_ACTION_DEFAULT, INTERFACE_ITEM_ACTION_DEFAULT);
+                } else if (phase == 1) {
+                    HandheldLoadoutSlot s0 = explorationUxGetLoadoutSlot(0);
+                    HandheldLoadoutSlot s1 = explorationUxGetLoadoutSlot(1);
+                    if (s0.leftPid != 4 || s1.leftPid != 7) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo loadout Save Mode corrupted slot 0 (s0.left=%d, s1.left=%d)\n",
+                            s0.leftPid, s1.leftPid);
+                        exit(EXIT_FAILURE);
+                    }
+                    MuiRect rLock, rJunk, rPin;
+                    if (!muiGetWidgetRect("inv.toggle_lock", &rLock)
+                        || !muiGetWidgetRect("inv.toggle_junk", &rJunk)
+                        || !muiGetWidgetRect("inv.pin_wheel", &rPin)
+                        || rLock.w <= 0.0f || rJunk.w <= 0.0f || rPin.w <= 0.0f
+                        || fabsf(rLock.y - rJunk.y) > 0.02f || fabsf(rLock.y - rPin.y) > 0.02f) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo quick action row missing or not aligned\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 2) {
+                    Object* knife1 = objectGetCarriedObjectByProtoId(gDude, ProtoId(4));
+                    if (knife1 == nullptr || !explorationUxIsItemLocked(knife1)) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo failed to lock knife pid 4\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    inventoryEquipFunc(gDude, knife1, HAND_LEFT, false);
+                    Object* knife2 = nullptr;
+                    if (objectCreateWithProtoId(&knife2, ProtoId(4)) == 0 && itemAdd(gDude, knife2, 1) == 0) {
+                        _obj_disconnect(knife2, nullptr);
+                    }
+                    if (handheldAllowedLockedSaleCount(true, 2, 1) != 1 || handheldAllowedLockedSaleCount(true, 1, 1) != 0) {
+                        devAutotestLog("FAIL: handheldAllowedLockedSaleCount invariant failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 3) {
+                    BarterView bv;
+                    if (!barterGetView(&bv) || bv.playerTable == nullptr) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo barter view unavailable\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    int offeredKnives = objectGetCarriedQuantityByProtoId(bv.playerTable, ProtoId(4));
+                    if (offeredKnives != 1) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo expected 1 spare locked knife on table, got %d\n", offeredKnives);
+                        exit(EXIT_FAILURE);
+                    }
+                    // Attempt to offer the remaining equipped locked copy via BarterAction::MoveToTable.
+                    Object* lastKnife = critterGetItem1(bv.dude);
+                    if (lastKnife != nullptr) {
+                        BarterAction blocked;
+                        blocked.type = BarterActionType::MoveToTable;
+                        blocked.playerSide = true;
+                        blocked.item = lastKnife;
+                        barterQueueAction(blocked);
+                    }
+                } else if (phase == 4) {
+                    BarterView bv;
+                    if (!barterGetView(&bv) || bv.playerTable == nullptr) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo barter view lost\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    int offeredKnives = objectGetCarriedQuantityByProtoId(bv.playerTable, ProtoId(4));
+                    if (offeredKnives != 1) {
+                        devAutotestLog("FAIL: handheld_inv_barter_ergo allowed >1 locked knife on table (%d)\n", offeredKnives);
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.loadout_presets_enabled = origLoadouts;
+                    settings.handheld.item_lock_junk = origLockJunk;
+                    settings.handheld.custom_wheel_slots = origCustomWheel;
+                    settings.handheld.locked_item_pids = origLockedPids;
+                    settings.handheld.junk_item_pids = origJunkPids;
+                    settings.handheld.loadout_presets = origLoadoutPresets;
+                    settingsSave();
+                    devAutotestLog("  handheld_inv_barter_ergo PASS (s0.left=4, s1.left=7, offeredKnives=%d)\n", offeredKnives);
+                }
+            } else if (mode == 7) {
+                // handheld_combat_undo_b
+                static bool origAbxySwap = false;
+                static bool origMoveUndo = true;
+                static int sOriginTile = -1;
+                static int sOriginAp = 0;
+                static int sMoveDestTile = -1;
+                static int sPostActionTile = -1;
+                auto sendGamepadTap = [](Uint8 sdlBtn) {
+                    SDL_Event ev;
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONDOWN;
+                    ev.cbutton.which = 0;
+                    ev.cbutton.button = sdlBtn;
+                    ev.cbutton.state = SDL_PRESSED;
+                    gamepadHandleSdlEvent(&ev);
+                    ev.type = SDL_CONTROLLERBUTTONUP;
+                    ev.cbutton.state = SDL_RELEASED;
+                    gamepadHandleSdlEvent(&ev);
+                };
+                if (phase == 0) {
+                    if (!isInCombat() || gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b not in combat\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    origAbxySwap = settings.handheld.abxy_swap;
+                    origMoveUndo = settings.handheld.combat_move_undo;
+                    settings.handheld.abxy_swap = false;
+                    settings.handheld.combat_move_undo = true;
+                    settings.handheld.combat_auto = false;
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_RIGHTSTICK);
+
+                    sOriginTile = gDude->tile;
+                    sOriginAp = gDude->data.critter.combat.ap + _combat_free_move;
+                    sMoveDestTile = -1;
+                    for (int rot = 0; rot < ROTATION_COUNT && sMoveDestTile == -1; rot++) {
+                        int cand = tileGetTileInDirection(sOriginTile, static_cast<Rotation>(rot), 2);
+                        if (tileIsValid(cand) && _obj_blocking_at(gDude, cand, gDude->elevation) == nullptr
+                            && _make_path(gDude, sOriginTile, cand, nullptr, 1) > 0) {
+                            sMoveDestTile = cand;
+                        }
+                    }
+                    if (sMoveDestTile == -1) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b no reachable move tile\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    touchControlsReset();
+                    mapHintsSetAttackTarget(nullptr);
+                    if (playerMoveTo(sMoveDestTile, false) != 0) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b playerMoveTo failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 1) {
+                    int curAp = gDude->data.critter.combat.ap + _combat_free_move;
+                    if (gDude->tile == sOriginTile || curAp >= sOriginAp || !combatTacticsCanUndoMove()) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b pure move did not arm undo (tile=%d/%d, ap=%d/%d, canUndo=%d)\n",
+                            gDude->tile, sOriginTile, curAp, sOriginAp, combatTacticsCanUndoMove() ? 1 : 0);
+                        exit(EXIT_FAILURE);
+                    }
+                    touchControlsReset();
+                    mapHintsSetAttackTarget(nullptr);
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_B);
+                } else if (phase == 2) {
+                    int curAp = gDude->data.critter.combat.ap + _combat_free_move;
+                    if (gDude->tile != sOriginTile || curAp != sOriginAp || combatTacticsCanUndoMove()) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b B did not revert tile/AP (tile=%d/%d, ap=%d/%d)\n",
+                            gDude->tile, sOriginTile, curAp, sOriginAp);
+                        exit(EXIT_FAILURE);
+                    }
+                    // Move again, then perform an action/attack in phase 3.
+                    touchControlsReset();
+                    mapHintsSetAttackTarget(nullptr);
+                    if (playerMoveTo(sMoveDestTile, false) != 0) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b second playerMoveTo failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 3) {
+                    if (!combatTacticsCanUndoMove()) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b second move did not arm undo\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    Object* enemy = devAutotestFindNearestCritter();
+                    if (enemy == nullptr) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b missing enemy for attack\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    combatTacticsAttack(enemy);
+                } else if (phase == 4) {
+                    if (combatTacticsCanUndoMove()) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b attack did not invalidate move undo\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sPostActionTile = gDude->tile;
+                    touchControlsReset();
+                    mapHintsSetAttackTarget(nullptr);
+                    sendGamepadTap(SDL_CONTROLLER_BUTTON_B);
+                } else if (phase == 5) {
+                    if (gDude->tile != sPostActionTile || combatTacticsCanUndoMove()) {
+                        devAutotestLog("FAIL: handheld_combat_undo_b B reverted after attack (tile=%d/%d)\n",
+                            gDude->tile, sPostActionTile);
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.abxy_swap = origAbxySwap;
+                    settings.handheld.combat_move_undo = origMoveUndo;
+                    devAutotestLog("  handheld_combat_undo_b PASS (originTile=%d, postActionTile=%d, originAp=%d)\n",
+                        sOriginTile, sPostActionTile, sOriginAp);
+                }
             }
             break;
         }

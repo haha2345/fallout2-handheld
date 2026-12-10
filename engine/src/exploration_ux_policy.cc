@@ -175,6 +175,16 @@ JunkToggleResult handheldToggleItemJunkLists(int pid, int bottleCapsPid, std::st
     return nowJunk ? JunkToggleResult::Marked : JunkToggleResult::Unmarked;
 }
 
+int handheldAllowedLockedSaleCount(bool isLockedPid, int totalCarried, int equippedCount)
+{
+    int carried = std::max(0, totalCarried);
+    if (!isLockedPid) {
+        return carried;
+    }
+    int protectedCount = std::max(1, equippedCount);
+    return std::max(0, carried - protectedCount);
+}
+
 void handheldParseLoadoutPresets(const std::string& raw, HandheldLoadoutSlot outSlots[3])
 {
     for (int i = 0; i < 3; i++) {

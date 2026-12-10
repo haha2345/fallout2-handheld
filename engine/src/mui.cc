@@ -546,7 +546,7 @@ bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pre
                     SDL_RenderGetClipRect(r, &gFrameFocusedClip);
                 }
             }
-            if (pressed != nullptr && gamepadPressed(GamepadButton::A)) {
+            if (pressed != nullptr && gamepadUiPressed(GamepadButton::A)) {
                 *pressed = true;
             }
             bool gpTap = false;
@@ -955,9 +955,9 @@ float MuiContext::slider(const std::string& id, const MuiRect& rect, float value
         value = minValue + ratio * (maxValue - minValue);
     } else if (isFocused(id) && maxValue > minValue) {
         float step = (maxValue - minValue) * 0.05f;
-        if (muiFocusPollUiButton(MuiFocusAction::LT) || (gamepadPressed(GamepadButton::A) && gamepadRepeatPressed(GamepadButton::DPadLeft))) {
+        if (muiFocusPollUiButton(MuiFocusAction::LT) || (gamepadUiPressed(GamepadButton::A) && gamepadUiRepeatPressed(GamepadButton::DPadLeft))) {
             value = std::clamp(value - step, minValue, maxValue);
-        } else if (muiFocusPollUiButton(MuiFocusAction::RT) || (gamepadPressed(GamepadButton::A) && gamepadRepeatPressed(GamepadButton::DPadRight))) {
+        } else if (muiFocusPollUiButton(MuiFocusAction::RT) || (gamepadUiPressed(GamepadButton::A) && gamepadUiRepeatPressed(GamepadButton::DPadRight))) {
             value = std::clamp(value + step, minValue, maxValue);
         }
     }
@@ -1238,7 +1238,7 @@ void muiRunModal(MuiScreen* screen)
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
-        if (keyCode == KEY_ESCAPE || (gamepadIsActive() && !muiRadialIsOpen() && gamepadJustPressed(GamepadButton::B))) {
+        if (keyCode == KEY_ESCAPE || (gamepadIsActive() && !muiRadialIsOpen() && gamepadUiJustPressed(GamepadButton::B))) {
             gModalLoopHandledBack = true;
             screen->back();
         } else if (keyCode != -1) {
@@ -1355,7 +1355,7 @@ void muiRender(SDL_Renderer* renderer)
     }
 
     bool focusActive = !radialOpen && top != nullptr && top->modal && top->closeTime == 0;
-    if (!gModalLoopHandledBack && gamepadIsActive() && focusActive && gamepadJustPressed(GamepadButton::B)) {
+    if (!gModalLoopHandledBack && gamepadIsActive() && focusActive && gamepadUiJustPressed(GamepadButton::B)) {
         top->back();
     }
     gModalLoopHandledBack = false;

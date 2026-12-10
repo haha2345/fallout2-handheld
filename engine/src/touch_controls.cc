@@ -10,6 +10,8 @@
 #include "art.h"
 #include "color.h"
 #include "combat.h"
+#include "combat_tactics.h"
+#include "content_config.h"
 #include "critter.h"
 #include "dev_autotest.h"
 #include "door_targets.h"
@@ -18,9 +20,11 @@
 #include "game.h"
 #include "game_commands.h"
 #include "game_mouse.h"
+#include "game_sound.h"
 #include "gamepad_input.h"
 #include "hud_layout.h"
 #include "input.h"
+#include "interface.h"
 #include "item.h"
 #include "map.h"
 #include "map_hints.h"
@@ -35,9 +39,12 @@
 #include "animation.h"
 #include "party_member.h"
 #include "player_commands.h"
+#include "proto.h"
 #include "proto_instance.h"
 #include "proto_types.h"
 #include "settings.h"
+#include "skill.h"
+#include "stat.h"
 #include "svga.h"
 #include "tactical_view.h"
 #include "tile.h"
@@ -246,13 +253,20 @@ static float gGamepadCursorWorldX = 0.0f;
 static float gGamepadCursorWorldY = 0.0f;
 static int gGamepadCursorTile = -1;
 static Object* gGamepadSnappedTarget = nullptr;
+static bool gRadialWasOpen = false;
+static unsigned int gRadialOpenTimeMs = 0;
 static bool gRadialStickUsed = false;
+static bool gRadialLatched = false;
+static bool gRadialHoldShoulder = false;
+static GamepadButton gRadialTriggerBtn = GamepadButton::LB;
 static bool gR3PressTracked = false;
 static bool gR3MagnifierActive = false;
 static bool gR3RestoringZoom = false;
 static float gR3SavedZoom = 1.0f;
 static bool gPrevCombatLtDown = false;
 static Object* gLastSyncedCombatTarget = nullptr;
+static int gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+static bool gTargetingConsumedGamepadFrame = false;
 
 static void cancelR3Magnifier(bool immediate)
 {
@@ -419,10 +433,17 @@ void touchControlsReset()
 
     gSteerMoveActive = false;
     gLastSteerTile = -1;
+    gRadialWasOpen = false;
+    gRadialOpenTimeMs = 0;
     gRadialStickUsed = false;
+    gRadialLatched = false;
+    gRadialHoldShoulder = false;
+    muiRadialSetHoldFlickActive(false);
     gGamepadCursorInitialized = false;
     gGamepadCursorTile = -1;
     gGamepadSnappedTarget = nullptr;
+    gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+    gTargetingConsumedGamepadFrame = false;
     cancelR3Magnifier(true);
 
     if (touchControlsIsEnabled()) {
@@ -761,25 +782,23 @@ static void touchControlsHandleTap(int x, int y)
     // The tactical view picks tiles: a critter by the tile it stands on.
     bool tactical = tacticalViewIsShown();
     int mode = gameMouseGetMode();
-    if (mode >= GAME_MOUSE_MODE_USE_CROSSHAIR) {
+    if (!isInCombat() && !tactical && explorationUxTryDisambiguateTap(x, y)) {
+        touchControlsClearSelection();
+        return;
+    }
+    if (touchControlsIsTargetingMode(mode)) {
         touchControlsClearSelection();
         Object* object = playerObjectAt(worldX, worldY, OBJ_TYPE_INVALID, true, gElevation);
         if (tactical) {
             object = touchControlsTacticalPick(worldX, worldY, object);
         }
-        mapHintsSetDestination(-1);
-        mapHintsSetInteraction(object);
-        if (mode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
-            playerUseActiveItemOn(object);
+        if (object == nullptr) {
+            mapHintsSetDestination(-1);
+            mapHintsSetInteraction(nullptr);
             gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
-        } else if (object == nullptr || playerUseSkillOn(gameMouseGetModeSkill(mode), object) != -1) {
-            gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+        } else {
+            touchControlsApplyActiveTargetingOn(object);
         }
-        return;
-    }
-
-    if (!isInCombat() && !tactical && explorationUxTryDisambiguateTap(x, y)) {
-        touchControlsClearSelection();
         return;
     }
 
@@ -1727,12 +1746,16 @@ namespace {
         return touchControlsDistanceToRect(sx, sy, screenRect);
     }
 
-    Object* findMagnetTargetNearScreen(int sx, int sy, float maxRadiusPx, bool combatMode)
+    Object* findMagnetTargetNearScreen(int sx, int sy, float maxRadiusPx, bool combatMode, int mouseMode = GAME_MOUSE_MODE_INVALID)
     {
+        bool targeting = touchControlsIsTargetingMode(mouseMode);
         Object* best = nullptr;
         float bestDist = maxRadiusPx;
         for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
-            if (!isGamepadInteractableObject(obj, combatMode)) {
+            bool ok = targeting
+                ? touchControlsIsSkillTargetable(obj, mouseMode)
+                : isGamepadInteractableObject(obj, combatMode);
+            if (!ok) {
                 continue;
             }
             float d = screenDistanceToObject(sx, sy, obj);
@@ -1752,6 +1775,346 @@ namespace {
             }
         }
         return best;
+    }
+
+    void snapCursorToObject(Object* obj)
+    {
+        if (obj == nullptr) {
+            return;
+        }
+        Rect worldRect;
+        objectGetRect(obj, &worldRect);
+        gGamepadCursorWorldX = (worldRect.left + worldRect.right) * 0.5f;
+        gGamepadCursorWorldY = (worldRect.top + worldRect.bottom) * 0.5f;
+        gGamepadCursorTile = tileIsValid(obj->tile)
+            ? obj->tile
+            : tileFromScreenXY(static_cast<int>(lroundf(gGamepadCursorWorldX)), static_cast<int>(lroundf(gGamepadCursorWorldY)));
+        gGamepadCursorInitialized = true;
+        gGamepadSnappedTarget = obj;
+    }
+
+    std::u32string activeTargetingActionLabel(int mouseMode)
+    {
+        if (mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
+            Object* item = nullptr;
+            if (interfaceGetActiveItem(&item) != -1 && item != nullptr) {
+                const char* itemName = itemGetName(item);
+                if (itemName != nullptr && itemName[0] != '\0') {
+                    return muiDecodeGameText(itemName);
+                }
+            }
+            return muiDecodeGameText(muiText(1324, "Use Item"));
+        }
+        if (mouseMode >= FIRST_GAME_MOUSE_MODE_SKILL && mouseMode < GAME_MOUSE_MODE_COUNT) {
+            Skill skill = gameMouseGetModeSkill(mouseMode);
+            if (skill != SKILL_INVALID) {
+                const char* skName = skillGetName(skill);
+                if (skName != nullptr && skName[0] != '\0') {
+                    return muiDecodeGameText(skName);
+                }
+            }
+        }
+        return std::u32string();
+    }
+
+    void panCameraToKeepObjectVisible(Object* obj)
+    {
+        if (obj == nullptr || !touchControlsViewMayMove()) {
+            return;
+        }
+        int sx = 0;
+        int sy = 0;
+        if (!getObjectScreenAnchor(obj, &sx, &sy)) {
+            return;
+        }
+        int screenW = screenGetWidth();
+        int screenH = screenGetVisibleHeight();
+        int margin = static_cast<int>(lroundf(44.0f * hudGetPixelsPerDp()));
+        float panX = 0.0f;
+        float panY = 0.0f;
+        if (sx < margin) {
+            panX = static_cast<float>(margin - sx);
+        } else if (sx > screenW - margin) {
+            panX = static_cast<float>((screenW - margin) - sx);
+        }
+        if (sy < margin) {
+            panY = static_cast<float>(margin - sy);
+        } else if (sy > screenH - margin) {
+            panY = static_cast<float>((screenH - margin) - sy);
+        }
+        if (panX != 0.0f || panY != 0.0f) {
+            worldViewPanBy(panX, panY);
+        }
+    }
+
+    Object* findInitialSkillTarget(int mouseMode)
+    {
+        if (gDude == nullptr || !tileIsValid(gDude->tile)) {
+            return nullptr;
+        }
+
+        auto isHealingItem = [](Object* item) -> bool {
+            if (item == nullptr) {
+                return false;
+            }
+            if (itemGetType(item) == ITEM_TYPE_DRUG) {
+                return true;
+            }
+            ProtoId pid = ProtoId(item);
+            return pid == ItemProtoTypeId::FirstAidKit
+                || pid == ItemProtoTypeId::DoctorsBag
+                || pid == ItemProtoTypeId::FieldMedicsFirstAidKit
+                || pid == ItemProtoTypeId::ParamedicsBag;
+        };
+
+        bool isHealMode = (mouseMode == GAME_MOUSE_MODE_USE_FIRST_AID || mouseMode == GAME_MOUSE_MODE_USE_DOCTOR);
+        if (!isHealMode && mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
+            Object* activeItem = nullptr;
+            if (interfaceGetActiveItem(&activeItem) != -1 && isHealingItem(activeItem)) {
+                isHealMode = true;
+            }
+        }
+
+        if (isHealMode) {
+            auto isInjuredOrCrippled = [](Object* c) {
+                if (c == nullptr || critterIsDead(c)) {
+                    return false;
+                }
+                int hp = critterGetHitPoints(c);
+                int maxHp = critterGetStat(c, STAT_MAXIMUM_HIT_POINTS);
+                if (hp < maxHp) {
+                    return true;
+                }
+                int dmg = c->data.critter.combat.results;
+                return (dmg & (DAM_CRIP | DAM_BLIND)) != DAM_NONE;
+            };
+
+            if (touchControlsIsSkillTargetable(gDude, mouseMode) && isInjuredOrCrippled(gDude)) {
+                return gDude;
+            }
+
+            Object* bestParty = nullptr;
+            int bestMissingHp = 0;
+            for (Object* member : get_all_party_members_objects(false)) {
+                if (member == nullptr || member == gDude || !touchControlsIsSkillTargetable(member, mouseMode)) {
+                    continue;
+                }
+                if (tileDistanceBetween(gDude->tile, member->tile) > 12) {
+                    continue;
+                }
+                if (isInjuredOrCrippled(member)) {
+                    int missing = std::max(1, critterGetStat(member, STAT_MAXIMUM_HIT_POINTS) - critterGetHitPoints(member));
+                    if (bestParty == nullptr || missing > bestMissingHp) {
+                        bestParty = member;
+                        bestMissingHp = missing;
+                    }
+                }
+            }
+            if (bestParty != nullptr) {
+                return bestParty;
+            }
+            if (touchControlsIsSkillTargetable(gDude, mouseMode)) {
+                return gDude;
+            }
+        }
+
+        Object* currentPref = gGamepadSnappedTarget != nullptr ? gGamepadSnappedTarget : explorationUxGetAdsorbedTarget();
+
+        if (mouseMode == GAME_MOUSE_MODE_USE_STEAL) {
+            constexpr int kStealNpcMaxHexes = 6;
+            auto isNonHostileLivingNpc = [](Object* obj) -> bool {
+                return obj != nullptr
+                    && obj != gDude
+                    && FrmId(obj).objectType() == OBJ_TYPE_CRITTER
+                    && !critterIsDead(obj)
+                    && !combatTacticsIsEnemy(obj);
+            };
+            if (currentPref != nullptr
+                && touchControlsObjectExists(currentPref)
+                && touchControlsIsSkillTargetable(currentPref, mouseMode)
+                && isNonHostileLivingNpc(currentPref)
+                && tileDistanceBetween(gDude->tile, currentPref->tile) <= kStealNpcMaxHexes) {
+                return currentPref;
+            }
+
+            Object* bestNpc = nullptr;
+            int bestNpcDist = kStealNpcMaxHexes + 1;
+            Object* bestFallback = nullptr;
+            int bestFallbackScore = 1000000;
+            for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+                if (!touchControlsIsSkillTargetable(obj, mouseMode)) {
+                    continue;
+                }
+                int dist = tileDistanceBetween(gDude->tile, obj->tile);
+                if (isNonHostileLivingNpc(obj) && dist <= kStealNpcMaxHexes) {
+                    if (bestNpc == nullptr || dist < bestNpcDist) {
+                        bestNpc = obj;
+                        bestNpcDist = dist;
+                    }
+                    continue;
+                }
+                if (dist <= 8) {
+                    int score = dist * 10;
+                    if (obj == currentPref) {
+                        score -= 25;
+                    }
+                    if (FrmId(obj).objectType() == OBJ_TYPE_CRITTER && combatTacticsIsEnemy(obj)) {
+                        score += 200;
+                    }
+                    if (score < bestFallbackScore) {
+                        bestFallbackScore = score;
+                        bestFallback = obj;
+                    }
+                }
+            }
+            if (bestNpc != nullptr) {
+                return bestNpc;
+            }
+            if (bestFallback != nullptr) {
+                return bestFallback;
+            }
+            return (currentPref != nullptr && touchControlsObjectExists(currentPref) && touchControlsIsSkillTargetable(currentPref, mouseMode))
+                ? currentPref
+                : nullptr;
+        }
+
+        if (currentPref != nullptr
+            && currentPref != gDude
+            && touchControlsObjectExists(currentPref)
+            && touchControlsIsSkillTargetable(currentPref, mouseMode)) {
+            if (mouseMode != GAME_MOUSE_MODE_USE_LOCKPICK || objectIsLocked(currentPref)) {
+                return currentPref;
+            }
+        }
+
+        constexpr int kTargetSearchMaxHexes = 8;
+        Object* best = nullptr;
+        int bestScore = 1000000;
+        for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+            if (obj == gDude || !touchControlsIsSkillTargetable(obj, mouseMode)) {
+                continue;
+            }
+            int dist = tileDistanceBetween(gDude->tile, obj->tile);
+            if (dist > kTargetSearchMaxHexes) {
+                continue;
+            }
+            int score = dist * 10;
+            if (obj == currentPref) {
+                score -= 25;
+            }
+            ObjectType objType = FrmId(obj).objectType();
+            if (mouseMode == GAME_MOUSE_MODE_USE_LOCKPICK && objectIsLocked(obj)) {
+                score -= 80;
+            } else if (mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR
+                && (objType == OBJ_TYPE_SCENERY
+                    || (objType == OBJ_TYPE_ITEM && itemGetType(obj) == ITEM_TYPE_CONTAINER)
+                    || objType == OBJ_TYPE_WALL
+                    || objType == OBJ_TYPE_MISC)) {
+                score -= 20;
+            }
+            if (score < bestScore) {
+                bestScore = score;
+                best = obj;
+            }
+        }
+        if (best != nullptr) {
+            return best;
+        }
+        return (currentPref != nullptr
+                && currentPref != gDude
+                && touchControlsObjectExists(currentPref)
+                && touchControlsIsSkillTargetable(currentPref, mouseMode))
+            ? currentPref
+            : nullptr;
+    }
+
+    void cycleGamepadSkillTarget(int dir, int mouseMode)
+    {
+        if (gDude == nullptr || !tileIsValid(gDude->tile)) {
+            return;
+        }
+
+        struct Candidate {
+            Object* obj;
+            int sx;
+            int sy;
+            int dist;
+        };
+
+        int screenW = screenGetWidth();
+        int screenH = screenGetVisibleHeight();
+        std::vector<Candidate> list;
+        for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+            if (!touchControlsIsSkillTargetable(obj, mouseMode)) {
+                continue;
+            }
+            int sx = 0;
+            int sy = 0;
+            if (!getObjectScreenAnchor(obj, &sx, &sy)) {
+                continue;
+            }
+            int dist = tileDistanceBetween(gDude->tile, obj->tile);
+            bool onScreen = (sx >= -24 && sx <= screenW + 24 && sy >= -24 && sy <= screenH + 24);
+            if (!onScreen && dist > 14) {
+                continue;
+            }
+            list.push_back({ obj, sx, sy, dist });
+        }
+
+        if (list.empty()) {
+            soundPlayFile("iisxxxx1");
+            explorationUxShowWorldFeedback(gDude, gDude->tile, WorldFeedbackKind::Info, 1308, "Target");
+            return;
+        }
+
+        std::sort(list.begin(), list.end(), [](const Candidate& a, const Candidate& b) {
+            if (a.sx != b.sx) {
+                return a.sx < b.sx;
+            }
+            if (a.sy != b.sy) {
+                return a.sy < b.sy;
+            }
+            if (a.dist != b.dist) {
+                return a.dist < b.dist;
+            }
+            return a.obj < b.obj;
+        });
+
+        int count = static_cast<int>(list.size());
+        int currentIndex = -1;
+        for (int i = 0; i < count; i++) {
+            if (list[i].obj == gGamepadSnappedTarget) {
+                currentIndex = i;
+                break;
+            }
+        }
+
+        int nextIndex = 0;
+        if (currentIndex >= 0) {
+            int step = dir >= 0 ? 1 : -1;
+            nextIndex = (currentIndex + step + count) % count;
+        } else {
+            int curSx = screenW / 2;
+            int curSy = screenH / 2;
+            if (gGamepadCursorInitialized) {
+                worldViewWorldToScreen(static_cast<int>(lroundf(gGamepadCursorWorldX)), static_cast<int>(lroundf(gGamepadCursorWorldY)), &curSx, &curSy);
+            }
+            float bestDistSq = 1e18f;
+            for (int i = 0; i < count; i++) {
+                float dx = static_cast<float>(list[i].sx - curSx);
+                float dy = static_cast<float>(list[i].sy - curSy);
+                float d2 = dx * dx + dy * dy;
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2;
+                    nextIndex = i;
+                }
+            }
+        }
+
+        Object* chosen = list[nextIndex].obj;
+        snapCursorToObject(chosen);
+        panCameraToKeepObjectVisible(chosen);
+        muiSkinPlayButtonSound(false);
     }
 
     void resetCursorToDude()
@@ -1917,7 +2280,7 @@ bool GamepadCursorScreen::isActive()
     if (gRadialMenu.open || muiRadialIsOpen()) {
         return false;
     }
-    return isInCombat() || settings.handheld.steer_mode == 1 || gGamepadSnappedTarget != nullptr;
+    return isInCombat() || settings.handheld.steer_mode == 1 || gGamepadSnappedTarget != nullptr || touchControlsIsTargetingMode(gameMouseGetMode());
 }
 
 void GamepadCursorScreen::build(MuiContext& ui)
@@ -1926,8 +2289,10 @@ void GamepadCursorScreen::build(MuiContext& ui)
         return;
     }
 
+    int mouseMode = gameMouseGetMode();
+    bool targetingMode = touchControlsIsTargetingMode(mouseMode);
     float scale = ui.screenRect().w / std::max(screenGetWidth(), 1);
-    MuiColor reticleColor = kSkinFocusGold;
+    MuiColor reticleColor = targetingMode ? kSkinCrtGreenBright : kSkinFocusGold;
 
     if (gGamepadSnappedTarget != nullptr && touchControlsObjectExists(gGamepadSnappedTarget)) {
         MuiRect targetRect;
@@ -1938,7 +2303,15 @@ void GamepadCursorScreen::build(MuiContext& ui)
             const char* rawName = objectGetName(gGamepadSnappedTarget);
             std::u32string name = rawName != nullptr ? muiDecodeGameText(rawName) : std::u32string();
             std::u32string badge = gamepadHintLabel(GamepadHintButton::A);
-            if (!name.empty()) {
+            if (targetingMode) {
+                std::u32string actLabel = activeTargetingActionLabel(mouseMode);
+                if (!actLabel.empty()) {
+                    badge += U" " + actLabel;
+                }
+                if (!name.empty()) {
+                    badge += U": " + name;
+                }
+            } else if (!name.empty()) {
                 badge += U" ";
                 badge += name;
             }
@@ -1953,13 +2326,13 @@ void GamepadCursorScreen::build(MuiContext& ui)
             }
             MuiRect pill = { bx, by, w, h };
             muiFillRoundRect(pill, ui.dp(4.0f), kSkinCrtBg.withAlpha(225));
-            muiStrokeRoundRect(pill, ui.dp(4.0f), ui.dp(1.2f), kSkinFocusGold);
-            muiDrawTextAligned(badge, pill, fontSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            muiStrokeRoundRect(pill, ui.dp(4.0f), ui.dp(1.2f), targetingMode ? kSkinCrtGreenBright : kSkinFocusGold);
+            muiDrawTextAligned(badge, pill, fontSize, targetingMode ? kSkinCrtGreenBright : kSkinAmber, MuiAlign::Center, MuiAlign::Center);
         }
         return;
     }
 
-    if (gGamepadCursorInitialized && (settings.handheld.steer_mode == 1 || isInCombat())) {
+    if (gGamepadCursorInitialized && (settings.handheld.steer_mode == 1 || isInCombat() || targetingMode)) {
         int sx = 0;
         int sy = 0;
         worldViewWorldToScreen(static_cast<int>(lroundf(gGamepadCursorWorldX)), static_cast<int>(lroundf(gGamepadCursorWorldY)), &sx, &sy);
@@ -1978,6 +2351,7 @@ void GamepadCursorScreen::build(MuiContext& ui)
 
 static void touchControlsProcessGamepad(unsigned int nowMs)
 {
+    gTargetingConsumedGamepadFrame = false;
     float dtSec = gGamepadLastTickMs != 0 && nowMs >= gGamepadLastTickMs
         ? std::clamp(static_cast<float>(nowMs - gGamepadLastTickMs) / 1000.0f, 0.0f, 0.05f)
         : 0.016f;
@@ -1987,9 +2361,15 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         cancelR3Magnifier(true);
         gPrevCombatLtDown = false;
         gLastSyncedCombatTarget = nullptr;
+        gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
         gSteerMoveActive = false;
         gLastSteerTile = -1;
+        gRadialWasOpen = false;
+        gRadialOpenTimeMs = 0;
         gRadialStickUsed = false;
+        gRadialLatched = false;
+        gRadialHoldShoulder = false;
+        muiRadialSetHoldFlickActive(false);
         return;
     }
 
@@ -1999,29 +2379,81 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         gGamepadCursorScreenPushed = true;
     }
 
-    // 1. If a modern radial wheel (`mui_radial`) is open, route stick/D-Pad/confirm/close to it.
+    // 1. If a modern radial wheel (`mui_radial`) is open, route stick/D-Pad/Hold-Flick/Tap-Pick to it.
     if (muiRadialIsOpen()) {
+        if (!gRadialWasOpen) {
+            gRadialWasOpen = true;
+            gRadialOpenTimeMs = nowMs;
+            gRadialStickUsed = false;
+            if (gamepadPressed(GamepadButton::LB)) {
+                gRadialHoldShoulder = true;
+                gRadialTriggerBtn = GamepadButton::LB;
+                gRadialLatched = false;
+            } else if (gamepadPressed(GamepadButton::RB)) {
+                gRadialHoldShoulder = true;
+                gRadialTriggerBtn = GamepadButton::RB;
+                gRadialLatched = false;
+            } else {
+                gRadialHoldShoulder = false;
+                gRadialLatched = true;
+            }
+        }
+
         float lx = 0.0f;
         float ly = 0.0f;
         getMoveInputVector(&lx, &ly, nullptr);
-        if (hypotf(lx, ly) >= 0.30f) {
+        if (hypotf(lx, ly) >= 0.35f) {
             gRadialStickUsed = true;
         }
         muiRadialSetStick(lx, ly);
 
+        bool holdFlickNow = !gRadialLatched && gRadialHoldShoulder && gamepadPressed(gRadialTriggerBtn);
+        muiRadialSetHoldFlickActive(holdFlickNow);
+
+        if (gRadialHoldShoulder && !gRadialLatched && (gamepadJustReleased(gRadialTriggerBtn) || !gamepadPressed(gRadialTriggerBtn))) {
+            gRadialHoldShoulder = false;
+            muiRadialSetHoldFlickActive(false);
+            unsigned int heldMs = nowMs >= gRadialOpenTimeMs ? (nowMs - gRadialOpenTimeMs) : 0u;
+            if (gRadialStickUsed) {
+                gRadialStickUsed = false;
+                gRadialWasOpen = false;
+                gTargetingConsumedGamepadFrame = true;
+                muiRadialConfirmSelected();
+                return;
+            }
+            if (heldMs < 220u) {
+                gRadialLatched = true;
+            } else {
+                gRadialWasOpen = false;
+                gTargetingConsumedGamepadFrame = true;
+                muiRadialClose();
+                return;
+            }
+        }
+
         if (gamepadJustPressed(GamepadButton::A)) {
             gRadialStickUsed = false;
-            muiRadialConfirmSelected();
-        } else if (gRadialStickUsed && (gamepadJustReleased(GamepadButton::LB) || gamepadJustReleased(GamepadButton::RB))) {
-            gRadialStickUsed = false;
+            gRadialHoldShoulder = false;
+            gRadialLatched = false;
+            gRadialWasOpen = false;
+            muiRadialSetHoldFlickActive(false);
+            gTargetingConsumedGamepadFrame = true;
             muiRadialConfirmSelected();
         } else if (gamepadJustPressed(GamepadButton::B)) {
             gRadialStickUsed = false;
+            gRadialHoldShoulder = false;
+            gRadialLatched = false;
+            gRadialWasOpen = false;
+            muiRadialSetHoldFlickActive(false);
+            gTargetingConsumedGamepadFrame = true;
             muiRadialClose();
         }
         return;
     }
+    gRadialWasOpen = false;
     gRadialStickUsed = false;
+    gRadialLatched = false;
+    gRadialHoldShoulder = false;
 
     // 2. If the touch action radial menu (`gRadialMenu`) is open, route stick/D-Pad/confirm/close to it.
     if (gRadialMenu.open) {
@@ -2049,10 +2481,12 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         }
         if (gamepadJustPressed(GamepadButton::A)) {
             int idx = gRadialMenu.highlightedItem != -1 ? gRadialMenu.highlightedItem : 0;
+            gTargetingConsumedGamepadFrame = true;
             if (idx >= 0 && idx < gRadialMenu.itemsLength) {
                 radialMenuSelect(idx);
             }
         } else if (gamepadJustPressed(GamepadButton::B)) {
+            gTargetingConsumedGamepadFrame = true;
             radialMenuClose();
         }
         return;
@@ -2067,15 +2501,48 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         return;
     }
 
-    // Validate previously snapped target.
-    if (gGamepadSnappedTarget != nullptr) {
-        if (!touchControlsObjectExists(gGamepadSnappedTarget) || !isGamepadInteractableObject(gGamepadSnappedTarget, isInCombat())) {
+    int mouseMode = gameMouseGetMode();
+    bool targetingMode = touchControlsIsTargetingMode(mouseMode);
+    bool combatMode = isInCombat();
+
+    // Enter / exit transitions for Temporary Skill & Item Targeting Cursor (REQ-ERG-01).
+    if (targetingMode) {
+        if (gLastTargetingMouseMode != mouseMode) {
+            gLastTargetingMouseMode = mouseMode;
+            gSteerMoveActive = false;
+            gLastSteerTile = -1;
+            touchControlsClearSelection();
+            if (!combatMode && gDude != nullptr && animationIsBusy(gDude) != 0) {
+                reg_anim_clear(gDude);
+                mapHintsSetDestination(-1);
+            }
+            Object* initialTarget = findInitialSkillTarget(mouseMode);
+            if (initialTarget != nullptr) {
+                snapCursorToObject(initialTarget);
+                panCameraToKeepObjectVisible(initialTarget);
+            } else {
+                gGamepadSnappedTarget = nullptr;
+                resetCursorToDude();
+            }
+        }
+    } else if (gLastTargetingMouseMode != GAME_MOUSE_MODE_INVALID) {
+        gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+        if (!combatMode && settings.handheld.steer_mode == 0) {
             gGamepadSnappedTarget = nullptr;
         }
     }
 
-    bool combatMode = isInCombat();
-    if (combatMode) {
+    // Validate previously snapped target.
+    if (gGamepadSnappedTarget != nullptr) {
+        bool validTarget = targetingMode
+            ? touchControlsIsSkillTargetable(gGamepadSnappedTarget, mouseMode)
+            : isGamepadInteractableObject(gGamepadSnappedTarget, combatMode);
+        if (!touchControlsObjectExists(gGamepadSnappedTarget) || !validTarget) {
+            gGamepadSnappedTarget = nullptr;
+        }
+    }
+
+    if (combatMode && !targetingMode) {
         Object* hinted = mapHintsGetAttackTarget();
         if (hinted != gLastSyncedCombatTarget) {
             gLastSyncedCombatTarget = hinted;
@@ -2168,7 +2635,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         return;
     }
 
-    if (combatMode) {
+    if (combatMode && !targetingMode) {
         bool ltDown = gamepadLeftTrigger() >= 0.55f;
         if (ltDown && !gPrevCombatLtDown) {
             gameCommandPost(GameCommandType::SwapHands);
@@ -2191,7 +2658,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
     }
 
     // L3 switches Direct/Cursor steer in exploration, or cycles enemy combat speed in combat.
-    if (gamepadJustPressed(GamepadButton::L3)) {
+    if (!targetingMode && gamepadJustPressed(GamepadButton::L3)) {
         if (!combatMode) {
             settings.handheld.steer_mode = settings.handheld.steer_mode == 0 ? 1 : 0;
             gSteerMoveActive = false;
@@ -2250,23 +2717,46 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         sYHoldPulseFired = false;
     }
 
-    // LB / RB open System / Tactics radial wheels in exploration.
-    if (!combatMode) {
+    // In skill/item targeting mode, D-Pad directions & LB/RB deterministically cycle valid candidate targets.
+    if (targetingMode) {
+        if (gamepadJustPressed(GamepadButton::DPadLeft) || gamepadJustPressed(GamepadButton::DPadUp) || gamepadJustPressed(GamepadButton::LB)) {
+            gTargetingConsumedGamepadFrame = true;
+            cycleGamepadSkillTarget(-1, mouseMode);
+        } else if (gamepadJustPressed(GamepadButton::DPadRight) || gamepadJustPressed(GamepadButton::DPadDown) || gamepadJustPressed(GamepadButton::RB)) {
+            gTargetingConsumedGamepadFrame = true;
+            cycleGamepadSkillTarget(1, mouseMode);
+        }
+    }
+
+    // LB / RB open System / Tactics radial wheels in normal exploration.
+    if (!combatMode && !targetingMode) {
         if (gamepadJustPressed(GamepadButton::LB)) {
+            gRadialWasOpen = true;
+            gRadialOpenTimeMs = nowMs;
             gRadialStickUsed = false;
+            gRadialLatched = false;
+            gRadialHoldShoulder = true;
+            gRadialTriggerBtn = GamepadButton::LB;
             touchHudOpenSystemRadial();
+            muiRadialSetHoldFlickActive(true);
             return;
         }
         if (gamepadJustPressed(GamepadButton::RB)) {
+            gRadialWasOpen = true;
+            gRadialOpenTimeMs = nowMs;
             gRadialStickUsed = false;
+            gRadialLatched = false;
+            gRadialHoldShoulder = true;
+            gRadialTriggerBtn = GamepadButton::RB;
             touchHudOpenTacticalRadial();
+            muiRadialSetHoldFlickActive(true);
             return;
         }
     }
 
     // Mode A Exploration D-Pad Left/Right cycles adsorbed interactable targets (REQ-6.4).
     bool suppressHorizontalDpad = false;
-    if (!combatMode && settings.handheld.steer_mode == 0 && explorationUxGetAdsorbedTarget() != nullptr) {
+    if (!combatMode && !targetingMode && settings.handheld.steer_mode == 0 && explorationUxGetAdsorbedTarget() != nullptr) {
         if (gamepadJustPressed(GamepadButton::DPadLeft)) {
             explorationUxCycleAdsorbedTarget(-1);
             suppressHorizontalDpad = true;
@@ -2281,17 +2771,26 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
     float lx = 0.0f;
     float ly = 0.0f;
     bool fromDpad = false;
-    getMoveInputVector(&lx, &ly, &fromDpad);
-    if (suppressHorizontalDpad && fromDpad) {
-        lx = 0.0f;
-        if (fabsf(ly) < 0.25f) {
+    if (targetingMode) {
+        // Analog left stick moves the free aiming reticle; D-Pad is reserved for target cycling.
+        gamepadLeftStick(&lx, &ly);
+        if (hypotf(lx, ly) < kGamepadDirectThreshold) {
+            lx = 0.0f;
             ly = 0.0f;
+        }
+    } else {
+        getMoveInputVector(&lx, &ly, &fromDpad);
+        if (suppressHorizontalDpad && fromDpad) {
+            lx = 0.0f;
+            if (fabsf(ly) < 0.25f) {
+                ly = 0.0f;
+            }
         }
     }
     float stickMag = hypotf(lx, ly);
 
-    // 6. Dual-Mode Explorer & Combat Cursor.
-    if (!combatMode && settings.handheld.steer_mode == 0) {
+    // 6. Dual-Mode Explorer & Combat / Skill-Targeting Cursor.
+    if (!combatMode && !targetingMode && settings.handheld.steer_mode == 0) {
         // Mode A: Smooth Step-Chain Direct Mode.
         if (stickMag >= kGamepadDirectThreshold) {
             if (gPendingAction != TOUCH_ACTION_NONE) {
@@ -2377,11 +2876,11 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
             }
 
             float magnetPx = kGamepadMagnetRadiusDp * hudGetPixelsPerDp();
-            gGamepadSnappedTarget = findMagnetTargetNearScreen(sx, sy, magnetPx, combatMode);
+            gGamepadSnappedTarget = findMagnetTargetNearScreen(sx, sy, magnetPx, combatMode, mouseMode);
             int newTile = tileFromScreenXY(static_cast<int>(lroundf(gGamepadCursorWorldX)), static_cast<int>(lroundf(gGamepadCursorWorldY)));
             gGamepadCursorTile = newTile;
 
-            if (combatMode) {
+            if (combatMode && !targetingMode) {
                 if (gGamepadSnappedTarget != nullptr) {
                     Object* targetPtr = nullptr;
                     TouchAction action = touchControlsGetActionFor(gGamepadSnappedTarget, &targetPtr);
@@ -2404,6 +2903,53 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
 
     // 7. Action buttons (A / B / X).
     if (gamepadJustPressed(GamepadButton::B)) {
+        if (targetingMode) {
+            gTargetingConsumedGamepadFrame = true;
+            muiSkinPlayButtonSound(false);
+            gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+            mapHintsSetInteraction(nullptr);
+            touchControlsClearSelection();
+            gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+            if (!combatMode && settings.handheld.steer_mode == 0) {
+                gGamepadSnappedTarget = nullptr;
+            }
+            return;
+        }
+        if (combatMode && !settings.handheld.combat_auto) {
+            bool hasPendingTarget = (gGamepadSnappedTarget != nullptr
+                || mapHintsGetAttackTarget() != nullptr
+                || gPendingAction == TOUCH_ACTION_ATTACK
+                || gPendingAction == TOUCH_ACTION_USE);
+            HitMode curHm = HIT_MODE_INVALID;
+            bool isAiming = false;
+            if (interfaceGetCurrentHitMode(&curHm, &isAiming) == -1) {
+                isAiming = false;
+            }
+            bool isBusyWalking = (animationIsBusy(gDude) != 0 || combatTacticsIsApproaching());
+            if (hasPendingTarget || isAiming || isBusyWalking) {
+                gTargetingConsumedGamepadFrame = true;
+                gGamepadSnappedTarget = nullptr;
+                touchControlsClearSelection();
+                if (gameMouseGetMode() == GAME_MOUSE_MODE_CROSSHAIR || gameMouseGetMode() == GAME_MOUSE_MODE_ARROW) {
+                    gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+                }
+                if (isAiming) {
+                    InterfaceItemAction curAct = interfaceGetCurrentItemAction();
+                    interfaceSetCurrentItemAction(curAct == INTERFACE_ITEM_ACTION_SECONDARY_AIMING
+                            ? INTERFACE_ITEM_ACTION_SECONDARY
+                            : INTERFACE_ITEM_ACTION_PRIMARY);
+                }
+                if (combatTacticsIsApproaching()) {
+                    combatTacticsCancel();
+                }
+                if (animationIsBusy(gDude) != 0) {
+                    reg_anim_clear(gDude);
+                    mapHintsSetDestination(-1);
+                }
+                muiSkinPlayButtonSound(false);
+                return;
+            }
+        }
         gGamepadSnappedTarget = nullptr;
         touchControlsClearSelection();
         if (animationIsBusy(gDude) != 0) {
@@ -2412,6 +2958,44 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         }
         gSteerMoveActive = false;
         gLastSteerTile = -1;
+        return;
+    }
+
+    if (targetingMode) {
+        if (gamepadJustPressed(GamepadButton::X)) {
+            gTargetingConsumedGamepadFrame = true;
+            return;
+        }
+        if (gamepadJustPressed(GamepadButton::A)) {
+            gTargetingConsumedGamepadFrame = true;
+            Object* target = gGamepadSnappedTarget;
+            if (target == nullptr && gGamepadCursorInitialized) {
+                int wx = static_cast<int>(lroundf(gGamepadCursorWorldX));
+                int wy = static_cast<int>(lroundf(gGamepadCursorWorldY));
+                target = playerObjectAt(wx, wy, OBJ_TYPE_INVALID, true, gElevation);
+                if (tacticalViewIsShown()) {
+                    target = touchControlsTacticalPick(wx, wy, target);
+                }
+            }
+            if (target == nullptr || !touchControlsObjectExists(target)) {
+                int fbTile = tileIsValid(gGamepadCursorTile) ? gGamepadCursorTile : gDude->tile;
+                soundPlayFile("iisxxxx1");
+                explorationUxShowWorldFeedback(gDude, fbTile, WorldFeedbackKind::Info, 1308, "Target");
+                return;
+            }
+            touchControlsApplyActiveTargetingOn(target);
+            if (!touchControlsIsTargetingMode(gameMouseGetMode())) {
+                gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+                if (!combatMode && settings.handheld.steer_mode == 0) {
+                    gGamepadSnappedTarget = nullptr;
+                }
+            }
+            return;
+        }
+        return;
+    }
+
+    if (!combatMode && explorationUxTryTriggerLockAssist()) {
         return;
     }
 
@@ -2500,6 +3084,206 @@ bool touchControlsGetGamepadCursor(int* outTile, Object** outTarget)
         *outTarget = gGamepadSnappedTarget;
     }
     return gGamepadCursorInitialized || gGamepadSnappedTarget != nullptr;
+}
+
+bool touchControlsIsTargetingMode(int mode)
+{
+    return mode >= GAME_MOUSE_MODE_USE_CROSSHAIR && mode < GAME_MOUSE_MODE_COUNT;
+}
+
+bool touchControlsIsSkillTargetable(Object* obj, int mouseMode)
+{
+    if (!touchControlsIsTargetingMode(mouseMode) || obj == nullptr) {
+        return false;
+    }
+    if (obj == gEgg
+        || obj == gGameMouseBouncingCursor
+        || obj == gGameMouseHexCursor
+        || obj == gGameMouseLandingMarker) {
+        return false;
+    }
+    if (obj->elevation != gElevation || (obj->flags & OBJECT_HIDDEN) != 0 || !tileIsValid(obj->tile)) {
+        return false;
+    }
+    if ((obj->flags & OBJECT_NO_SAVE) != 0 && obj != gDude) {
+        return false;
+    }
+
+    auto isDoorScenery = [](Object* target) -> bool {
+        if (target == nullptr || ProtoId(target).objectType() != OBJ_TYPE_SCENERY) {
+            return false;
+        }
+        Proto* proto = nullptr;
+        return protoGetProto(ProtoId(target), &proto) != -1 && proto != nullptr && proto->scenery.type == SCENERY_TYPE_DOOR;
+    };
+
+    ObjectType type = FrmId(obj).objectType();
+    if (type == OBJ_TYPE_MISC && isExitGridProtoId(obj)) {
+        return false;
+    }
+
+    switch (mouseMode) {
+    case GAME_MOUSE_MODE_USE_FIRST_AID:
+    case GAME_MOUSE_MODE_USE_DOCTOR:
+        return type == OBJ_TYPE_CRITTER && !critterIsDead(obj);
+
+    case GAME_MOUSE_MODE_USE_LOCKPICK:
+        if (type == OBJ_TYPE_ITEM) {
+            return itemGetType(obj) == ITEM_TYPE_CONTAINER || obj->sid != -1;
+        }
+        if (type == OBJ_TYPE_SCENERY) {
+            return _obj_action_can_use(obj) || obj->sid != -1 || isDoorScenery(obj);
+        }
+        return false;
+
+    case GAME_MOUSE_MODE_USE_STEAL:
+        if (obj == gDude) {
+            return false;
+        }
+        if (type == OBJ_TYPE_CRITTER) {
+            return !critterIsDead(obj) || !critterFlagCheck(obj, CRITTER_NO_STEAL);
+        }
+        if (type == OBJ_TYPE_ITEM) {
+            return itemGetType(obj) == ITEM_TYPE_CONTAINER;
+        }
+        return false;
+
+    case GAME_MOUSE_MODE_USE_TRAPS:
+        if (type == OBJ_TYPE_CRITTER) {
+            return false;
+        }
+        if (type == OBJ_TYPE_ITEM) {
+            return true;
+        }
+        if (type == OBJ_TYPE_SCENERY) {
+            return _obj_action_can_use(obj) || obj->sid != -1 || isDoorScenery(obj);
+        }
+        if (type == OBJ_TYPE_WALL || type == OBJ_TYPE_MISC) {
+            return obj->sid != -1;
+        }
+        return false;
+
+    case GAME_MOUSE_MODE_USE_SCIENCE:
+    case GAME_MOUSE_MODE_USE_REPAIR:
+        if (type == OBJ_TYPE_CRITTER) {
+            if (critterGetKillType(obj) == KILL_TYPE_ROBOT) {
+                return true;
+            }
+            if (mouseMode == GAME_MOUSE_MODE_USE_SCIENCE && critterGetKillType(obj) == KILL_TYPE_BRAHMIN) {
+                return true;
+            }
+            int scienceOnCritters = 0;
+            configGetInt(&gContentConfig, CONTENT_CONFIG_COMBAT_SECTION, "science_on_critters", &scienceOnCritters, 0);
+            if (scienceOnCritters == 1 && obj == gDude) {
+                return true;
+            }
+            if (scienceOnCritters == 2) {
+                return true;
+            }
+            return false;
+        }
+        if (type == OBJ_TYPE_ITEM) {
+            return itemGetType(obj) == ITEM_TYPE_CONTAINER || obj->sid != -1;
+        }
+        if (type == OBJ_TYPE_SCENERY) {
+            return _obj_action_can_use(obj) || obj->sid != -1 || isDoorScenery(obj);
+        }
+        if (type == OBJ_TYPE_WALL || type == OBJ_TYPE_MISC) {
+            return obj->sid != -1;
+        }
+        return false;
+
+    case GAME_MOUSE_MODE_USE_CROSSHAIR:
+        if (type == OBJ_TYPE_CRITTER) {
+            return true;
+        }
+        if (type == OBJ_TYPE_ITEM) {
+            return itemGetType(obj) == ITEM_TYPE_CONTAINER || obj->sid != -1 || !_proto_action_can_pickup(ProtoId(obj));
+        }
+        if (type == OBJ_TYPE_SCENERY) {
+            return _obj_action_can_use(obj) || obj->sid != -1 || isDoorScenery(obj);
+        }
+        if (type == OBJ_TYPE_WALL || type == OBJ_TYPE_MISC) {
+            return obj->sid != -1;
+        }
+        return false;
+
+    default:
+        return false;
+    }
+}
+
+bool touchControlsApplyActiveTargetingOn(Object* target)
+{
+    int mode = gameMouseGetMode();
+    if (!touchControlsIsTargetingMode(mode)) {
+        return false;
+    }
+    if (target == nullptr) {
+        soundPlayFile("iisxxxx1");
+        if (gDude != nullptr && tileIsValid(gDude->tile)) {
+            int fbTile = tileIsValid(gGamepadCursorTile) ? gGamepadCursorTile : gDude->tile;
+            explorationUxShowWorldFeedback(gDude, fbTile, WorldFeedbackKind::Info, 1308, "Target");
+        }
+        return true;
+    }
+    if (!touchControlsIsSkillTargetable(target, mode)) {
+        soundPlayFile("iisxxxx1");
+        explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1308, "Target");
+        return true;
+    }
+
+    if (mode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
+        Object* activeItem = nullptr;
+        if (interfaceGetActiveItem(&activeItem) == -1 || activeItem == nullptr) {
+            soundPlayFile("iisxxxx1");
+            gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+            gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+            if (!isInCombat() && settings.handheld.steer_mode == 0) {
+                gGamepadSnappedTarget = nullptr;
+            }
+            return true;
+        }
+        if (isInCombat() && gDude != nullptr) {
+            HitMode hitMode = interfaceGetCurrentHand()
+                ? HIT_MODE_RIGHT_WEAPON_PRIMARY
+                : HIT_MODE_LEFT_WEAPON_PRIMARY;
+            int actionPointsRequired = itemGetActionPointCost(gDude, hitMode, false);
+            if (actionPointsRequired > gDude->data.critter.combat.ap) {
+                soundPlayFile("iisxxxx1");
+                explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
+                return true;
+            }
+        }
+        mapHintsSetDestination(-1);
+        mapHintsSetInteraction(target);
+        playerUseActiveItemOn(target);
+        gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+        gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+        if (!isInCombat() && settings.handheld.steer_mode == 0) {
+            gGamepadSnappedTarget = nullptr;
+        }
+    } else {
+        Skill skill = gameMouseGetModeSkill(mode);
+        if (playerUseSkillOn(skill, target) != -1) {
+            mapHintsSetDestination(-1);
+            mapHintsSetInteraction(target);
+            gameMouseSetMode(GAME_MOUSE_MODE_MOVE);
+            gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
+            if (!isInCombat() && settings.handheld.steer_mode == 0) {
+                gGamepadSnappedTarget = nullptr;
+            }
+        } else {
+            soundPlayFile("iisxxxx1");
+            explorationUxShowWorldFeedback(target, -1, WorldFeedbackKind::Blocked, 1496, "Cannot reach");
+        }
+    }
+    return true;
+}
+
+bool touchControlsGamepadHandledTargetingFrame()
+{
+    return gTargetingConsumedGamepadFrame;
 }
 
 } // namespace fallout

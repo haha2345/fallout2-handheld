@@ -428,6 +428,29 @@ int main()
             CHECK(extractZipEntries(traversalZip.data(), traversalZip.size(), &groups, &err));
             CHECK(groups.size() == 1 && groups.count("SLOT03") == 1);
         }
+
+        // 4j. B6: SLOTxx/handheld_meta.ini sidecar survives ZIP export/import roundtrip (Store & Deflate).
+        {
+            const std::string metaIni = "[quest_tracker]\nnext_seq=7\npinned=101,202\n\n[quest_states]\n101=1,0,0\n202=2,0,0\n";
+            auto sidecarStoreZip = buildCustomZip({
+                makeStoreEntry("SLOT05/SAVE.DAT", savePayload),
+                makeStoreEntry("SLOT05/ce.sav", "ce-save-data"),
+                makeStoreEntry("SLOT05/handheld_meta.ini", metaIni),
+            });
+            CHECK(extractZipEntries(sidecarStoreZip.data(), sidecarStoreZip.size(), &groups, &err));
+            CHECK(groups.count("SLOT05") == 1);
+            CHECK(groups["SLOT05"].count("handheld_meta.ini") == 1);
+            CHECK(groups["SLOT05"]["handheld_meta.ini"] == metaIni);
+
+            auto sidecarDeflateZip = buildCustomZip({
+                makeDeflateEntry("SLOT06/SAVE.DAT", savePayload),
+                makeDeflateEntry("SLOT06/handheld_meta.ini", metaIni),
+            });
+            CHECK(extractZipEntries(sidecarDeflateZip.data(), sidecarDeflateZip.size(), &groups, &err));
+            CHECK(groups.count("SLOT06") == 1);
+            CHECK(groups["SLOT06"].count("handheld_meta.ini") == 1);
+            CHECK(groups["SLOT06"]["handheld_meta.ini"] == metaIni);
+        }
     }
 
     // 5. P2-9 & P1-4: Strict /download?slot= parsing & autosave/quick slot exclusion on import

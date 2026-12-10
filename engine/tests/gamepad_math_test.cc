@@ -61,6 +61,41 @@ int main()
     CHECK(near(gamepadFilterTrigger(32767), 1.0f));
     CHECK(gamepadFilterTrigger(16384) > 0.4f && gamepadFilterTrigger(16384) < 0.55f);
 
+    // Scope isolation of custom gamepad_remap (C7):
+    // Swap A (0) <-> RB (9) in gamepad_remap.
+    GamepadRemapTable swapARb {};
+    CHECK(gamepadParseRemapSpec("9,1,2,3,4,5,6,7,8,0,10,11,12,13", &swapARb));
+    CHECK(gamepadSerializeRemapTable(swapARb) == "9,1,2,3,4,5,6,7,8,0,10,11,12,13");
+
+    // Gameplay mapping reflects A <-> RB swap.
+    CHECK(gamepadResolveGameplayActionSource(GamepadButton::A, swapARb) == GamepadButton::RB);
+    CHECK(gamepadResolveGameplayActionSource(GamepadButton::RB, swapARb) == GamepadButton::A);
+    CHECK(gamepadMapGameplayButton(GamepadButton::A, false, swapARb) == GamepadButton::RB);
+    CHECK(gamepadMapGameplayButton(GamepadButton::RB, false, swapARb) == GamepadButton::A);
+    CHECK(gamepadMapGameplayButton(GamepadButton::LB, false, swapARb) == GamepadButton::LB);
+
+    // UI mapping ignores custom gamepad_remap and preserves standard Confirm/Tab semantics.
+    CHECK(gamepadResolveUiActionSource(GamepadButton::A) == GamepadButton::A);
+    CHECK(gamepadResolveUiActionSource(GamepadButton::RB) == GamepadButton::RB);
+    CHECK(gamepadMapUiButton(GamepadButton::A, false) == GamepadButton::A);
+    CHECK(gamepadMapUiButton(GamepadButton::B, false) == GamepadButton::B);
+    CHECK(gamepadMapUiButton(GamepadButton::LB, false) == GamepadButton::LB);
+    CHECK(gamepadMapUiButton(GamepadButton::RB, false) == GamepadButton::RB);
+
+    // With Nintendo ABXY swap enabled, UI still applies abxy_swap only (A<->B) and ignores A<->RB.
+    CHECK(gamepadMapUiButton(GamepadButton::A, true) == GamepadButton::B);
+    CHECK(gamepadMapUiButton(GamepadButton::B, true) == GamepadButton::A);
+    CHECK(gamepadMapUiButton(GamepadButton::RB, true) == GamepadButton::RB);
+    CHECK(gamepadMapGameplayButton(GamepadButton::A, true, swapARb) == GamepadButton::B);
+    CHECK(gamepadMapGameplayButton(GamepadButton::B, true, swapARb) == GamepadButton::RB);
+    CHECK(gamepadMapGameplayButton(GamepadButton::RB, true, swapARb) == GamepadButton::A);
+
+    // Invalid / corrupt remap specs fall back safely to identity.
+    GamepadRemapTable invalidTable {};
+    CHECK(!gamepadParseRemapSpec("9,9,2,3,4,5,6,7,8,0,10,11,12,13", &invalidTable));
+    CHECK(gamepadSerializeRemapTable(invalidTable).empty());
+    CHECK(gamepadMapGameplayButton(GamepadButton::A, false, invalidTable) == GamepadButton::A);
+
     printf("gamepad_math_test: ok\n");
     return EXIT_SUCCESS;
 }

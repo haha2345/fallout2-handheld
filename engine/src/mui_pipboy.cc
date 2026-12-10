@@ -24,13 +24,16 @@
 #include "game_config.h"
 #include "game_movie.h"
 #include "game_sound.h"
+#include "gamepad_input.h"
 #include "input.h"
 #include "kb.h"
 #include "map.h"
 #include "movie.h"
+#include "mui_focus.h"
 #include "object.h"
 #include "pipboy.h"
 #include "platform_compat.h"
+#include "quest_tracker.h"
 #include "scripts.h"
 #include "settings.h"
 #include "stat.h"
@@ -76,6 +79,52 @@ namespace {
     std::u32string ceText(int id, const char* fallback)
     {
         return muiDecodeGameText(muiText(id, fallback));
+    }
+
+    std::u32string ceFormatInt(int id, const char* fallback, int value)
+    {
+        const char* pattern = muiText(id, fallback);
+        std::string out;
+        if (pattern != nullptr) {
+            bool used = false;
+            for (const char* p = pattern; *p != '\0'; ++p) {
+                if (*p == '%' && p[1] == 'd' && !used) {
+                    out += std::to_string(value);
+                    used = true;
+                    ++p;
+                } else if (*p == '%' && p[1] == '%') {
+                    out.push_back('%');
+                    ++p;
+                } else {
+                    out.push_back(*p);
+                }
+            }
+        }
+        return muiDecodeGameText(out.c_str());
+    }
+
+    void drawStarIcon(float cx, float cy, float outerR, bool filled, MuiColor color, float strokeThickness)
+    {
+        constexpr int kPoints = 5;
+        float innerR = outerR * 0.42f;
+        std::vector<SDL_FPoint> ring;
+        ring.reserve(kPoints * 2);
+        for (int i = 0; i < kPoints * 2; i++) {
+            float angle = -static_cast<float>(M_PI) * 0.5f + static_cast<float>(i) * static_cast<float>(M_PI) / static_cast<float>(kPoints);
+            float r = (i % 2 == 0) ? outerR : innerR;
+            ring.push_back({ cx + std::cos(angle) * r, cy + std::sin(angle) * r });
+        }
+        if (filled) {
+            for (int i = 0; i < kPoints; i++) {
+                int tip = i * 2;
+                int prevInner = (tip + kPoints * 2 - 1) % (kPoints * 2);
+                int nextInner = (tip + 1) % (kPoints * 2);
+                muiFillConvex({ { cx, cy }, ring[prevInner], ring[tip] }, color);
+                muiFillConvex({ { cx, cy }, ring[tip], ring[nextInner] }, color);
+            }
+        } else {
+            muiDrawPolyline(ring, strokeThickness, color, true);
+        }
     }
 
     std::u32string number(int value, int digits = 1)
@@ -175,6 +224,7 @@ namespace {
 
     private:
         Section section = Section::Quests;
+        QuestFilterTab questFilter = QuestFilterTab::Active;
         int quest = 0;
         int holodisk = 0;
         // Holodisk whose narration was started (-1 none).
@@ -214,6 +264,7 @@ namespace {
         void buildSections(MuiContext& ui, const MuiRect& rect);
         void buildSectionsColumn(MuiContext& ui, const MuiRect& rect);
         void buildQuests(MuiContext& ui, const MuiRect& list, const MuiRect& detail);
+        void drawQuestCardsList(MuiContext& ui, const std::string& scrollId, const MuiRect& rect, const std::vector<QuestItemView>& items, const std::u32string& emptyText, bool showLocationTag);
         void buildData(MuiContext& ui, const MuiRect& list, const MuiRect& detail);
         void buildMaps(MuiContext& ui, const MuiRect& list, const MuiRect& detail);
         void buildVideos(MuiContext& ui, const MuiRect& list, const MuiRect& detail);
@@ -240,7 +291,11 @@ namespace {
         pending = Pending::None;
         resting = false;
         section = rest ? Section::Rest : Section::Quests;
+        questFilter = QuestFilterTab::Active;
         quest = 0;
+        if (!rest && gGameLoaded) {
+            questTrackerPollTransitions(true);
+        }
         holodisk = 0;
         narratedHolodisk = -1;
         mapLocation = 0;
@@ -729,89 +784,317 @@ namespace {
 
     // MARK: Sections
 
-    // Locations with the count of quests to do; their quests, done ones at
-    // the end crossed out (like the game).
-    void PipboyScreen::buildQuests(MuiContext& ui, const MuiRect& list, const MuiRect& detail)
+    // Quests with 4-tab filter bar (Active / Done / All / By Area), 14 dp
+    // two-line cards, star-pinning (max 3), and dark-green completed marks.
+    void PipboyScreen::drawQuestCardsList(MuiContext& ui, const std::string& scrollId, const MuiRect& rect, const std::vector<QuestItemView>& items, const std::u32string& emptyText, bool showLocationTag)
     {
         const MuiTheme& theme = muiTheme();
-        std::vector<PipboyQuestLocation> locations = pipboyGetQuests();
-        if (locations.empty()) {
-            drawEmpty(ui, { list.x, list.y, detail.right() - list.x, list.h }, gameText(pipboyGetText(kPipboyNoQuests)));
+        if (items.empty()) {
+            drawEmpty(ui, rect, emptyText);
             return;
         }
 
-        quest = std::min(quest, static_cast<int>(locations.size()) - 1);
+        crtBox(ui, rect);
+        MuiRect inner = rect.inset(ui.dp(tall ? 12.0f : 8.0f));
+        float descSize = ui.dp(tall ? 15.0f : 14.0f);
+        float descLineH = muiLineHeight(descSize);
+        float metaSize = ui.dp(tall ? 12.5f : 11.5f);
+        float headerH = ui.dp(tall ? 28.0f : 26.0f);
+        float padX = ui.dp(10.0f);
+        float padY = ui.dp(8.0f);
+        float gap = ui.dp(6.0f);
+        float iconColW = ui.dp(20.0f);
+        float trackBtnW = ui.dp(tall ? 104.0f : 92.0f);
+        float trackBtnH = ui.dp(tall ? 28.0f : 26.0f);
+        float textWrapW = std::max(ui.dp(80.0f), inner.w - padX * 2.0f - iconColW);
 
-        std::vector<std::u32string> names;
-        std::vector<std::u32string> counts;
-        for (const PipboyQuestLocation& location : locations) {
-            names.push_back(gameText(location.name));
-            counts.push_back(location.activeCount != 0 ? number(location.activeCount) : U"");
+        struct CardLayout {
+            std::vector<std::u32string> lines;
+            float height = 0.0f;
+        };
+        std::vector<CardLayout> layouts(items.size());
+        float totalHeight = 0.0f;
+        for (size_t i = 0; i < items.size(); i++) {
+            layouts[i].lines = muiWrapText(gameText(items[i].description.c_str()), textWrapW, descSize);
+            int lineCount = std::max(2, static_cast<int>(layouts[i].lines.size()));
+            layouts[i].height = padY * 2.0f + headerH + ui.dp(4.0f) + static_cast<float>(lineCount) * descLineH;
+            totalHeight += layouts[i].height + (i + 1 < items.size() ? gap : 0.0f);
         }
-        listRows(ui, "pipboy.quests", list, names, counts, &quest);
 
-        const PipboyQuestLocation& location = locations[quest];
-        resetDetail(ui, std::string("quests.") + location.name);
+        float offset = ui.scroll(scrollId, inner, totalHeight);
+        bool scrolling = ui.isScrolling(scrollId);
 
-        crtBox(ui, detail);
-        MuiRect inner = tall ? detail.inset(ui.dp(20.0f), ui.dp(16.0f)) : detail.inset(ui.dp(12.0f), ui.dp(10.0f));
-        float titleSize = ui.dp(tall ? 20.0f : 16.0f);
-        float size = ui.dp(tall ? 16.0f : 14.0f);
-        float lineHeight = muiLineHeight(size);
-        float mark = ui.dp(tall ? 20.0f : 18.0f);
-        float textWidth = inner.w - mark;
-
-        std::vector<const PipboyQuest*> ordered;
-        for (const PipboyQuest& entry : location.quests) {
-            if (!entry.completed) {
-                ordered.push_back(&entry);
+        auto handleTogglePin = [&](int questKey) {
+            QuestPinToggleResult res = questTrackerTogglePin(questKey);
+            if (res == QuestPinToggleResult::Pinned) {
+                _gsound_med_butt_press(-1, 0);
+                muiNotify(muiText(1650, "Quest pinned to tracker"), MuiNoticeKind::Log);
+            } else if (res == QuestPinToggleResult::Unpinned) {
+                _gsound_med_butt_press(-1, 0);
+                muiNotify(muiText(1651, "Quest removed from tracker"), MuiNoticeKind::Log);
+            } else if (res == QuestPinToggleResult::LimitReached) {
+                soundPlayFile("iisxxxx1");
+                muiNotify(muiText(1643, "Up to 3 quests can be tracked"), MuiNoticeKind::Warning);
             }
-        }
-        for (const PipboyQuest& entry : location.quests) {
-            if (entry.completed) {
-                ordered.push_back(&entry);
-            }
-        }
+        };
 
-        std::vector<std::vector<std::u32string>> wrapped;
-        float height = muiLineHeight(titleSize) + ui.dp(8.0f);
-        for (const PipboyQuest* entry : ordered) {
-            wrapped.push_back(muiWrapText(gameText(entry->text), textWidth, size));
-            height += wrapped.back().size() * lineHeight + ui.dp(10.0f);
-        }
-
-        float offset = ui.scroll("pipboy.detail", inner, height);
-
+        const MuiColor kCompletedCheck = muiRgb(0x2E7D32);
         muiPushClip(inner);
         float y = inner.y - offset;
-        muiDrawText(gameText(location.name), inner.x, y, titleSize, theme.accent);
-        y += muiLineHeight(titleSize) + ui.dp(8.0f);
+        for (size_t i = 0; i < items.size(); i++) {
+            const QuestItemView& item = items[i];
+            float cardH = layouts[i].height;
+            MuiRect cardRect = { inner.x, y, inner.w, cardH };
+            y += cardH + gap;
+            if (cardRect.bottom() < inner.y || cardRect.y > inner.bottom()) {
+                continue;
+            }
 
-        for (size_t index = 0; index < ordered.size(); index++) {
-            bool done = ordered[index]->completed;
-            MuiColor color = done ? theme.textDim : theme.text;
+            float headerY = cardRect.y + padY;
+            bool canTrack = !item.completed;
+            MuiRect pinBtnRect = {};
+            std::string pinId;
+            bool pinPressed = false;
+            bool pinTapped = false;
+            bool pinFocused = false;
+            if (canTrack) {
+                pinBtnRect = { cardRect.right() - padX - trackBtnW, headerY + (headerH - trackBtnH) * 0.5f, trackBtnW, trackBtnH };
+                pinId = scrollId + ".pin." + std::to_string(i);
+                pinTapped = ui.touchable(pinId, pinBtnRect, &pinPressed);
+                pinFocused = ui.isFocused(pinId);
+            }
 
-            if (done) {
-                // Check mark.
-                float cx = inner.x + ui.dp(6.0f);
-                float cy = y + lineHeight / 2.0f;
-                muiDrawPolyline({ { cx - ui.dp(4.0f), cy }, { cx - ui.dp(1.0f), cy + ui.dp(3.0f) }, { cx + ui.dp(5.0f), cy - ui.dp(4.0f) } }, ui.dp(1.6f), theme.textDim);
+            std::string cardId = scrollId + ".card." + std::to_string(i);
+            bool cardPressed = false;
+            ui.touchable(cardId, cardRect, &cardPressed);
+            bool cardFocused = ui.isFocused(cardId);
+            bool showCardPressed = cardPressed && !pinPressed;
+
+            MuiColor bgCol = item.completed
+                ? muiRgb(0x09120B, 225)
+                : (item.pinned ? muiRgb(0x1E1A07, 230) : (showCardPressed ? kSelected : kListBackground));
+            MuiColor borderCol = item.completed
+                ? kCompletedCheck.withAlpha(170)
+                : (item.pinned ? kSkinAmber : (item.isCurrentCity ? kSkinCrtGreen.withAlpha(165) : theme.panelBorder));
+            muiFillRoundRect(cardRect, ui.dp(5.0f), bgCol);
+            muiStrokeRoundRect(cardRect, ui.dp(5.0f), ui.dp(item.pinned ? 1.4f : 1.0f), borderCol);
+            if (cardFocused) {
+                ui.drawFocusBrackets(cardRect);
+            }
+
+            float iconCx = cardRect.x + padX + ui.dp(7.0f);
+            float iconCy = headerY + headerH * 0.5f;
+            if (item.completed) {
+                muiDrawPolyline(
+                    {
+                        { iconCx - ui.dp(4.5f), iconCy },
+                        { iconCx - ui.dp(1.0f), iconCy + ui.dp(3.5f) },
+                        { iconCx + ui.dp(5.5f), iconCy - ui.dp(4.5f) },
+                    },
+                    ui.dp(2.0f),
+                    kCompletedCheck);
+            } else if (item.pinned) {
+                drawStarIcon(iconCx, iconCy, ui.dp(6.0f), true, kSkinAmber, ui.dp(1.2f));
             } else {
-                muiFillCircle(inner.x + ui.dp(6.0f), y + lineHeight / 2.0f, ui.dp(3.0f), theme.accent);
+                muiFillCircle(iconCx, iconCy, ui.dp(3.2f), theme.accent);
             }
 
-            for (const std::u32string& line : wrapped[index]) {
-                muiDrawText(line, inner.x + mark, y, size, color);
-                if (done) {
-                    // Crossed out, as the game shows done quests.
-                    float middle = y + lineHeight * 0.52f;
-                    muiDrawLine(inner.x + mark, middle, inner.x + mark + muiTextWidth(line, size), middle, ui.dp(1.0f), theme.textDim);
+            float headerTextX = cardRect.x + padX + iconColW;
+            float headerRightLimit = canTrack ? (cardRect.right() - padX - trackBtnW - ui.dp(8.0f)) : (cardRect.right() - padX);
+
+            if (canTrack) {
+                MuiColor btnBg = pinPressed ? theme.buttonPressed : (item.pinned ? muiRgb(0x362C0D, 240) : theme.button);
+                MuiColor btnBorder = item.pinned ? kSkinAmber : theme.buttonBorder;
+                MuiColor btnText = item.pinned ? kSkinAmber : theme.buttonText;
+                muiFillRoundRect(pinBtnRect, ui.dp(4.0f), btnBg);
+                muiStrokeRoundRect(pinBtnRect, ui.dp(4.0f), ui.dp(1.1f), btnBorder);
+                if (pinFocused) {
+                    ui.drawFocusBrackets(pinBtnRect);
                 }
-                y += lineHeight;
+
+                float starR = ui.dp(5.0f);
+                float starX = pinBtnRect.x + ui.dp(12.0f);
+                float starY = pinBtnRect.centerY();
+                drawStarIcon(starX, starY, starR, item.pinned, item.pinned ? kSkinAmber : theme.textDim, ui.dp(1.2f));
+
+                std::u32string trackLabel = ceText(item.pinned ? 1641 : 1640, item.pinned ? "Tracked" : "Track");
+                MuiRect labelRect = { starX + starR + ui.dp(4.0f), pinBtnRect.y, pinBtnRect.right() - (starX + starR + ui.dp(8.0f)), pinBtnRect.h };
+                muiDrawTextAligned(trackLabel, labelRect, muiFitTextSize(trackLabel, labelRect.w, ui.dp(12.0f), ui.dp(9.5f)), btnText, MuiAlign::Center, MuiAlign::Center);
+
+                if ((pinTapped && !scrolling)
+                    || (ui.interactive() && (cardFocused || pinFocused) && muiFocusPollUiButton(MuiFocusAction::X))) {
+                    handleTogglePin(item.questKey);
+                }
             }
-            y += ui.dp(10.0f);
+
+            float curX = headerTextX;
+            if (showLocationTag && !item.locationName.empty()) {
+                std::u32string locU32 = gameText(item.locationName.c_str());
+                float availLocW = std::max(ui.dp(40.0f), headerRightLimit - curX);
+                float locSize = muiFitTextSize(locU32, availLocW, metaSize, ui.dp(9.5f));
+                MuiColor locCol = item.completed ? kCompletedCheck : (item.pinned ? kSkinAmber : (item.isCurrentCity ? kSkinCrtGreenBright : theme.accent));
+                float drawnW = std::min(availLocW, muiTextWidth(locU32, locSize));
+                muiDrawTextAligned(locU32, { curX, headerY, availLocW, headerH }, locSize, locCol, MuiAlign::Start, MuiAlign::Center);
+                curX += drawnW + ui.dp(6.0f);
+            }
+
+            if (item.isCurrentCity && curX + ui.dp(36.0f) < headerRightLimit) {
+                std::u32string curTag = ceText(1649, "Current");
+                float tagSz = ui.dp(10.5f);
+                float tagW = std::min(headerRightLimit - curX, muiTextWidth(curTag, tagSz) + ui.dp(10.0f));
+                MuiRect tagRect = { curX, headerY + (headerH - ui.dp(18.0f)) * 0.5f, tagW, ui.dp(18.0f) };
+                muiFillRoundRect(tagRect, ui.dp(3.0f), muiRgb(0x13301A, 220));
+                muiStrokeRoundRect(tagRect, ui.dp(3.0f), ui.dp(1.0f), kSkinCrtGreen.withAlpha(180));
+                muiDrawTextAligned(curTag, tagRect, muiFitTextSize(curTag, tagW - ui.dp(4.0f), tagSz, ui.dp(8.5f)), kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+            }
+
+            float textY = headerY + headerH + ui.dp(4.0f);
+            MuiColor descCol = item.completed ? theme.textDim : theme.text;
+            for (const std::u32string& line : layouts[i].lines) {
+                muiDrawText(line, headerTextX, textY, descSize, descCol);
+                textY += descLineH;
+            }
         }
         muiPopClip();
+    }
+
+    void PipboyScreen::buildQuests(MuiContext& ui, const MuiRect& list, const MuiRect& detail)
+    {
+        const MuiTheme& theme = muiTheme();
+        MuiRect fullArea = { list.x, list.y, detail.right() - list.x, list.h };
+
+        if (ui.interactive()) {
+            if (muiFocusPollUiButton(MuiFocusAction::LT)) {
+                _gsound_red_butt_press(-1, 0);
+                questFilter = static_cast<QuestFilterTab>((static_cast<int>(questFilter) + 3) % 4);
+                ui.setScroll("pipboy.quests.cards", 0.0f);
+                detailKey.clear();
+            } else if (muiFocusPollUiButton(MuiFocusAction::RT)) {
+                _gsound_red_butt_press(-1, 0);
+                questFilter = static_cast<QuestFilterTab>((static_cast<int>(questFilter) + 1) % 4);
+                ui.setScroll("pipboy.quests.cards", 0.0f);
+                detailKey.clear();
+            }
+        }
+
+        int activeCount = 0;
+        int completedCount = 0;
+        int totalCount = 0;
+        questTrackerGetCounts(&activeCount, &completedCount, &totalCount);
+
+        float filterH = ui.dp(tall ? 38.0f : 32.0f);
+        float filterGap = ui.dp(6.0f);
+        MuiRect filterRect = { fullArea.x, fullArea.y, fullArea.w, filterH };
+
+        std::vector<std::u32string> tabLabels = {
+            ceFormatInt(1636, "Active (%d)", activeCount),
+            ceFormatInt(1637, "Done (%d)", completedCount),
+            ceFormatInt(1638, "All (%d)", totalCount),
+            ceText(1639, "By Area"),
+        };
+        MuiTabRow tabRow = muiLayoutTabRow(filterRect, tabLabels, ui.dp(4.0f), ui.dp(8.0f), ui.dp(tall ? 14.0f : 12.5f), ui.dp(9.5f));
+        for (int idx = 0; idx < 4; idx++) {
+            const MuiRect& cell = tabRow.cells[idx];
+            bool activeTab = static_cast<int>(questFilter) == idx;
+            bool pressed = false;
+            std::string tabId = "pipboy.quests.filter." + std::to_string(idx);
+            bool tapped = ui.touchable(tabId, cell, &pressed);
+            MuiColor fill = pressed ? theme.buttonPressed : (activeTab ? muiRgb(0x243A1C, 240) : theme.button);
+            MuiColor border = activeTab ? kSkinAmber : theme.buttonBorder;
+            MuiColor fg = activeTab ? kSkinAmber : theme.buttonText;
+            muiFillRoundRect(cell, ui.dp(5.0f), fill);
+            muiStrokeRoundRect(cell, ui.dp(5.0f), ui.dp(activeTab ? 1.4f : 1.0f), border);
+            if (ui.isFocused(tabId)) {
+                ui.drawFocusBrackets(cell);
+            }
+            float sz = muiFitTextSize(tabLabels[idx], cell.w - ui.dp(8.0f), tabRow.textSize, ui.dp(9.5f));
+            muiDrawTextAligned(tabLabels[idx], cell, sz, fg, MuiAlign::Center, MuiAlign::Center);
+            if (tapped && !activeTab) {
+                _gsound_red_butt_press(-1, 0);
+                questFilter = static_cast<QuestFilterTab>(idx);
+                ui.setScroll("pipboy.quests.cards", 0.0f);
+                detailKey.clear();
+            }
+        }
+
+        bool showGamepadHints = gamepadIsActive();
+        float hintH = showGamepadHints ? ui.dp(24.0f) : 0.0f;
+        float hintGap = showGamepadHints ? ui.dp(4.0f) : 0.0f;
+        MuiRect bodyRect = {
+            fullArea.x,
+            filterRect.bottom() + filterGap,
+            fullArea.w,
+            std::max(ui.dp(40.0f), fullArea.bottom() - filterRect.bottom() - filterGap - hintH - hintGap),
+        };
+
+        if (showGamepadHints) {
+            MuiRect hintRect = { fullArea.x, bodyRect.bottom() + hintGap, fullArea.w, hintH };
+            std::u32string hintText = ceText(1653, "[X] Track") + U"   •   " + ceText(1654, "LT/RT Filter");
+            muiDrawTextAligned(hintText, hintRect, ui.dp(11.5f), theme.textDim, MuiAlign::End, MuiAlign::Center);
+        }
+
+        if (totalCount == 0) {
+            drawEmpty(ui, bodyRect, gameText(pipboyGetText(kPipboyNoQuests)));
+            return;
+        }
+
+        if (questFilter != QuestFilterTab::ByArea) {
+            std::u32string emptyMsg = (questFilter == QuestFilterTab::Active)
+                ? ceText(1644, "No active quests yet")
+                : (questFilter == QuestFilterTab::Completed ? ceText(1645, "No completed quests yet") : gameText(pipboyGetText(kPipboyNoQuests)));
+            std::vector<QuestItemView> items = questTrackerGetItems(questFilter);
+            drawQuestCardsList(ui, "pipboy.quests.cards", bodyRect, items, emptyMsg, true);
+            return;
+        }
+
+        // By Area: classic two-pane area list + quest cards with star-pinning.
+        std::vector<QuestItemView> allByArea = questTrackerGetItems(QuestFilterTab::ByArea);
+        struct AreaBucket {
+            int locationMsgId = 0;
+            std::string name;
+            int activeCount = 0;
+            std::vector<QuestItemView> items;
+        };
+        std::vector<AreaBucket> buckets;
+        for (const QuestItemView& item : allByArea) {
+            auto it = std::find_if(buckets.begin(), buckets.end(), [&](const AreaBucket& b) {
+                return b.locationMsgId == item.locationMsgId;
+            });
+            if (it == buckets.end()) {
+                AreaBucket b;
+                b.locationMsgId = item.locationMsgId;
+                b.name = item.locationName;
+                buckets.push_back(std::move(b));
+                it = buckets.end() - 1;
+            }
+            if (!item.completed) {
+                it->activeCount++;
+            }
+            it->items.push_back(item);
+        }
+
+        if (buckets.empty()) {
+            drawEmpty(ui, bodyRect, gameText(pipboyGetText(kPipboyNoQuests)));
+            return;
+        }
+
+        quest = std::clamp(quest, 0, static_cast<int>(buckets.size()) - 1);
+        std::vector<std::u32string> names;
+        std::vector<std::u32string> counts;
+        names.reserve(buckets.size());
+        counts.reserve(buckets.size());
+        for (const AreaBucket& b : buckets) {
+            names.push_back(gameText(b.name.c_str()));
+            counts.push_back(b.activeCount > 0 ? number(b.activeCount) : U"");
+        }
+
+        MuiRect areaListRect = { list.x, bodyRect.y, list.w, bodyRect.h };
+        MuiRect areaDetailRect = { detail.x, bodyRect.y, detail.w, bodyRect.h };
+        listRows(ui, "pipboy.quests", areaListRect, names, counts, &quest);
+
+        const AreaBucket& selectedBucket = buckets[quest];
+        resetDetail(ui, std::string("quests.area.") + std::to_string(selectedBucket.locationMsgId));
+        drawQuestCardsList(ui, "pipboy.detail", areaDetailRect, selectedBucket.items, gameText(pipboyGetText(kPipboyNoQuests)), false);
     }
 
     // Holodisks and their text (lines of the game joined into paragraphs).

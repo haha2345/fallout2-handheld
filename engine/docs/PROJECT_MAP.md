@@ -18,14 +18,14 @@
 
 | 路径 | 职责 |
 |---|---|
-| `../VERSION` 与 `VERSION` | 统一语义版本号（严格 `MAJOR.MINOR.PATCH`，当前 `1.1.0`） |
-| `../.github/workflows/ci.yml` | 仓库根 CI（C++ 19 项单测、序列化、Web Python、Android JVM 与工具检查） |
+| `../VERSION` 与 `VERSION` | 统一语义版本号（严格 `MAJOR.MINOR.PATCH`，当前 `1.2.0`） |
+| `../.github/workflows/ci.yml` | 仓库根 CI（C++ 20 项单测、序列化、Web Python、Android JVM 与工具检查） |
 | `../.github/workflows/android-release.yml` | Android Release 构建、签名验签、证书指纹固定与 GitHub Release 发布 |
 | `../.github/PULL_REQUEST_TEMPLATE.md` | 单仓库 PR 模板 |
 | `AGENTS.md` | Agent 的工程约束、命令入口和当前发布规则 |
 | `README.md` | 引擎说明（整仓完整指南见 `../README.md`） |
 | `CONTRIBUTING.md` | 通用构建、格式化和 DAT/FRM 工具说明 |
-| `CMakeLists.txt` | 桌面、Web、Android 与 19 项 `ce_unit_tests` 的 C++ 构建定义 |
+| `CMakeLists.txt` | 桌面、Web、Android 与 20 项 `ce_unit_tests` 的 C++ 构建定义 |
 | `CMakePresets.json` | 各平台 CMake preset |
 | `files/` | 随程序打包的 `ce.dat` 资源（含 MiSans 字体与 19 章攻略），不属于玩家游戏原文件 |
 
@@ -38,8 +38,8 @@
 | 启动和主循环 | `main.cc`, `game.cc` | 初始化、语言、字号和游戏循环 |
 | 手柄与触控输入 | `gamepad_input.{h,cc}`, `touch.cc`, `touch_controls.cc`, `input.cc` | `SDL_GameController` + KeyCode 双通道手柄、震动、改键与触控手势 |
 | 触控 HUD 与工业风皮肤 | `touch_hud.{h,cc}`, `hud_layout.{h,cc}`, `mui_skin.{h,cc}`, `mui_radial.{h,cc}`, `mui_focus.{h,cc}` | 5.5" 掌机 HUD、双轮盘、1998 废土拟物皮肤与焦点导航 |
-| 移动 UI | `mui_*.cc` | 对话、交易、三栏背包、角色、Pip-Boy（含攻略阅读器）、地图、存读档、控制中心等 |
-| 战斗与探索增强 | `combat_tactics.{h,cc}`, `combat_tactics_logic.{h,cc}`, `exploration_ux.{h,cc}`, `exploration_ux_policy.{h,cc}`, `autosave_ring.{h,cc}` | 走近攻击预演、纯移动撤销、自动战斗、物品锁定/废品/装备预设与 5 槽自动滚存 |
+| 移动 UI | `mui_*.cc` | 对话、交易、三栏背包、角色、Pip-Boy（四态任务日志与攻略阅读器）、地图、存读档、单级全宽控制中心等 |
+| 战斗与探索增强 | `combat_tactics.{h,cc}`, `combat_tactics_logic.{h,cc}`, `quest_tracker.{h,cc}`, `exploration_ux.{h,cc}`, `exploration_ux_policy.{h,cc}`, `autosave_ring.{h,cc}` | 走近攻击预演、`B` 键纯移动撤销、自动战斗、实时任务日志与置顶追踪、保底锁定/废品/装备预设与 5 槽自动滚存 |
 | 无线传档与离线诊断 | `lan_save_transfer.{h,cc}`, `error_report.{h,cc}` | 局域网二维码 HTTP 传档与异步信号安全崩溃黑盒日志 |
 | CJK | `game_charset.cc`, `cjk_charset.cc` | GBK、Big5、UTF-8 解码、DBCS 边界安全与 Kinsoku 换行 |
 | CJK 字体 | `chs_font_manager.cc`, `cjk_font_pack.cc` | 外部字体包、内置 `MiSans-Medium.ttf` / `MiSansLatin-*.ttf` 回退与分页动态图集 |
@@ -95,7 +95,8 @@ Android 构建资产：
 
 | 路径 | 验证内容 |
 |---|---|
-| `CMake target: ce_unit_tests`（19 项） | `save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`crash_archive_policy_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`、`message_dbcs_test`、`lan_save_transfer_test` 及以下 5 项 CJK/语言测试 |
+| `CMake target: ce_unit_tests`（20 项） | `save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`crash_archive_policy_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`、`message_dbcs_test`、`quest_tracker_test`、`lan_save_transfer_test` 及以下 5 项 CJK/语言测试 |
+| `tests/quest_tracker_test.cc` | 任务日志基线静默、GVAR 跃迁通知、最多 3 条置顶排序与 `handheld_meta.ini` 序列化 |
 | `tests/cjk_charset_test.cc` | GBK/Big5/UTF-8 编解码和越界安全 |
 | `tests/cjk_font_coverage_test.cc` | 简繁 `ce.msg` 与内置攻略在 `MiSans-Medium.ttf` 中 100% 零缺字 |
 | `tests/chinese_ui_localization_test.cc` | 默认“是/否”按钮使用游戏中文翻译 |

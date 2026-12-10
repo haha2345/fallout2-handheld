@@ -2,8 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace fallout {
+
+namespace {
+
+    bool isValidButtonIndex(int idx)
+    {
+        return idx >= 0 && idx < kGamepadButtonCount;
+    }
+
+} // namespace
 
 GamepadButton gamepadRemapFaceButton(GamepadButton btn, bool abxySwap)
 {
@@ -22,6 +32,129 @@ GamepadButton gamepadRemapFaceButton(GamepadButton btn, bool abxySwap)
     default:
         return btn;
     }
+}
+
+void gamepadRemapSetIdentity(GamepadRemapTable* table)
+{
+    if (table == nullptr) {
+        return;
+    }
+    for (int i = 0; i < kGamepadButtonCount; i++) {
+        table->physForAction[static_cast<size_t>(i)] = i;
+        table->actionForPhys[static_cast<size_t>(i)] = i;
+    }
+}
+
+bool gamepadParseRemapSpec(const char* spec, GamepadRemapTable* table)
+{
+    if (table == nullptr) {
+        return false;
+    }
+    gamepadRemapSetIdentity(table);
+    if (spec == nullptr || *spec == '\0') {
+        return false;
+    }
+
+    std::array<int, kGamepadButtonCount> parsed {};
+    std::array<bool, kGamepadButtonCount> used {};
+    int count = 0;
+    const char* p = spec;
+    while (*p != '\0' && count < kGamepadButtonCount) {
+        while (*p == ' ' || *p == ',') {
+            ++p;
+        }
+        if (*p == '\0') {
+            break;
+        }
+        char* endPtr = nullptr;
+        long val = std::strtol(p, &endPtr, 10);
+        if (endPtr == p || val < 0 || val >= kGamepadButtonCount || used[static_cast<size_t>(val)]) {
+            return false;
+        }
+        parsed[static_cast<size_t>(count)] = static_cast<int>(val);
+        used[static_cast<size_t>(val)] = true;
+        ++count;
+        p = endPtr;
+    }
+    while (*p == ' ' || *p == ',') {
+        ++p;
+    }
+    if (*p != '\0' || count != kGamepadButtonCount) {
+        return false;
+    }
+
+    table->physForAction = parsed;
+    for (int action = 0; action < kGamepadButtonCount; action++) {
+        table->actionForPhys[static_cast<size_t>(table->physForAction[static_cast<size_t>(action)])] = action;
+    }
+    return true;
+}
+
+std::string gamepadSerializeRemapTable(const GamepadRemapTable& table)
+{
+    bool isIdentity = true;
+    for (int i = 0; i < kGamepadButtonCount; i++) {
+        if (table.physForAction[static_cast<size_t>(i)] != i) {
+            isIdentity = false;
+            break;
+        }
+    }
+    if (isIdentity) {
+        return std::string();
+    }
+    std::string out;
+    for (int i = 0; i < kGamepadButtonCount; i++) {
+        if (i > 0) {
+            out.push_back(',');
+        }
+        out += std::to_string(table.physForAction[static_cast<size_t>(i)]);
+    }
+    return out;
+}
+
+GamepadButton gamepadResolveGameplayActionSource(GamepadButton logicalAction, const GamepadRemapTable& table)
+{
+    int idx = static_cast<int>(logicalAction);
+    if (!isValidButtonIndex(idx)) {
+        return GamepadButton::Count;
+    }
+    int phys = table.physForAction[static_cast<size_t>(idx)];
+    if (!isValidButtonIndex(phys)) {
+        return GamepadButton::Count;
+    }
+    return static_cast<GamepadButton>(phys);
+}
+
+GamepadButton gamepadResolveUiActionSource(GamepadButton logicalAction)
+{
+    int idx = static_cast<int>(logicalAction);
+    if (!isValidButtonIndex(idx)) {
+        return GamepadButton::Count;
+    }
+    return logicalAction;
+}
+
+GamepadButton gamepadMapGameplayButton(GamepadButton rawPhysicalBtn, bool abxySwap, const GamepadRemapTable& table)
+{
+    GamepadButton faceMapped = gamepadRemapFaceButton(rawPhysicalBtn, abxySwap);
+    int idx = static_cast<int>(faceMapped);
+    if (!isValidButtonIndex(idx)) {
+        return GamepadButton::Count;
+    }
+    int action = table.actionForPhys[static_cast<size_t>(idx)];
+    if (!isValidButtonIndex(action)) {
+        return GamepadButton::Count;
+    }
+    return static_cast<GamepadButton>(action);
+}
+
+GamepadButton gamepadMapUiButton(GamepadButton rawPhysicalBtn, bool abxySwap)
+{
+    int idx = static_cast<int>(rawPhysicalBtn);
+    if (!isValidButtonIndex(idx)) {
+        return GamepadButton::Count;
+    }
+    return gamepadRemapFaceButton(rawPhysicalBtn, abxySwap);
 }
 
 float gamepadNormalizeAxis(int16_t raw)

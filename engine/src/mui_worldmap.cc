@@ -20,6 +20,7 @@
 #include "input.h"
 #include "kb.h"
 #include "mui_focus.h"
+#include "quest_tracker.h"
 #include "scripts.h"
 #include "settings.h"
 #include "svga.h"
@@ -52,6 +53,26 @@ namespace {
     std::u32string gameText(const std::string& text)
     {
         return muiDecodeGameText(text.c_str());
+    }
+
+    void drawWorldmapStarIcon(float cx, float cy, float outerR, MuiColor color)
+    {
+        constexpr int kPoints = 5;
+        float innerR = outerR * 0.42f;
+        std::vector<SDL_FPoint> ring;
+        ring.reserve(kPoints * 2);
+        for (int i = 0; i < kPoints * 2; i++) {
+            float angle = -static_cast<float>(M_PI) * 0.5f + static_cast<float>(i) * static_cast<float>(M_PI) / static_cast<float>(kPoints);
+            float r = (i % 2 == 0) ? outerR : innerR;
+            ring.push_back({ cx + std::cos(angle) * r, cy + std::sin(angle) * r });
+        }
+        for (int i = 0; i < kPoints; i++) {
+            int tip = i * 2;
+            int prevInner = (tip + kPoints * 2 - 1) % (kPoints * 2);
+            int nextInner = (tip + 1) % (kPoints * 2);
+            muiFillConvex({ { cx, cy }, ring[prevInner], ring[tip] }, color);
+            muiFillConvex({ { cx, cy }, ring[tip], ring[nextInner] }, color);
+        }
     }
 
     // The world map as the game's world: its terrain, explored parts, towns,
@@ -279,10 +300,21 @@ namespace {
 
             bool destination = city.area == state.destinationArea;
             bool current = city.area == state.currentArea;
-            bool hasQuest = explorationUxQuestMarksCity(city.area, city.name);
+            bool hasPinnedQuest = questTrackerCityHasPinnedQuest(city.area)
+                || (!city.name.empty() && questTrackerCityNameHasPinnedQuest(city.name.c_str()));
+            bool hasQuest = hasPinnedQuest || explorationUxQuestMarksCity(city.area, city.name);
             MuiColor color = destination ? kDestination : (hasQuest ? kSkinAmber : theme.accent);
 
-            if (hasQuest) {
+            if (hasPinnedQuest) {
+                float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ui.now) * 0.0055f);
+                float diamondR = radius + ui.dp(6.0f + 3.0f * pulse);
+                Uint8 pulseAlpha = static_cast<Uint8>(165 + 90 * pulse);
+                muiDrawPolyline(
+                    { { x, y - diamondR }, { x + diamondR, y }, { x, y + diamondR }, { x - diamondR, y } },
+                    ui.dp(2.2f),
+                    kSkinFocusGold.withAlpha(pulseAlpha),
+                    true);
+            } else if (hasQuest) {
                 muiStrokeCircle(x, y, radius + ui.dp(3.5f), ui.dp(1.5f), kSkinFocusGold.withAlpha(180));
             }
 
@@ -299,7 +331,7 @@ namespace {
                 }
             }
 
-            // Amber-gold quest badge at top-right of city circle.
+            // Amber-gold quest badge at top-right of city circle (★ for pinned, ! for active).
             if (hasQuest) {
                 float badgeR = ui.dp(7.5f);
                 float bx = x + radius * 0.72f;
@@ -307,7 +339,11 @@ namespace {
                 muiFillCircle(bx, by, badgeR + ui.dp(1.5f), muiRgb(0x161205, 230));
                 muiFillCircle(bx, by, badgeR, kSkinAmber);
                 muiStrokeCircle(bx, by, badgeR, ui.dp(1.2f), kSkinFocusGold);
-                muiDrawTextAligned(U"!", { bx - badgeR, by - badgeR, badgeR * 2.0f, badgeR * 2.0f }, ui.dp(11.0f), muiRgb(0x161205), MuiAlign::Center, MuiAlign::Center);
+                if (hasPinnedQuest) {
+                    drawWorldmapStarIcon(bx, by, badgeR * 0.65f, muiRgb(0x161205));
+                } else {
+                    muiDrawTextAligned(U"!", { bx - badgeR, by - badgeR, badgeR * 2.0f, badgeR * 2.0f }, ui.dp(11.0f), muiRgb(0x161205), MuiAlign::Center, MuiAlign::Center);
+                }
             }
 
             // Town names hidden by a mod: the place the party is at keeps
@@ -490,8 +526,8 @@ namespace {
         float my = 0.0f;
         gamepadLeftStick(&mx, &my);
         if (std::hypot(mx, my) < 0.18f) {
-            mx = (gamepadPressed(GamepadButton::DPadRight) ? 1.0f : 0.0f) - (gamepadPressed(GamepadButton::DPadLeft) ? 1.0f : 0.0f);
-            my = (gamepadPressed(GamepadButton::DPadDown) ? 1.0f : 0.0f) - (gamepadPressed(GamepadButton::DPadUp) ? 1.0f : 0.0f);
+            mx = (gamepadUiPressed(GamepadButton::DPadRight) ? 1.0f : 0.0f) - (gamepadUiPressed(GamepadButton::DPadLeft) ? 1.0f : 0.0f);
+            my = (gamepadUiPressed(GamepadButton::DPadDown) ? 1.0f : 0.0f) - (gamepadUiPressed(GamepadButton::DPadUp) ? 1.0f : 0.0f);
             float dmag = std::hypot(mx, my);
             if (dmag > 1.0f) {
                 mx /= dmag;
@@ -524,15 +560,15 @@ namespace {
         }
 
         if (ui.interactive()) {
-            if (gamepadJustPressed(GamepadButton::A)) {
+            if (gamepadUiJustPressed(GamepadButton::A)) {
                 handleWorldPointAction(ui, screen, gamepadCursorX, gamepadCursorY);
-            } else if (gamepadJustPressed(GamepadButton::Y)) {
+            } else if (gamepadUiJustPressed(GamepadButton::Y)) {
                 togglePinAtWorld(gamepadCursorX, gamepadCursorY, ui.dp(kTouchRadius) / view.zoom, pinTool);
-            } else if (gamepadJustPressed(GamepadButton::X) && !state.walking) {
+            } else if (gamepadUiJustPressed(GamepadButton::X) && !state.walking) {
                 ask(MuiWorldmapActionType::Enter);
-            } else if (gamepadJustPressed(GamepadButton::Start)) {
+            } else if (gamepadUiJustPressed(GamepadButton::Start)) {
                 ask(MuiWorldmapActionType::Menu);
-            } else if (settings.handheld.worldmap_speed_ctrl && gamepadJustPressed(GamepadButton::RB)) {
+            } else if (settings.handheld.worldmap_speed_ctrl && gamepadUiJustPressed(GamepadButton::RB)) {
                 settings.handheld.worldmap_speed = (std::clamp(settings.handheld.worldmap_speed, 1, 3) % 3) + 1;
                 settingsSave();
                 _gsound_med_butt_press(-1, 0);
@@ -672,7 +708,9 @@ namespace {
                     cityRawName = city.name;
                 }
             }
-            bool hasQuest = explorationUxQuestMarksCity(area, cityRawName);
+            bool hasPinnedQuest = questTrackerCityHasPinnedQuest(area)
+                || (!cityRawName.empty() && questTrackerCityNameHasPinnedQuest(cityRawName.c_str()));
+            bool hasQuest = hasPinnedQuest || explorationUxQuestMarksCity(area, cityRawName);
 
             bool pressed = false;
             if (ui.touchable("worldmap.towns.list." + std::to_string(area), row, &pressed) && !scrolling && !here) {
@@ -702,7 +740,11 @@ namespace {
                 float by = text.centerY();
                 muiFillCircle(bx, by, badgeR, kSkinAmber);
                 muiStrokeCircle(bx, by, badgeR, ui.dp(1.0f), kSkinFocusGold);
-                muiDrawTextAligned(U"!", { bx - badgeR, by - badgeR, badgeR * 2.0f, badgeR * 2.0f }, ui.dp(11.0f), muiRgb(0x161205), MuiAlign::Center, MuiAlign::Center);
+                if (hasPinnedQuest) {
+                    drawWorldmapStarIcon(bx, by, badgeR * 0.65f, muiRgb(0x161205));
+                } else {
+                    muiDrawTextAligned(U"!", { bx - badgeR, by - badgeR, badgeR * 2.0f, badgeR * 2.0f }, ui.dp(11.0f), muiRgb(0x161205), MuiAlign::Center, MuiAlign::Center);
+                }
                 questBadgeW = badgeR * 2.0f + ui.dp(6.0f);
             }
             float tagSize = ui.dp(11.0f);

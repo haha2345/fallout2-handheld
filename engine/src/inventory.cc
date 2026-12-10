@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -32,6 +33,7 @@
 #include "game_dialog.h"
 #include "game_mouse.h"
 #include "game_sound.h"
+#include "gamepad_input.h"
 #include "input.h"
 #include "interface.h"
 #include "interpreter_extra.h"
@@ -42,7 +44,9 @@
 #include "message.h"
 #include "mouse.h"
 #include "mui.h"
+#include "mui_icons.h"
 #include "mui_notify.h"
+#include "mui_screens.h"
 #include "object.h"
 #include "party_member.h"
 #include "perk.h"
@@ -5122,10 +5126,116 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
     }
 
     int menuItemIndex = 0;
+    bool handledCustomMenuAction = false;
 
-    // CE: With touch controls actions are shown in radial menu around the
-    // finger, like on the map (always in the touch-only build: no mouse).
-    if (FALLOUT_TOUCH_ONLY || touchControlsIsEnabled()) {
+    // CE: With gamepad active under mobile UI, show a D-Pad navigable action list
+    // that also exposes Lock/Unlock and Mark/Unmark Junk; touch long-press keeps
+    // the finger-slide radial menu.
+    if (muiIsEnabled() && gamepadIsActive()) {
+        enum class ActionChoiceKind {
+            GameMouse,
+            ToggleLock,
+            ToggleJunk,
+        };
+        struct ActionChoice {
+            ActionChoiceKind kind;
+            int sourceIndex;
+        };
+        std::vector<MuiActionItem> menuItems;
+        std::vector<ActionChoice> choices;
+        for (int index = 0; index < actionMenuItemsLength; index++) {
+            GameMouseActionMenuItem entry = actionMenuItems[index];
+            if (entry == GAME_MOUSE_ACTION_MENU_ITEM_CANCEL) {
+                continue;
+            }
+            MuiIcon icon = MuiIcon::Look;
+            int msgId = 149;
+            const char* fallback = "Look";
+            switch (entry) {
+            case GAME_MOUSE_ACTION_MENU_ITEM_DROP:
+                icon = MuiIcon::Drop;
+                msgId = 147;
+                fallback = "Drop";
+                break;
+            case GAME_MOUSE_ACTION_MENU_ITEM_LOOK:
+                icon = MuiIcon::Look;
+                msgId = 149;
+                fallback = "Look";
+                break;
+            case GAME_MOUSE_ACTION_MENU_ITEM_USE:
+                icon = MuiIcon::Use;
+                msgId = 152;
+                fallback = "Use";
+                break;
+            case GAME_MOUSE_ACTION_MENU_ITEM_UNLOAD:
+                icon = MuiIcon::Unload;
+                msgId = 153;
+                fallback = "Unload";
+                break;
+            default:
+                continue;
+            }
+            menuItems.push_back({ icon, muiDecodeGameText(muiText(msgId, fallback)), U"", true });
+            choices.push_back({ ActionChoiceKind::GameMouse, index });
+        }
+
+        if (inventoryWindowType == INVENTORY_WINDOW_TYPE_NORMAL
+            && settings.handheld.item_lock_junk
+            && _stack[0] == gDude
+            && (item->pid & 0xFFFFFF) > 0) {
+            bool locked = explorationUxIsItemLocked(item);
+            bool junk = !locked && explorationUxIsItemJunk(item);
+            menuItems.push_back({
+                MuiIcon::Highlight,
+                muiDecodeGameText(muiText(locked ? 1630 : 1578, locked ? "Unlock Item" : "Lock Item")),
+                U"",
+                true,
+            });
+            choices.push_back({ ActionChoiceKind::ToggleLock, -1 });
+
+            bool isMoney = ProtoId(item) == ItemProtoTypeId::Money;
+            menuItems.push_back({
+                MuiIcon::FilterMisc,
+                muiDecodeGameText(muiText(junk ? 1631 : 1580, junk ? "Unmark Junk" : "Mark Junk")),
+                U"",
+                !isMoney,
+            });
+            choices.push_back({ ActionChoiceKind::ToggleJunk, -1 });
+        }
+
+        float scale = 1.0f;
+        int outputWidth = 0;
+        int outputHeight = 0;
+        if (gSdlRenderer != nullptr && SDL_GetRendererOutputSize(gSdlRenderer, &outputWidth, &outputHeight) == 0 && screenGetWidth() > 0) {
+            scale = static_cast<float>(outputWidth) / screenGetWidth();
+        }
+        MuiRect anchor = { x * scale, y * scale, 1.0f, 1.0f };
+        int chosen = muiChooseAction("inventory.item_menu", menuItems, anchor, anchor);
+        if (chosen < 0 || chosen >= static_cast<int>(choices.size())) {
+            inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);
+            windowRefresh(gInventoryWindow);
+            return;
+        }
+        if (choices[chosen].kind == ActionChoiceKind::ToggleLock) {
+            _gsound_med_butt_press(-1, 0);
+            bool nowLocked = explorationUxToggleItemLock(item);
+            muiNotify(muiText(nowLocked ? 1583 : 1584, nowLocked ? "Item locked" : "Item unlocked"), MuiNoticeKind::Log);
+            handledCustomMenuAction = true;
+        } else if (choices[chosen].kind == ActionChoiceKind::ToggleJunk) {
+            JunkToggleResult res = explorationUxToggleItemJunk(item);
+            if (res == JunkToggleResult::RejectedMoney) {
+                soundPlayFile("iisxxxx1");
+                muiNotify(muiText(1587, "Bottle caps cannot be marked as junk"), MuiNoticeKind::Warning);
+            } else {
+                _gsound_med_butt_press(-1, 0);
+                bool nowJunk = (res == JunkToggleResult::Marked);
+                muiNotify(muiText(nowJunk ? 1585 : 1586, nowJunk ? "Marked as junk" : "Removed junk mark"), MuiNoticeKind::Log);
+            }
+            handledCustomMenuAction = true;
+        } else {
+            menuItemIndex = choices[chosen].sourceIndex;
+        }
+    } else if (FALLOUT_TOUCH_ONLY || touchControlsIsEnabled()) {
         menuItemIndex = touchControlsChooseActionMenuItem(actionMenuItems, actionMenuItemsLength, x, y);
         if (menuItemIndex == -1) {
             inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);
@@ -5228,11 +5338,13 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
 
     _display_inventory(_stack_offset[_curr_stack], -1, inventoryWindowType);
 
-    int actionMenuItem = actionMenuItems[menuItemIndex];
+    int actionMenuItem = handledCustomMenuAction ? GAME_MOUSE_ACTION_MENU_ITEM_INVALID : actionMenuItems[menuItemIndex];
 
-    gInventoryLastMenuAction = actionMenuItem;
-    gInventoryLastMenuItem = item;
-    gInventoryLastMenuVersion++;
+    if (!handledCustomMenuAction) {
+        gInventoryLastMenuAction = actionMenuItem;
+        gInventoryLastMenuItem = item;
+        gInventoryLastMenuVersion++;
+    }
 
     switch (actionMenuItem) {
     case GAME_MOUSE_ACTION_MENU_ITEM_DROP:
@@ -5317,15 +5429,58 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
     _adjust_fid();
 }
 
+// Computes how many copies of [item]'s PID [_stack[0]] may drop/sell under
+// the Guarded Item Lock rule (equipped instances + at least 1 copy stay
+// protected; excess unequipped copies can be dropped or offered for sale).
+static int inventoryGetAllowedLockedMoveCount(Object* item, Object** itemSlot, Object* playerTable = nullptr)
+{
+    if (item == nullptr || !explorationUxIsItemLocked(item)) {
+        return INT_MAX;
+    }
+    if (itemSlot != nullptr
+        || item == gInventoryArmor
+        || item == gInventoryLeftHandItem
+        || item == gInventoryRightHandItem) {
+        return 0;
+    }
+    int rawPid = item->pid & 0xFFFFFF;
+    if (rawPid <= 0) {
+        return INT_MAX;
+    }
+    int equippedCount = 0;
+    if (gInventoryArmor != nullptr && (gInventoryArmor->pid & 0xFFFFFF) == rawPid) {
+        equippedCount++;
+    }
+    if (gInventoryLeftHandItem != nullptr && (gInventoryLeftHandItem->pid & 0xFFFFFF) == rawPid) {
+        equippedCount++;
+    }
+    if (gInventoryRightHandItem != nullptr
+        && gInventoryRightHandItem != gInventoryLeftHandItem
+        && (gInventoryRightHandItem->pid & 0xFFFFFF) == rawPid) {
+        equippedCount++;
+    }
+    Object* critter = _stack[0];
+    int totalCarried = equippedCount;
+    if (critter != nullptr) {
+        totalCarried += objectGetCarriedQuantityByProtoId(critter, ProtoId(item));
+    }
+    int tableQty = playerTable != nullptr ? objectGetCarriedQuantityByProtoId(playerTable, ProtoId(item)) : 0;
+    totalCarried += tableQty;
+    int allowedTotal = handheldAllowedLockedSaleCount(true, totalCarried, equippedCount);
+    return std::max(0, allowedTotal - tableQty);
+}
+
 // Drops [quantity] of the item at [keyCode] to the ground ([askQuantity] -
 // lets the player choose how many).
 static void inventoryDropToGround(int keyCode, Object* item, Object** itemSlot, Object* owner, int quantity, bool askQuantity)
 {
-    if (explorationUxIsItemLocked(item)) {
+    int allowed = inventoryGetAllowedLockedMoveCount(item, itemSlot);
+    if (allowed <= 0) {
         soundPlayFile("iisxxxx1");
-        muiNotify(muiText(1582, "Item is locked against drop or sale"), MuiNoticeKind::Warning);
+        muiNotify(muiText(1619, "Protected last/equipped locked item"), MuiNoticeKind::Warning);
         return;
     }
+    quantity = std::min(quantity, allowed);
 
     bool inventoryMoveAlreadyChecked = false;
     if (itemSlot != nullptr) {
@@ -7121,6 +7276,15 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
             if (quantity == 0) {
                 break;
             }
+            if (action.playerSide && toTable && !gGameDialogSpeakerIsPartyMember && explorationUxIsItemLocked(action.item)) {
+                int allowed = inventoryGetAllowedLockedMoveCount(action.item, nullptr, playerTable);
+                if (allowed <= 0) {
+                    soundPlayFile("iisxxxx1");
+                    muiNotify(muiText(1619, "Protected last/equipped locked item"), MuiNoticeKind::Warning);
+                    break;
+                }
+                quantity = std::min(quantity, allowed);
+            }
 
             int quantityToMove = action.quickMoveAll
                 ? quantity
@@ -7421,6 +7585,17 @@ static void _drag_item_loop(Object* item, bool immediate)
 // 0x474DAC barter_move_inventory
 static void barterMoveToTable(Object* item, int quantity, int slotIndex, int indexOffset, Object* npc, Object* sourceTable, bool fromDude)
 {
+    if (fromDude && !gGameDialogSpeakerIsPartyMember && explorationUxIsItemLocked(item)) {
+        int allowed = inventoryGetAllowedLockedMoveCount(item, nullptr, sourceTable);
+        if (allowed <= 0) {
+            soundPlayFile("iisxxxx1");
+            muiNotify(muiText(1619, "Protected last/equipped locked item"), MuiNoticeKind::Warning);
+            inventorySetCursor(INVENTORY_WINDOW_CURSOR_HAND);
+            return;
+        }
+        quantity = std::min(quantity, allowed);
+    }
+
     Rect rect;
     if (fromDude) {
         rect.left = 31;

@@ -3362,7 +3362,9 @@ static int _combat_input()
 
         bool suppressReloadCmd = false;
         bool suppressHighlightCmd = false;
-        if (!muiHasModal() && gamepadIsActive() && !gameUiIsDisabled() && gameMouseIsMapInputEnabled()) {
+        if (!muiHasModal() && gamepadIsActive() && !gameUiIsDisabled() && gameMouseIsMapInputEnabled()
+            && !touchControlsIsTargetingMode(gameMouseGetMode())
+            && !touchControlsGamepadHandledTargetingFrame()) {
             if (combatTacticsHandleGamepadInput(&suppressReloadCmd)) {
                 break;
             }

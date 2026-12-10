@@ -707,3 +707,63 @@
 {1612}{}{Imported %d save slot(s) via Wi-Fi}
 {1613}{}{Sent save archive to browser}
 {1614}{}{Close Server}
+{1615}{}{More}
+{1616}{}{Save to slot:}
+{1617}{}{Cancel Save}
+{1618}{}{Tap a preset slot to overwrite with current gear}
+{1619}{}{Protected last/equipped locked item}
+{1620}{}{Pin Wheel}
+{1621}{}{Pinned}
+{1622}{}{Balance}
+{1623}{}{OFFER}
+{1624}{}{Price}
+{1625}{}{Wt}
+{1626}{}{DMG}
+{1627}{}{AC}
+{1628}{}{Ammo}
+{1629}{}{Select an item to inspect}
+{1630}{}{Unlock Item}
+{1631}{}{Unmark Junk}
+{1632}{}{Hold to overwrite}
+{1633}{}{Quest Log}
+{1634}{}{[New Quest] %s: %s}
+{1635}{}{[Quest Done] %s: %s}
+{1636}{}{Active (%d)}
+{1637}{}{Done (%d)}
+{1638}{}{All (%d)}
+{1639}{}{By Area}
+{1640}{}{Track}
+{1641}{}{Tracked}
+{1642}{}{Untrack}
+{1643}{}{Up to 3 quests can be tracked}
+{1644}{}{No active quests yet}
+{1645}{}{No completed quests yet}
+{1646}{}{Current Area Quests}
+{1647}{}{Tracked Quests}
+{1648}{}{View All Quests}
+{1649}{}{Current}
+{1650}{}{Quest pinned to tracker}
+{1651}{}{Quest removed from tracker}
+{1652}{}{No tracked quests}
+{1653}{}{[X] Track}
+{1654}{}{LT/RT Filter}
+{1655}{}{Handheld & Mod Control Center}
+{1656}{}{Vanilla Game & System}
+{1657}{}{HUD Complexity Preset}
+{1658}{}{Classic Clean}
+{1659}{}{Handheld Ergonomic}
+{1660}{}{Tablet Full}
+{1661}{}{Hide floating assists; keep core status & weapon bar only}
+{1662}{}{Small radar, collapsed party badge & mutex interactive cards}
+{1663}{}{Medium radar & expanded party portrait strip for large screens}
+{1664}{}{Reset This Page Defaults}
+{1665}{}{Page settings reset and saved}
+{1666}{}{Open QR Save Server}
+{1667}{}{Settings on this tab apply and save immediately}
+{1668}{}{Collapsed Party Badge}
+{1669}{}{Release to Confirm}
+{1670}{}{Center to Cancel}
+{1671}{}{Hold: Use Item}
+{1672}{}{Switch Mode}
+{1673}{}{Preset Applied}
+{1674}{}{Party (%d)}

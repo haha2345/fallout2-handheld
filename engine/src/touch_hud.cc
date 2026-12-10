@@ -76,6 +76,7 @@ namespace {
     constexpr int kEventOpenTacticalRadial = 9;
     constexpr int kEventSearchPulse = 10;
     constexpr int kEventSwitchLoadout = 11;
+    constexpr int kEventQuestLog = 12;
     // Attack mode chip `index` - `kEventModeBase + index`.
     constexpr int kEventModeBase = 100;
     // Custom pinned wheel slot `index` - `kEventPinnedWheelBase + index`.
@@ -285,27 +286,17 @@ namespace {
     enum RadialSysId {
         kRadialSysInventory = 1,
         kRadialSysCharacter,
+        kRadialSysQuestLog,
         kRadialSysPipboy,
         kRadialSysMap,
         kRadialSysSkills,
-        kRadialSysAreaInfo,
-        kRadialSysMenu,
+        kRadialSysQuickSave,
         kRadialSysControlCenter,
     };
 
     enum RadialTacId {
-        kRadialTacQuickSave = 10,
-        kRadialTacQuickLoad,
-        kRadialTacEnemySpeed,
-        kRadialTacHealthBars,
-        kRadialTacApproachAttack,
-        kRadialTacRangePreview,
-        kRadialTacAutoCombat,
+        kRadialTacAutoCombat = 10,
         kRadialTacQuickMeds,
-        kRadialTacTacticalView,
-        kRadialTacStartCombat,
-        kRadialTacAutoCombatStyle,
-        kRadialTacMinimap,
         kRadialTacSearchPulse,
         kRadialTacSwitchLoadout,
         kRadialTacPinnedBase = 1000,
@@ -512,16 +503,26 @@ namespace {
             []() { return hudVisible(); });
     }
 
-    // While the game waits for a skill's target: which skill, at the top.
+    // While the game waits for a skill's or Use-On item's target: show active action at the top.
     void buildTargetHint(MuiContext& ui)
     {
         Skill skill = targetingSkill();
-        if (skill == SKILL_INVALID) {
+        int mouseMode = gameMouseGetMode();
+        std::u32string name;
+        if (skill != SKILL_INVALID) {
+            name = muiDecodeGameText(skillGetName(skill));
+        } else if (mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
+            Object* item = nullptr;
+            if (interfaceGetActiveItem(&item) != -1 && item != nullptr) {
+                name = muiDecodeGameText(itemGetName(item));
+            } else {
+                name = muiDecodeGameText(text({ 1324, "Use Item" }));
+            }
+        } else {
             return;
         }
 
         const MuiTheme& theme = muiTheme();
-        std::u32string name = muiDecodeGameText(skillGetName(skill));
         float size = ui.dp(14.0f);
         float iconSize = ui.dp(18.0f);
         float padding = ui.dp(10.0f);
@@ -529,10 +530,15 @@ namespace {
         float height = ui.dp(30.0f);
         MuiRect safe = ui.safeRect();
         MuiRect hint = { safe.centerX() - width / 2.0f, safe.y + ui.dp(38.0f), width, height };
-        muiFillRoundRect(hint, ui.dp(6.0f), kPanelColor);
-        muiStrokeRoundRect(hint, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
+        bool pressed = false;
+        bool tapped = ui.touchable("hud.target_hint", hint, &pressed);
+        muiFillRoundRect(hint, ui.dp(6.0f), pressed ? theme.buttonPressed : kPanelColor);
+        muiStrokeRoundRect(hint, ui.dp(6.0f), ui.dp(1.2f), theme.accent);
         muiDrawIcon(MuiIcon::Target, hint.x + padding + iconSize / 2.0f, hint.centerY(), iconSize, theme.accent);
         muiDrawTextAligned(name, { hint.x + padding + iconSize + ui.dp(8.0f), hint.y, width, hint.h }, size, theme.text, MuiAlign::Start, MuiAlign::Center);
+        if (tapped && gEnabled) {
+            sendCommand({ GameCommandType::Hud, kEventCancelTarget });
+        }
     }
 
     // Long press on a button shows its name instead of acting.
@@ -1168,6 +1174,9 @@ namespace {
 
         float left = overflow ? view.x - offset : view.x + (view.w - total) / 2.0f;
 
+        // 4 dp Hit-Slop catcher around chips so mis-taps never bleed onto the map to waste AP walking.
+        ui.region(view.inset(-ui.dp(4.0f)));
+
         muiPushClip(view);
         for (size_t index = 0; index < chips.size(); index++) {
             const Chip& chip = chips[index];
@@ -1646,28 +1655,49 @@ namespace {
         struct HintEntry {
             GamepadHintButton btn;
             std::u32string label;
+            bool highlight = false;
+        };
+
+        auto undoMoveShortLabel = []() -> std::u32string {
+            std::string raw = text({ 1591, "Undo Move (+%d AP)" });
+            size_t parenPos = raw.find(" (");
+            if (parenPos != std::string::npos) {
+                raw.resize(parenPos);
+            }
+            return muiDecodeGameText(raw.c_str());
         };
 
         std::vector<HintEntry> entries;
+        int mouseMode = gameMouseGetMode();
+        bool skillOrItemTargeting = (targetingSkill() != SKILL_INVALID || mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR);
         if (muiRadialIsOpen()) {
             entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1308, "Target" })) });
             entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1327, "Confirm" })) });
             entries.push_back({ GamepadHintButton::B, muiDecodeGameText(text({ 1309, "Cancel" })) });
+        } else if (skillOrItemTargeting) {
+            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1301, "Cursor" })) });
+            entries.push_back({ GamepadHintButton::DPad, muiDecodeGameText(text({ 1366, "Switch Target" })) });
+            entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1313, "Use" })) });
+            entries.push_back({ GamepadHintButton::B, muiDecodeGameText(text({ 1309, "Cancel" })) });
         } else if (isInCombat()) {
-            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1300, "Move" })) });
+            if (combatTacticsCanUndoMove()) {
+                entries.push_back({ GamepadHintButton::B, undoMoveShortLabel(), true });
+            } else {
+                entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1300, "Move" })) });
+            }
             entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1316, "Attack" })) });
             entries.push_back({ GamepadHintButton::X, muiDecodeGameText(text({ 1367, "Attack Mode" })) });
-            entries.push_back({ GamepadHintButton::Y, muiDecodeGameText(text({ 1368, "Aim" })) });
             entries.push_back({ GamepadHintButton::RB, muiDecodeGameText(text({ 1366, "Switch Target" })) });
-            entries.push_back({ GamepadHintButton::RT, muiDecodeGameText(text({ 1329, "Quick Meds" })) });
             entries.push_back({ GamepadHintButton::LB, muiDecodeGameText(text({ 1322, "Hold LB+RB End Turn" })) });
         } else {
-            entries.push_back({ GamepadHintButton::LeftStick, muiDecodeGameText(text({ 1300, "Move" })) });
             entries.push_back({ GamepadHintButton::A, muiDecodeGameText(text({ 1302, "Interact" })) });
             entries.push_back({ GamepadHintButton::X, muiDecodeGameText(text({ 1303, "Action Menu" })) });
             entries.push_back({ GamepadHintButton::Y, muiDecodeGameText(text({ 1304, "Nearby / Highlight" })) });
             entries.push_back({ GamepadHintButton::LB, muiDecodeGameText(text({ 1305, "System Wheel" })) });
             entries.push_back({ GamepadHintButton::RB, muiDecodeGameText(text({ 1306, "Tactics Wheel" })) });
+        }
+        if (entries.size() > 5) {
+            entries.resize(5);
         }
 
         float textSize = ui.dp(10.5f);
@@ -1718,13 +1748,18 @@ namespace {
             }
             float kw = muiTextWidth(keyLabels[i], keySize) + keyPad * 2.0f;
             MuiRect keyCap = { x, pillY, kw, pillH };
-            muiFillRoundRect(keyCap, ui.dp(2.5f), muiRgb(0x23251E));
-            muiStrokeRoundRect(keyCap, ui.dp(2.5f), ui.dp(0.9f), kSkinBronze);
-            muiDrawTextAligned(keyLabels[i], keyCap, keySize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            float lw = muiTextWidth(entries[i].label, textSize);
+            if (entries[i].highlight) {
+                MuiRect hiPill = { x - ui.dp(3.0f), pillY - ui.dp(1.0f), itemWidths[i] + ui.dp(6.0f), pillH + ui.dp(2.0f) };
+                muiFillRoundRect(hiPill, ui.dp(3.0f), muiRgb(0x362909, 235));
+                muiStrokeRoundRect(hiPill, ui.dp(3.0f), ui.dp(1.0f), kSkinFocusGold);
+            }
+            muiFillRoundRect(keyCap, ui.dp(2.5f), entries[i].highlight ? muiRgb(0x4A380C) : muiRgb(0x23251E));
+            muiStrokeRoundRect(keyCap, ui.dp(2.5f), ui.dp(0.9f), entries[i].highlight ? kSkinFocusGold : kSkinBronze);
+            muiDrawTextAligned(keyLabels[i], keyCap, keySize, entries[i].highlight ? kSkinFocusGold : kSkinAmber, MuiAlign::Center, MuiAlign::Center);
 
             float lx = keyCap.right() + keyGap;
-            float lw = muiTextWidth(entries[i].label, textSize);
-            muiDrawTextAligned(entries[i].label, { lx, bar.y + ui.dp(0.5f), lw, bar.h }, textSize, muiRgb(0xDCE3D0), MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(entries[i].label, { lx, bar.y + ui.dp(0.5f), lw, bar.h }, textSize, entries[i].highlight ? kSkinAmber : muiRgb(0xDCE3D0), MuiAlign::Start, MuiAlign::Center);
             x += itemWidths[i] + itemGap;
         }
         muiPopClip();
@@ -1843,10 +1878,10 @@ namespace {
 
         std::vector<HudPlacedGroup> groups = hudLayoutPlace(layout, metrics);
 
-        MuiRect logButton = { safe.x + ui.dp(6.0f), safe.bottom() - hintReserve - ui.dp(44.0f), ui.dp(38.0f), ui.dp(38.0f) };
+        MuiRect logButton = { safe.x + ui.dp(6.0f), safe.bottom() - hintReserve - ui.dp(48.0f), ui.dp(42.0f), ui.dp(42.0f) };
         MuiRect weaponGroup = { safe.right() - ui.dp(220.0f), safe.bottom() - hintReserve - ui.dp(90.0f), ui.dp(210.0f), ui.dp(86.0f) };
         MuiRect weaponPanelRect = weaponGroup;
-        MuiRect systemGroup = { safe.x + ui.dp(6.0f), safe.y + ui.dp(6.0f), ui.dp(120.0f), ui.dp(38.0f) };
+        MuiRect systemGroup = { safe.x + ui.dp(6.0f), safe.y + ui.dp(6.0f), ui.dp(132.0f), ui.dp(42.0f) };
 
         for (const HudPlacedGroup& group : groups) {
             if (group.id == HudGroupId::Weapon) {
@@ -2178,6 +2213,17 @@ bool touchHudHandleEvent(int eventCode)
             explorationUxApplyLoadoutNow(-1);
         }
         return true;
+    case kEventQuestLog:
+        if (interfaceBarEnabled()) {
+            PipboyUnavailable reason = pipboyUnavailableReason();
+            if (reason != PipboyUnavailable::None) {
+                pipboyShowUnavailable(reason);
+            } else {
+                soundPlayFile("ib1p1xx1");
+                pipboyOpen(PIPBOY_OPEN_INTENT_QUESTS);
+            }
+        }
+        return true;
     }
 
     if (eventCode >= kEventPinnedWheelBase && eventCode < kEventPinnedWheelBase + 8) {
@@ -2216,13 +2262,12 @@ void touchHudOpenSystemRadial(float centerX, float centerY)
     std::vector<MuiRadialItem> items = {
         { kRadialSysInventory, MuiIcon::Inventory, muiDecodeGameText(text({ 103, "Inventory" })), invCost, !invBlocked, false },
         { kRadialSysCharacter, MuiIcon::Character, muiDecodeGameText(text({ 104, "Character" })), U"", true, false },
+        { kRadialSysQuestLog, MuiIcon::Review, muiDecodeGameText(text({ 1633, "Quest Log" })), U"", pipboyOk && !isInCombat(), false },
         { kRadialSysPipboy, MuiIcon::Pipboy, muiDecodeGameText(text({ 105, "Pip-Boy" })), U"", pipboyOk, false },
         { kRadialSysMap, MuiIcon::Map, muiDecodeGameText(text({ 106, "Map" })), U"", true, false },
         { kRadialSysSkills, MuiIcon::Skills, muiDecodeGameText(text({ 107, "Skills" })), U"", true, targetingSkill() != SKILL_INVALID },
-        // Area Info state lives in exploration_ux (not the HUD message log drawer gLogOpen).
-        { kRadialSysAreaInfo, MuiIcon::Log, muiDecodeGameText(text({ 1328, "Area Info" })), U"", true, false },
-        { kRadialSysMenu, MuiIcon::Menu, muiDecodeGameText(text({ 100, "Menu" })), U"", true, false },
-        { kRadialSysControlCenter, MuiIcon::Science, muiDecodeGameText(text({ 1459, "Handheld Control Center" })), U"", true, false },
+        { kRadialSysQuickSave, MuiIcon::QuickSave, muiDecodeGameText(text({ 101, "Quick save" })), U"", true, false },
+        { kRadialSysControlCenter, MuiIcon::Menu, muiDecodeGameText(text({ 217, "Settings" })), U"", true, false },
     };
 
     muiRadialOpen(text({ 1305, "System Wheel" }), centerX, centerY, items, [](int id) {
@@ -2233,6 +2278,9 @@ void touchHudOpenSystemRadial(float centerX, float centerY)
         case kRadialSysCharacter:
             gameCommandPost(GameCommandType::Character);
             break;
+        case kRadialSysQuestLog:
+            gameCommandPost(GameCommandType::Hud, kEventQuestLog);
+            break;
         case kRadialSysPipboy:
             gameCommandPost(GameCommandType::Pipboy);
             break;
@@ -2242,11 +2290,8 @@ void touchHudOpenSystemRadial(float centerX, float centerY)
         case kRadialSysSkills:
             gameCommandPost(GameCommandType::Skilldex);
             break;
-        case kRadialSysAreaInfo:
-            gameCommandPost(GameCommandType::Hud, kEventAreaInfo);
-            break;
-        case kRadialSysMenu:
-            gameCommandPost(GameCommandType::Menu);
+        case kRadialSysQuickSave:
+            gameCommandPost(GameCommandType::QuickSave);
             break;
         case kRadialSysControlCenter:
             gameCommandPost(GameCommandType::Hud, kEventControlCenter);
@@ -2261,14 +2306,6 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         return;
     }
 
-    int speed = std::clamp(settings.handheld.enemy_turn_speed, 1, 4);
-    std::u32string speedDetail = numberText(speed) + U"x";
-
-    int hbMode = std::clamp(settings.handheld.health_bars, 0, 2);
-    std::u32string hbDetail = muiDecodeGameText(text(
-        hbMode == 0 ? HudText { 1456, "Off" }
-                    : (hbMode == 1 ? HudText { 1457, "Bars Only" } : HudText { 1458, "Bars + Numbers" })));
-
     auto onOff = [](bool v) -> std::u32string {
         return v ? U"ON" : U"OFF";
     };
@@ -2280,49 +2317,24 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         medCount += objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::HealingPowder));
     }
 
-    static const HudText kAutoStyles[4] = {
-        { 1519, "Balanced" },
-        { 1520, "Aggressive" },
-        { 1521, "Ranged" },
-        { 1522, "Auto-Heal" },
+    static const HudText kLoadoutNames[3] = {
+        { 1596, "Combat" },
+        { 1597, "Speech" },
+        { 1598, "Tech" },
     };
-    int autoStyleIdx = std::clamp(settings.handheld.combat_auto_style, 0, 3);
-    std::u32string autoStyleDetail = muiDecodeGameText(text(kAutoStyles[autoStyleIdx]));
+    int curLoadout = std::clamp(settings.handheld.active_loadout, 0, 2);
 
+    // 4..8 sectors (never > 8, never paginate).
     std::vector<MuiRadialItem> items = {
-        { kRadialTacQuickSave, MuiIcon::QuickSave, muiDecodeGameText(text({ 101, "Quick save" })), U"", true, false },
-        { kRadialTacQuickLoad, MuiIcon::QuickLoad, muiDecodeGameText(text({ 102, "Quick load" })), U"", true, false },
-        { kRadialTacEnemySpeed, MuiIcon::Play, muiDecodeGameText(text({ 1341, "Enemy Turn Speed" })), speedDetail, true, speed > 1 },
-        { kRadialTacHealthBars, MuiIcon::HitPoints, muiDecodeGameText(text({ 1342, "Health Bars" })), hbDetail, true, hbMode > 0 },
-        { kRadialTacApproachAttack, MuiIcon::Kick, muiDecodeGameText(text({ 1340, "Approach & Attack" })), onOff(settings.handheld.approach_attack), true, settings.handheld.approach_attack },
-        { kRadialTacRangePreview, MuiIcon::Target, muiDecodeGameText(text({ 1344, "Range & Burst Warning" })), onOff(settings.handheld.range_preview), true, settings.handheld.range_preview },
-        { kRadialTacAutoCombat, MuiIcon::Burst, muiDecodeGameText(text({ 1345, "Auto Combat" })), onOff(settings.handheld.combat_auto), true, settings.handheld.combat_auto },
-        { kRadialTacAutoCombatStyle, MuiIcon::Skills, muiDecodeGameText(text({ 1518, "Auto-Combat Style" })), autoStyleDetail, true, autoStyleIdx != 0 },
         { kRadialTacQuickMeds, MuiIcon::Stimpak, muiDecodeGameText(text({ 1329, "Quick Meds" })), numberText(medCount), medCount > 0, medCount > 0 },
-        { kRadialTacMinimap, MuiIcon::Map, muiDecodeGameText(text({ 1561, "Minimap" })), onOff(settings.handheld.hud_minimap), true, settings.handheld.hud_minimap },
-        { kRadialTacTacticalView, MuiIcon::TacticalView, muiDecodeGameText(text({ 373, "Tactical view" })), onOff(tacticalViewIsOn()), settings.enhancements.tactical_view, tacticalViewIsOn() },
+        { kRadialTacSwitchLoadout, MuiIcon::FilterArmor, muiDecodeGameText(text({ 1603, "Switch Loadout" })), muiDecodeGameText(text(kLoadoutNames[curLoadout])), settings.handheld.loadout_presets_enabled && gDude != nullptr, false },
+        { kRadialTacSearchPulse, MuiIcon::Highlight, muiDecodeGameText(text({ 1562, "Sonar Scan" })), U"", settings.handheld.active_search_pulse, touchHudIsHighlightActive() },
+        { kRadialTacAutoCombat, MuiIcon::Burst, muiDecodeGameText(text({ 1345, "Auto Combat" })), onOff(settings.handheld.combat_auto), true, settings.handheld.combat_auto },
     };
-
-    if (!isInCombat()) {
-        items.insert(items.begin(), { kRadialTacStartCombat, MuiIcon::Aim, muiDecodeGameText(text(kTextStartCombat)), U"", true, false });
-        if (settings.handheld.active_search_pulse) {
-            items.push_back({ kRadialTacSearchPulse, MuiIcon::Highlight, muiDecodeGameText(text({ 1562, "Sonar Scan" })), U"", true, touchHudIsHighlightActive() });
-        }
-    }
-
-    if (settings.handheld.loadout_presets_enabled && gDude != nullptr) {
-        static const HudText kLoadoutNames[3] = {
-            { 1596, "Combat" },
-            { 1597, "Speech" },
-            { 1598, "Tech" },
-        };
-        int curLoadout = std::clamp(settings.handheld.active_loadout, 0, 2);
-        items.push_back({ kRadialTacSwitchLoadout, MuiIcon::FilterArmor, muiDecodeGameText(text({ 1603, "Switch Loadout" })), muiDecodeGameText(text(kLoadoutNames[curLoadout])), true, false });
-    }
 
     if (settings.handheld.custom_wheel_slots && gDude != nullptr) {
         std::vector<int> pinned = explorationUxGetPinnedWheelPids();
-        for (size_t i = 0; i < pinned.size() && i < 4; i++) {
+        for (size_t i = 0; i < pinned.size() && i < 4 && items.size() < 8; i++) {
             Object* item = objectGetCarriedObjectByProtoId(gDude, ProtoId(pinned[i]));
             int qty = objectGetCarriedQuantityByProtoId(gDude, ProtoId(pinned[i]));
             if (item != nullptr && qty > 0) {
@@ -2340,56 +2352,9 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
         };
 
         switch (id) {
-        case kRadialTacQuickSave:
-            gameCommandPost(GameCommandType::QuickSave);
-            break;
-        case kRadialTacQuickLoad:
-            gameCommandPost(GameCommandType::Hud, kEventQuickLoad);
-            break;
-        case kRadialTacEnemySpeed: {
-            int next = (std::clamp(settings.handheld.enemy_turn_speed, 1, 4) % 4) + 1;
-            settings.handheld.enemy_turn_speed = next;
-            notifySetting({ 1341, "Enemy Turn Speed" }, numberText(next) + U"x");
-            break;
-        }
-        case kRadialTacHealthBars: {
-            int next = (std::clamp(settings.handheld.health_bars, 0, 2) + 1) % 3;
-            settings.handheld.health_bars = next;
-            std::u32string label = muiDecodeGameText(text(
-                next == 0 ? HudText { 1456, "Off" }
-                          : (next == 1 ? HudText { 1457, "Bars Only" } : HudText { 1458, "Bars + Numbers" })));
-            notifySetting({ 1342, "Health Bars" }, label);
-            break;
-        }
-        case kRadialTacApproachAttack:
-            settings.handheld.approach_attack = !settings.handheld.approach_attack;
-            notifySetting({ 1340, "Approach & Attack" }, settings.handheld.approach_attack ? U"ON" : U"OFF");
-            break;
-        case kRadialTacRangePreview:
-            settings.handheld.range_preview = !settings.handheld.range_preview;
-            notifySetting({ 1344, "Range & Burst Warning" }, settings.handheld.range_preview ? U"ON" : U"OFF");
-            break;
         case kRadialTacAutoCombat:
             settings.handheld.combat_auto = !settings.handheld.combat_auto;
             notifySetting({ 1345, "Auto Combat" }, settings.handheld.combat_auto ? U"ON" : U"OFF");
-            break;
-        case kRadialTacAutoCombatStyle: {
-            static const HudText kStyles[4] = {
-                { 1519, "Balanced" },
-                { 1520, "Aggressive" },
-                { 1521, "Ranged" },
-                { 1522, "Auto-Heal" },
-            };
-            int next = (std::clamp(settings.handheld.combat_auto_style, 0, 3) + 1) % 4;
-            settings.handheld.combat_auto_style = next;
-            settingsSave();
-            notifySetting({ 1518, "Auto-Combat Style" }, muiDecodeGameText(text(kStyles[next])));
-            break;
-        }
-        case kRadialTacMinimap:
-            settings.handheld.hud_minimap = !settings.handheld.hud_minimap;
-            settingsSave();
-            notifySetting({ 1561, "Minimap" }, settings.handheld.hud_minimap ? U"ON" : U"OFF");
             break;
         case kRadialTacSearchPulse:
             gameCommandPost(GameCommandType::Hud, kEventSearchPulse);
@@ -2399,12 +2364,6 @@ void touchHudOpenTacticalRadial(float centerX, float centerY)
             break;
         case kRadialTacQuickMeds:
             gameCommandPost(GameCommandType::Hud, kEventQuickMeds);
-            break;
-        case kRadialTacTacticalView:
-            gameCommandPost(GameCommandType::Hud, kEventTacticalView);
-            break;
-        case kRadialTacStartCombat:
-            gameCommandPost(GameCommandType::StartCombat);
             break;
         default:
             if (id >= kRadialTacPinnedBase && id < kRadialTacPinnedBase + 8) {

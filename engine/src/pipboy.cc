@@ -559,6 +559,11 @@ void pipboyShowUnavailable(PipboyUnavailable reason)
 
 int pipboyOpen(int intent)
 {
+    if (isInCombat()) {
+        pipboyShowUnavailable(PipboyUnavailable::InCombat);
+        return 0;
+    }
+
     if (!pipboyIsWorn()) {
         pipboyShowUnavailable(PipboyUnavailable::NotWorn);
         return 0;
@@ -589,6 +594,9 @@ int pipboyOpen(int intent)
 
         if (intent == PIPBOY_OPEN_INTENT_REST) {
             keyCode = 504;
+            intent = PIPBOY_OPEN_INTENT_UNSPECIFIED;
+        } else if (intent == PIPBOY_OPEN_INTENT_QUESTS) {
+            keyCode = 500;
             intent = PIPBOY_OPEN_INTENT_UNSPECIFIED;
         }
 
@@ -982,6 +990,7 @@ void pipboyInit()
 // NOTE: Uncollapsed 0x497918.
 void pipboyReset()
 {
+    questFree();
     restHealTime = 180;
     pipboyRestOptionsReset();
     _pip_init_();
@@ -3185,6 +3194,34 @@ std::vector<PipboyQuestLocation> pipboyGetQuests()
     }
 
     return locations;
+}
+
+std::vector<PipboyQuestDef> pipboyGetQuestDefs()
+{
+    if (gQuestDescriptions == nullptr || gQuestsCount <= 0) {
+        if (questInit() == -1) {
+            return {};
+        }
+    }
+
+    std::vector<PipboyQuestDef> defs;
+    if (gQuestDescriptions == nullptr || gQuestsCount <= 0) {
+        return defs;
+    }
+
+    defs.reserve(static_cast<size_t>(gQuestsCount));
+    for (int index = 0; index < gQuestsCount; index++) {
+        const QuestDescription& q = gQuestDescriptions[index];
+        PipboyQuestDef def;
+        def.index = index;
+        def.location = q.location;
+        def.description = q.description;
+        def.gvar = q.gvar;
+        def.displayThreshold = q.displayThreshold;
+        def.completedThreshold = q.completedThreshold;
+        defs.push_back(def);
+    }
+    return defs;
 }
 
 std::vector<PipboyHolodisk> pipboyGetHolodisks()

@@ -58,6 +58,7 @@
 #include "platform_compat.h"
 #include "preferences.h"
 #include "proto.h"
+#include "quest_tracker.h"
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
@@ -359,6 +360,7 @@ int gameInitWithOptions(const char* windowTitle, bool isMapper, int font, Window
     debugPrint(">CharEditInit\t");
 
     pipboyInit();
+    questTrackerInit();
     debugPrint(">pip_init\t\t");
 
     _InitLoadSave();
@@ -513,6 +515,7 @@ void gameReset()
     partyMembersReset();
     characterEditorInit();
     pipboyReset();
+    questTrackerReset();
     _ResetLoadSave();
     gameDialogReset();
     combatReset();
@@ -605,6 +608,10 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
     // NOTE: Uninline.
     if (gameGetState() == GameState::DialogRequested) {
         _gdialogSystemEnter();
+    }
+
+    if (gGameLoaded && !GameMode::isInGameMode(GameMode::kDialog | GameMode::kLoadGame | GameMode::kSaveGame | GameMode::kPipboy)) {
+        questTrackerPollTransitions(false);
     }
 
 #if FALLOUT_TOUCH_ONLY

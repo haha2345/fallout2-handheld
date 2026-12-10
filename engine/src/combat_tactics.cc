@@ -1786,7 +1786,9 @@ bool combatTacticsHandleGamepadInput(bool* outSuppressReloadCommand)
     }
 
     if (muiHasModal() || !gamepadIsActive() || muiRadialIsOpen() || gDude == nullptr
-        || gameUiIsDisabled() || !gameMouseIsMapInputEnabled()) {
+        || gameUiIsDisabled() || !gameMouseIsMapInputEnabled()
+        || touchControlsIsTargetingMode(gameMouseGetMode())
+        || touchControlsGamepadHandledTargetingFrame()) {
         gPrevRtDown = false;
         gLbRbComboActive = false;
         gLbRbEndTurnFired = false;
@@ -1879,10 +1881,14 @@ bool combatTacticsHandleGamepadInput(bool* outSuppressReloadCommand)
         muiSkinPlayButtonSound(false);
     }
 
-    // 4. B interrupts auto-combat and pending approach move.
+    // 4. Strict B priority (after wheel/modal & called-shot/throw/pending target):
+    //    pure-move undo -> interrupt auto-combat.
     if (gamepadJustPressed(GamepadButton::B)) {
-        if (settings.handheld.combat_auto) {
+        if (combatTacticsCanUndoMove()) {
+            gMoveUndoRequested = true;
+        } else if (settings.handheld.combat_auto) {
             settings.handheld.combat_auto = false;
+            muiSkinPlayButtonSound(false);
         }
         combatTacticsCancel();
     }
@@ -2233,6 +2239,9 @@ void combatTacticsDrawHudInteractive(MuiContext& ui)
             char undoBuf[128];
             std::snprintf(undoBuf, sizeof(undoBuf), muiText(1591, "Undo Move (+%d AP)"), refundAp);
             std::u32string undoText = muiDecodeGameText(undoBuf);
+            if (gamepadIsActive()) {
+                undoText = gamepadHintLabel(GamepadHintButton::B) + U" " + undoText;
+            }
             MuiRect safe = ui.safeRect();
             float fSize = ui.dp(13.0f);
             float btnW = std::min(safe.w - ui.dp(32.0f), std::max(ui.dp(146.0f), muiTextWidth(undoText, fSize) + ui.dp(28.0f)));

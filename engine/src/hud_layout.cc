@@ -20,7 +20,7 @@ namespace fallout {
 
 // Compact size of a square HUD button, dp, tuned for 5.5" 1080p handhelds
 // so corners remain crisp without encroaching on the map view.
-constexpr float kButton = 38.0f;
+constexpr float kButton = 42.0f;
 
 // Landscape layout (Interface 1: minimal wasteland industrial HUD).
 //
@@ -51,7 +51,7 @@ static const HudLayout kLandscapeLayout = {
             true },
         { HudGroupId::Weapon, HudAnchor::BottomRight, HudFlow::Rows, HudAlign::End,
             {
-                { { HudElementId::Modes, kHudFill, 34.0f } },
+                { { HudElementId::Modes, kHudFill, 44.0f } },
                 { { HudElementId::Status, kHudFill, 20.0f } },
                 { { HudElementId::HandLeft, 98.0f, 52.0f }, { HudElementId::HandRight, 98.0f, 52.0f } },
             },
@@ -60,7 +60,7 @@ static const HudLayout kLandscapeLayout = {
             { { { HudElementId::Indicators, 220.0f, 20.0f } } },
             true },
         { HudGroupId::Combat, HudAnchor::Right, HudFlow::Rows, HudAlign::End,
-            { { { HudElementId::TacticalView, 34.0f, 30.0f }, { HudElementId::EndTurn, 88.0f, 30.0f }, { HudElementId::EndCombat, 88.0f, 30.0f } } },
+            { { { HudElementId::TacticalView, 38.0f, 38.0f }, { HudElementId::EndTurn, 94.0f, 38.0f }, { HudElementId::EndCombat, 94.0f, 38.0f } } },
             true },
         { HudGroupId::GamepadHints, HudAnchor::Bottom, HudFlow::Rows, HudAlign::Center,
             { { { HudElementId::GamepadHints, 680.0f, 20.0f } } },

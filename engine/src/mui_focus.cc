@@ -324,16 +324,16 @@ namespace {
 
     NavDir pollNavigationDirection(unsigned int nowMs)
     {
-        if (gamepadRepeatPressed(GamepadButton::DPadUp)) {
+        if (gamepadUiRepeatPressed(GamepadButton::DPadUp)) {
             return NavDir::Up;
         }
-        if (gamepadRepeatPressed(GamepadButton::DPadDown)) {
+        if (gamepadUiRepeatPressed(GamepadButton::DPadDown)) {
             return NavDir::Down;
         }
-        if (gamepadRepeatPressed(GamepadButton::DPadLeft)) {
+        if (gamepadUiRepeatPressed(GamepadButton::DPadLeft)) {
             return NavDir::Left;
         }
-        if (gamepadRepeatPressed(GamepadButton::DPadRight)) {
+        if (gamepadUiRepeatPressed(GamepadButton::DPadRight)) {
             return NavDir::Right;
         }
         return pollLeftStickDirection(nowMs);
@@ -366,7 +366,7 @@ void muiFocusBeginFrame(void* scopeKey, const MuiRect& screenRect, unsigned int 
     gFrameWidgets.clear();
     gFrameScrolls.clear();
 
-    if (gamepadJustPressed(GamepadButton::A)) {
+    if (gamepadUiJustPressed(GamepadButton::A)) {
         gConfirmOriginScope = scopeKey;
         gConfirmLongPressFired = false;
         if (scopeKey != nullptr) {
@@ -376,7 +376,7 @@ void muiFocusBeginFrame(void* scopeKey, const MuiRect& screenRect, unsigned int 
             gConfirmOriginId.clear();
         }
     }
-    if (!gamepadPressed(GamepadButton::A) && !gamepadJustReleased(GamepadButton::A)) {
+    if (!gamepadUiPressed(GamepadButton::A) && !gamepadUiJustReleased(GamepadButton::A)) {
         gConfirmOriginScope = nullptr;
         gConfirmOriginId.clear();
         gConfirmLongPressFired = false;
@@ -483,7 +483,7 @@ bool muiFocusConsumeAction(const std::string& id, bool* outTriggeredTap, bool* o
     }
 
     if (outTriggeredLongPress == nullptr) {
-        if (gamepadJustPressed(GamepadButton::A)) {
+        if (gamepadUiJustPressed(GamepadButton::A)) {
             if (outTriggeredTap != nullptr) {
                 *outTriggeredTap = true;
             }
@@ -492,13 +492,13 @@ bool muiFocusConsumeAction(const std::string& id, bool* outTriggeredTap, bool* o
         return false;
     }
 
-    if (gamepadPressed(GamepadButton::A) && !gConfirmLongPressFired && gamepadHeldMs(GamepadButton::A) >= kLongPressMs) {
+    if (gamepadUiPressed(GamepadButton::A) && !gConfirmLongPressFired && gamepadUiHeldMs(GamepadButton::A) >= kLongPressMs) {
         gConfirmLongPressFired = true;
         *outTriggeredLongPress = true;
         return true;
     }
 
-    if (gamepadJustReleased(GamepadButton::A) && !gConfirmLongPressFired) {
+    if (gamepadUiJustReleased(GamepadButton::A) && !gConfirmLongPressFired) {
         if (outTriggeredTap != nullptr) {
             *outTriggeredTap = true;
         }
@@ -522,22 +522,22 @@ bool muiFocusPollUiButton(MuiFocusAction action)
     bool triggered = false;
     switch (action) {
     case MuiFocusAction::Confirm:
-        triggered = gamepadJustPressed(GamepadButton::A);
+        triggered = gamepadUiJustPressed(GamepadButton::A);
         break;
     case MuiFocusAction::Back:
-        triggered = gamepadJustPressed(GamepadButton::B);
+        triggered = gamepadUiJustPressed(GamepadButton::B);
         break;
     case MuiFocusAction::X:
-        triggered = gamepadJustPressed(GamepadButton::X);
+        triggered = gamepadUiJustPressed(GamepadButton::X);
         break;
     case MuiFocusAction::Y:
-        triggered = gamepadJustPressed(GamepadButton::Y);
+        triggered = gamepadUiJustPressed(GamepadButton::Y);
         break;
     case MuiFocusAction::LB:
-        triggered = gamepadJustPressed(GamepadButton::LB);
+        triggered = gamepadUiJustPressed(GamepadButton::LB);
         break;
     case MuiFocusAction::RB:
-        triggered = gamepadJustPressed(GamepadButton::RB);
+        triggered = gamepadUiJustPressed(GamepadButton::RB);
         break;
     case MuiFocusAction::LT:
         triggered = !gPrevLtDown && gamepadLeftTrigger() >= 0.5f;
@@ -546,10 +546,10 @@ bool muiFocusPollUiButton(MuiFocusAction action)
         triggered = !gPrevRtDown && gamepadRightTrigger() >= 0.5f;
         break;
     case MuiFocusAction::Select:
-        triggered = gamepadJustPressed(GamepadButton::Select);
+        triggered = gamepadUiJustPressed(GamepadButton::Select);
         break;
     case MuiFocusAction::Start:
-        triggered = gamepadJustPressed(GamepadButton::Start);
+        triggered = gamepadUiJustPressed(GamepadButton::Start);
         break;
     }
 

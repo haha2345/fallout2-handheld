@@ -1,8 +1,8 @@
-# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版) `v1.1.1`
+# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版) `v1.2.0`
 
 基于 `fallout2-ce`（Community Edition 移动端分支）重构定制的《辐射 2》Android 掌机版，专为 **5.5 英寸 1080p（16:9 横屏）内置实体手柄安卓掌机**与 Android 平板优化，完整适配 **HF 1.6.2D**（RPU 2.4.34 + 拓展队友 + 语音头像包 + 中文整合）。
 
-- **当前版本**：`v1.1.1`（见 [VERSION](VERSION)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
+- **当前版本**：`v1.2.0`（见 [VERSION](VERSION)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
 - **开源单仓库**：<https://github.com/haha2345/fallout2-handheld>（已整合 `engine/` C++/Android 引擎源码、构建工具与 HF 1.6.2D 掌机修复层）
 - **问题反馈 / 联系邮箱**：`woden3702@gmail.com`
 
@@ -37,13 +37,15 @@
    - 修正 `mods_order_handheld.txt` 加载顺序（`talking_heads_audio.dat` 先于 `talking_heads.dat`，消除 18 个脚本降级），启用汉化路标 `WM_CHS_v0.5.dat`、狗肉补丁 `DOGMET.dat`、高清动画 `Z_UP_video.dat` 与车辆模型 `D_car.dat`；
    - 清洗并统一 66 个 `.msg`（纯 GBK）与 7 个 `.ini` 覆盖层，补全队友护甲外观与缺失对话条目（详见 [docs/MOD_AUDIT_REPORT.md](docs/MOD_AUDIT_REPORT.md)）。
 3. **1998 废土工业风 UI 与掌机一等公民操控**
-   - 原生支持 `SDL_GameController` + Android KeyCode 双通道手柄输入与震动反馈，支持 Xbox / Switch（`ABXY` ↔ `BAYX`）一键切换，触控与手柄 0ms 自动无缝切换；
-   - `OPBASE` 四页签“掌机与 Mod 控制中心”（手柄操控、5.5" 显示与字体、战斗与探索辅助、Mod 诊断）；
-   - 重塑背包三栏、对话终端+历史回看、四区交易（七段 LED 比价 + 自动配平瓶盖）及系统/战术双轮盘。
-4. **现代战斗与探索体验（`v1.1.0` 新增全可配置现代化 CRPG 交互增强）**
-   - **战斗辅助**：`Approach & Attack` 走近攻击绿色虚线路径与 AP 浮标预演、战斗纯移动一键撤销（退还 AP）、4 种战术自动战斗风格（均衡 / 激进突袭 / 保守风筝 / 续航自愈）、柱体遮挡红绿透视剪影、敌人血条与致残状态徽标、投掷/爆炸波及环、友军误伤脉冲警示、触控回合结束防误触二段确认、VATS 绿线人体靶框部位瞄准、仅敌方回合加速及腰带快捷医疗；
-   - **探索与掌机交互**：点击空包裹/无掉落尸体/上锁箱动态世界反馈气泡、主动搜索声呐脉冲、重叠目标点选消歧、免开界面悬浮快捷拾取卡、智能上锁快捷开锁辅助条、左缘可折叠队友头像快捷条、自定义战术轮盘槽位、彩色分类全自动地图与 HUD 右上角实时雷达小地图、大地图 `1x/2x/3x` 行军调速与遭遇侦察横幅；
-   - **装备、攻略与无线传档**：背包贵重物品锁定防丢 + 废品标记交易页一键清仓、`战斗装 / 交涉装 / 技术装` 三套装备预设一键切换、可视化掌机按键图解与自由改键页面、内置 19 章全地图全分支真实攻略百科（Pip-Boy 离线速查），以及局域网二维码无线扫码传档（免数据线手机/电脑浏览器直接上传下载 `.zip` 存档）。
+   - 原生支持 `SDL_GameController` + Android KeyCode 双通道手柄输入与震动反馈，支持 Xbox / Switch（`ABXY` ↔ `BAYX`）一键切换，自定义探索/战斗改键与菜单 UI 键位作用域严格隔离，触控与手柄 0ms 自动无缝切换；
+   - **单级全宽“掌机与 Mod 控制中心”**（浏览掌机页签时自动收起左栏释放横向空间、三档 HUD 复杂度预设、即时保存与一键重置本页默认、无线传档快捷入口）；
+   - 重塑背包三栏（`30 dp` 三槽预设解耦存/换装、右栏底部常驻 `[锁定/废品/轮盘]` 工具条破除焦点死区）、对话终端+历史回看、四区交易（双层宽按钮 + 手柄聚焦物品实时检视条 + 七段 LED 比价与 `[Select]` 配平瓶盖）及 **单页 ≤8 扇区按住快拨（Hold & Flick）系统/战术双轮盘**。
+4. **现代战斗、任务日志与探索体验（持续演进的可配置 CRPG 交互闭环）**
+   - **手柄技能与目标瞄准闭环**：直控模式下选定主动技能或“对目标使用物品”自动切入临时战术准星、首帧智能吸附（支持对主角自身与队友急救/医疗、对门箱/陷阱开锁维修、对 NPC 偷窃）、十字键 `◀/▶` 切换目标、`A` 施放、`B` 取消及智能开锁条 `X` 键直开；
+   - **实时废土任务追踪与四态日志**：接取/完成任务弹出 CRT 顶部提示横幅（读档静默不误报），`LB` 轮盘与 Pip-Boy 直达 `[进行中 / 已完成 / 全部 / 按地区]` 四态日志，支持最多 3 条置顶追踪并联动 `Select` 区域情报卡与世界大地图闪烁追踪靶标（元数据存侧车 `handheld_meta.ini`，零侵入原版 `SAVE.DAT`）；
+   - **战斗辅助与 HUD 人体工学**：`Approach & Attack` 走近攻击绿色虚线路径与 AP 浮标预演、战斗纯移动一键 `B` 键撤销并全额退还 AP、4 种战术自动战斗风格（均衡 / 激进突袭 / 保守风筝 / 续航自愈）、柱体遮挡红绿透视剪影、敌人血条与致残状态徽标、投掷/爆炸波及环、友军误伤脉冲警示、`42 dp` 四角按钮与 `36 dp` 实高+防穿透武器模式条、中央浮卡互斥协调器、VATS 绿线人体靶框部位瞄准、仅敌方回合加速及腰带快捷医疗；
+   - **探索与掌机交互**：点击空包裹/无掉落尸体/上锁箱动态世界反馈气泡、主动搜索声呐脉冲、重叠目标点选消歧、免开界面悬浮快捷拾取卡、智能上锁快捷开锁辅助条、左缘可折叠队友头像角标、自定义战术轮盘槽位、彩色分类全自动地图与 HUD 右上角实时雷达小地图、大地图 `1x/2x/3x` 行军调速与遭遇侦察横幅；
+   - **装备、攻略与无线传档**：背包**保底锁定防丢**（保护已穿戴件及最后 1 件，放行多余同名战利品出售）+ 废品标记交易页一键清仓、`战斗装 / 交涉装 / 技术装` 三套装备预设一键切换与长按覆写、可视化掌机手柄按键图解与自由改键页面、内置 19 章全地图全分支真实攻略百科（Pip-Boy 离线速查），以及局域网二维码无线扫码传档（免数据线手机/电脑浏览器直接上传下载 `.zip` 存档并同步任务追踪侧车）。
 5. **离线黑盒日志与崩溃追溯（无 PC 连接也可排障）**
    - 详见下方「离线崩溃与诊断日志」章节。
 
@@ -74,7 +76,7 @@
 > 本开源仓库**不包含**任何受版权保护的《辐射 2》游戏本体资产（`master.dat`、`critter.dat`、`HF 1.6.2D` 整合包、构建产物 `.apk` 等）。请使用您合法拥有的正版《辐射 2》与相应补丁包。
 
 1. **获取安装包（推荐直接下载 GitHub Release 编译成品，或自行从源码构建）**
-   - 直接从 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载 `Fallout2-Handheld-HF162D-v1.1.1-arm64.apk`（或详见下方「从源码构建」本地生成）。
+   - 直接从 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载 `Fallout2-Handheld-HF162D-v1.2.0-arm64.apk`（或详见下方「从源码构建」本地生成）。
 2. **导入游戏数据与掌机修复包**
    - 首次启动可通过 App 内置导入界面导入电脑端 **HF 1.6.2D** 游戏文件夹或压缩包（`.zip` / `.7z` / `.rar`）；
    - 将仓库 `releases/` 目录下的修复包与配置覆盖到设备的游戏目录（或直接运行 `tools/deploy_to_handheld.ps1`）：
@@ -112,7 +114,7 @@ python tools\audit_hf162d.py --game-dir "<你的 HF 1.6.2D 游戏目录>" --buil
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
 
-构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-v1.1.1-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
+构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-v1.2.0-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
 
 ```powershell
 python tools\verify_release.py
@@ -134,6 +136,7 @@ python3 tests/script_serialization_test.py
 
 - [版本更新记录与实机截图归档 (CHANGELOG)](CHANGELOG.md)
 - [构建、测试与真机验证报告](docs/BUILD_AND_TEST_REPORT.md)
+- [第三阶段人体工学重构与任务日志工程方案](docs/PHASE3_ERGONOMICS_UX_AND_QUEST_LOG_PLAN.md)
 - [第二阶段掌机增强工程方案](docs/PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md)
 - [辐射 2 HF 1.6.2D 全地图全分支真实攻略集](docs/辐射2_HF162D_全地图全分支真实攻略集.md)
 - [HF 1.6.2D 多 Mod 审计与脚本逆向报告](docs/MOD_AUDIT_REPORT.md)

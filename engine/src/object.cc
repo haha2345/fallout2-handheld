@@ -378,7 +378,7 @@ int objectsInit(unsigned char* buf, int width, int height, int pitch)
     _obj_light_table_init();
     _obj_blend_table_init();
 
-    _centerToUpperLeft = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top) - gCenterTile;
+    _centerToUpperLeft = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top, true) - gCenterTile;
     gObjectsWindowWidth = width;
     gObjectsWindowHeight = height;
     gObjectsWindowBuffer = buf;
@@ -3737,12 +3737,23 @@ static int _obj_offset_table_init()
     }
 
     for (int parity = 0; parity < 2; parity++) {
-        int originTile = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top);
-        if (originTile != -1) {
+        // Shift by an integer hex-lattice period (64px horizontally, 48px = 4 hex rows vertically)
+        // to screen center so tileToScreenXY succeeds even when the render buffer exceeds map bounds.
+        int centerX = (gObjectsUpdateAreaPixelBounds.left + gObjectsUpdateAreaPixelBounds.right) / 2;
+        int centerY = (gObjectsUpdateAreaPixelBounds.top + gObjectsUpdateAreaPixelBounds.bottom) / 2;
+        int shiftX = ((centerX - gObjectsUpdateAreaPixelBounds.left) / 64) * 64;
+        int shiftY = ((centerY - gObjectsUpdateAreaPixelBounds.top) / 48) * 48;
+        int originTile = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left, gObjectsUpdateAreaPixelBounds.top, true);
+        int refTile = tileFromScreenXY(gObjectsUpdateAreaPixelBounds.left + shiftX, gObjectsUpdateAreaPixelBounds.top + shiftY, false);
+        if (refTile != -1) {
             int* offsets = _offsetTable[gCenterTile & 1];
             int originTileX;
             int originTileY;
-            tileToScreenXY(originTile, &originTileX, &originTileY);
+            if (tileToScreenXY(refTile, &originTileX, &originTileY) != 0) {
+                goto err;
+            }
+            originTileX -= shiftX;
+            originTileY -= shiftY;
 
             int parityShift = 16;
             originTileX += 16;
@@ -3754,10 +3765,7 @@ static int _obj_offset_table_init()
             int tileX = originTileX;
             for (int y = 0; y < gObjectsUpdateAreaHexHeight; y++) {
                 for (int x = 0; x < gObjectsUpdateAreaHexWidth; x++) {
-                    int tile = tileFromScreenXY(tileX, originTileY);
-                    if (tile == -1) {
-                        goto err;
-                    }
+                    int tile = tileFromScreenXY(tileX, originTileY, true);
 
                     tileX += 32;
                     *offsets++ = tile - originTile;
@@ -3767,6 +3775,8 @@ static int _obj_offset_table_init()
                 originTileY += 12;
                 parityShift = -parityShift;
             }
+        } else {
+            goto err;
         }
 
         if (tileSetCenter(gCenterTile + 1, TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS) == -1) {

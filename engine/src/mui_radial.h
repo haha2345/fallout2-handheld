@@ -29,6 +29,9 @@ bool muiRadialIsOpen();
 // Updates highlighted sector from a normalized gamepad stick vector (-1..1).
 void muiRadialSetStick(float axisX, float axisY);
 
+// Shows Hold & Flick center hints (Release to Confirm / Center to Cancel).
+void muiRadialSetHoldFlickActive(bool active);
+
 // Executes the currently highlighted enabled sector (A button or shoulder release).
 // Closes the wheel either way. Returns true if an enabled item was triggered.
 bool muiRadialConfirmSelected();

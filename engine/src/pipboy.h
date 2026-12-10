@@ -13,6 +13,7 @@ namespace fallout {
 typedef enum PipboyOpenIntent {
     PIPBOY_OPEN_INTENT_UNSPECIFIED = 0,
     PIPBOY_OPEN_INTENT_REST = 1,
+    PIPBOY_OPEN_INTENT_QUESTS = 2,
 } PipboyOpenIntent;
 
 int pipboyOpen(int intent);
@@ -75,6 +76,18 @@ struct PipboyQuestLocation {
 
 // Quests shown now (global variable thresholds), by location.
 std::vector<PipboyQuestLocation> pipboyGetQuests();
+
+struct PipboyQuestDef {
+    int index;
+    int location;
+    int description;
+    int gvar;
+    int displayThreshold;
+    int completedThreshold;
+};
+
+// Raw quest definitions loaded from `data/quests.txt` (in table order).
+std::vector<PipboyQuestDef> pipboyGetQuestDefs();
 
 struct PipboyHolodisk {
     int index;

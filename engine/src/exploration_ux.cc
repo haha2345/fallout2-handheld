@@ -47,6 +47,7 @@
 #include "proto.h"
 #include "proto_instance.h"
 #include "proto_types.h"
+#include "quest_tracker.h"
 #include "settings.h"
 #include "skill.h"
 #include "stat.h"
@@ -97,16 +98,29 @@ namespace {
 
     // Lock & Trap quick skill assist floating bar state.
     constexpr uint32_t kLockAssistDurationMs = 4500u;
+    constexpr uint32_t kLockAssistLongPressMs = 450u;
     Object* gLockAssistTarget = nullptr;
     bool gLockAssistActive = false;
+    bool gLockAssistXTracking = false;
     uint32_t gLockAssistStartMs = 0;
     int gLockAssistMap = -1;
     int gLockAssistElevation = 0;
 
     // Left-edge collapsible party strip state.
-    bool gPartyStripCollapsed = false;
+    bool gPartyStripCollapsed = true;
+    bool gSyncedPartyStripSetting = false;
+    bool gLastPartyStripCollapsedSetting = true;
     Object* gExpandedPartyMember = nullptr;
     bool gPartyWaitOrderActive = false;
+
+    // Top quest transition toast banner state.
+    struct ActiveQuestToast {
+        bool active = false;
+        bool isCompleted = false;
+        std::u32string text;
+        uint32_t startMs = 0;
+    };
+    ActiveQuestToast gActiveQuestToast;
 
     // Cached HUD Minimap automap geometry & rich markers.
     AutomapView gMinimapView;
@@ -134,6 +148,7 @@ namespace {
         PartyBag,
         PartyHeal,
         PartyToggleAllOrder,
+        OpenQuestLog,
     };
 
     struct DeferredOverlayAction {
@@ -161,6 +176,47 @@ namespace {
             }
         }
         return false;
+    }
+
+    bool isLockAssistStateValid()
+    {
+        if (!settings.handheld.lock_trap_assist
+            || gLockAssistTarget == nullptr
+            || !gLockAssistActive
+            || !gGameLoaded
+            || isInCombat()
+            || touchControlsIsTargetingMode(gameMouseGetMode())) {
+            return false;
+        }
+        uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
+        if ((!gLockAssistXTracking && static_cast<uint32_t>(now - gLockAssistStartMs) >= kLockAssistDurationMs)
+            || gLockAssistMap != static_cast<int>(mapGetCurrentMap())
+            || gLockAssistElevation != gElevation
+            || !objectExistsAtCurrentElevation(gLockAssistTarget)
+            || !objectIsLocked(gLockAssistTarget)) {
+            gLockAssistTarget = nullptr;
+            gLockAssistActive = false;
+            gLockAssistXTracking = false;
+            gLockAssistStartMs = 0;
+            return false;
+        }
+        return true;
+    }
+
+    Object* findBestLockpickActor()
+    {
+        Object* bestActor = gDude;
+        int bestSkill = (gDude != nullptr) ? skillGetValue(gDude, SKILL_LOCKPICK) : 0;
+        for (Object* member : get_all_party_members_objects(false)) {
+            if (member != nullptr && member != gDude && member->elevation == gElevation && !critterIsDead(member)) {
+                int s = skillGetValue(member, SKILL_LOCKPICK);
+                if (s > bestSkill) {
+                    bestSkill = s;
+                    bestActor = member;
+                }
+            }
+        }
+        return bestActor;
     }
 
     bool isExplorableObject(Object* obj, bool includeExitGrids)
@@ -348,6 +404,11 @@ namespace {
         std::u32string direction;
     };
 
+    struct TrackedQuestLine {
+        std::u32string city;
+        std::u32string text;
+    };
+
     struct AreaInfoCache {
         bool valid = false;
         uint32_t lastRefreshMs = 0;
@@ -356,7 +417,8 @@ namespace {
         int dudeTile = -1;
         std::u32string place;
         std::vector<ExitEntry> exits;
-        std::vector<std::u32string> quests;
+        std::vector<std::u32string> localQuests;
+        std::vector<TrackedQuestLine> trackedQuests;
     };
 
     AreaInfoCache gAreaInfoCache;
@@ -534,6 +596,70 @@ namespace {
     NearbyListScreen gNearbyListScreen;
     bool gNearbyListPushed = false;
 
+    std::u32string activeTargetingVerb(int mouseMode)
+    {
+        if (!touchControlsIsTargetingMode(mouseMode)) {
+            return std::u32string();
+        }
+        if (mouseMode == GAME_MOUSE_MODE_USE_CROSSHAIR) {
+            Object* activeItem = nullptr;
+            if (interfaceGetActiveItem(&activeItem) != -1 && activeItem != nullptr) {
+                const char* itemName = itemGetName(activeItem);
+                if (itemName != nullptr && itemName[0] != '\0') {
+                    return muiDecodeGameText(itemName);
+                }
+            }
+            return ceText(1324, "Use Item");
+        }
+        Skill sk = gameMouseGetModeSkill(mouseMode);
+        if (sk != SKILL_INVALID) {
+            const char* skName = skillGetName(sk);
+            if (skName != nullptr && skName[0] != '\0') {
+                return muiDecodeGameText(skName);
+            }
+        }
+        return std::u32string();
+    }
+
+    std::u32string describeNearbyObjectTag(Object* obj)
+    {
+        std::u32string tag;
+        switch (FrmId(obj).objectType()) {
+        case OBJ_TYPE_CRITTER:
+            if (critterIsDead(obj)) {
+                tag = ceText(1481, "[CORPSE]");
+                if (critterFlagCheck(obj, CRITTER_NO_STEAL)) {
+                    tag += U" " + ceText(1501, "[NO LOOT]");
+                } else if (!explorationUxObjectHasVisibleLoot(obj)) {
+                    tag += U" " + ceText(1500, "[EMPTY]");
+                }
+            } else {
+                tag = ceText(1482, "[NPC]");
+            }
+            break;
+        case OBJ_TYPE_ITEM:
+            if (itemGetType(obj) == ITEM_TYPE_CONTAINER) {
+                tag = ceText(1483, "[BOX]");
+                if (isUnscriptedEmptyContainer(obj)) {
+                    tag += U" " + ceText(1500, "[EMPTY]");
+                }
+            } else {
+                tag = ceText(1484, "[ITEM]");
+            }
+            break;
+        case OBJ_TYPE_SCENERY:
+        case OBJ_TYPE_WALL:
+            tag = ceText(1485, "[OBJ]");
+            break;
+        case OBJ_TYPE_MISC:
+            tag = isExitGridProtoId(obj) ? ceText(1486, "[EXIT]") : ceText(1485, "[OBJ]");
+            break;
+        default:
+            break;
+        }
+        return tag;
+    }
+
     void NearbyListScreen::refreshEntries()
     {
         entries.clear();
@@ -541,8 +667,13 @@ namespace {
             return;
         }
 
+        int mouseMode = gameMouseGetMode();
+        bool targeting = touchControlsIsTargetingMode(mouseMode);
+        std::u32string targetingVerb = activeTargetingVerb(mouseMode);
+
         for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
-            if (!isExplorableObject(obj, true)) {
+            bool ok = targeting ? touchControlsIsSkillTargetable(obj, mouseMode) : isExplorableObject(obj, true);
+            if (!ok) {
                 continue;
             }
             int dist = tileDistanceBetween(gDude->tile, obj->tile);
@@ -554,41 +685,9 @@ namespace {
                 continue;
             }
 
-            std::u32string tag;
-            switch (FrmId(obj).objectType()) {
-            case OBJ_TYPE_CRITTER:
-                if (critterIsDead(obj)) {
-                    tag = ceText(1481, "[CORPSE]");
-                    if (critterFlagCheck(obj, CRITTER_NO_STEAL)) {
-                        tag += U" " + ceText(1501, "[NO LOOT]");
-                    } else if (!explorationUxObjectHasVisibleLoot(obj)) {
-                        tag += U" " + ceText(1500, "[EMPTY]");
-                    }
-                } else {
-                    tag = ceText(1482, "[NPC]");
-                }
-                break;
-            case OBJ_TYPE_ITEM:
-                if (itemGetType(obj) == ITEM_TYPE_CONTAINER) {
-                    tag = ceText(1483, "[BOX]");
-                    if (isUnscriptedEmptyContainer(obj)) {
-                        tag += U" " + ceText(1500, "[EMPTY]");
-                    }
-                } else {
-                    tag = ceText(1484, "[ITEM]");
-                }
-                break;
-            case OBJ_TYPE_SCENERY:
-                tag = ceText(1485, "[OBJ]");
-                break;
-            case OBJ_TYPE_MISC:
-                tag = ceText(1486, "[EXIT]");
-                break;
-            default:
-                break;
-            }
-
-            entries.push_back({ obj, name, primaryVerbForObject(obj), tag, dist });
+            std::u32string tag = describeNearbyObjectTag(obj);
+            std::u32string verb = (targeting && !targetingVerb.empty()) ? targetingVerb : primaryVerbForObject(obj);
+            entries.push_back({ obj, name, verb, tag, dist });
         }
 
         std::sort(entries.begin(), entries.end(), [](const NearbyEntry& a, const NearbyEntry& b) {
@@ -790,6 +889,10 @@ namespace {
         if (target == nullptr) {
             return;
         }
+        // Let GamepadCursorScreen own the focus brackets & skill/item label during targeting mode.
+        if (gamepadIsActive() && touchControlsIsTargetingMode(gameMouseGetMode())) {
+            return;
+        }
         // Avoid duplicating focus brackets if GamepadCursorScreen is already drawing this exact target.
         Object* gpTarget = nullptr;
         if (touchControlsGetGamepadCursor(nullptr, &gpTarget) && gpTarget == target && gamepadIsActive()) {
@@ -972,7 +1075,7 @@ namespace {
         }
 
         MuiRect safe = ui.safeRect().inset(ui.dp(10.0f));
-        float w = std::min(ui.dp(290.0f), safe.w * 0.48f);
+        float w = std::min(ui.dp(304.0f), safe.w * 0.50f);
         float pad = ui.dp(10.0f);
         float titleSize = ui.dp(13.5f);
         float bodySize = ui.dp(11.5f);
@@ -991,7 +1094,25 @@ namespace {
                 gAreaInfoCache.place = ceText(1328, "Area Info");
             }
             gAreaInfoCache.exits = collectMapExits();
-            gAreaInfoCache.quests = collectLocalActiveQuests();
+            gAreaInfoCache.localQuests.clear();
+            gAreaInfoCache.trackedQuests.clear();
+
+            std::vector<QuestItemView> activeItems = questTrackerGetItems(QuestFilterTab::Active);
+            for (const QuestItemView& qv : activeItems) {
+                if (qv.isCurrentCity && !qv.description.empty()) {
+                    gAreaInfoCache.localQuests.push_back(muiDecodeGameText(qv.description.c_str()));
+                }
+                if (qv.pinned && !qv.description.empty()) {
+                    gAreaInfoCache.trackedQuests.push_back({
+                        muiDecodeGameText(qv.locationName.c_str()),
+                        muiDecodeGameText(qv.description.c_str()),
+                    });
+                }
+            }
+            if (activeItems.empty()) {
+                gAreaInfoCache.localQuests = collectLocalActiveQuests();
+            }
+
             gAreaInfoCache.mapId = curMap;
             gAreaInfoCache.elevation = gElevation;
             gAreaInfoCache.dudeTile = dudeTile;
@@ -1001,7 +1122,8 @@ namespace {
 
         const std::u32string& place = gAreaInfoCache.place;
         const std::vector<ExitEntry>& exits = gAreaInfoCache.exits;
-        const std::vector<std::u32string>& quests = gAreaInfoCache.quests;
+        const std::vector<std::u32string>& localQuests = gAreaInfoCache.localQuests;
+        const std::vector<TrackedQuestLine>& trackedQuests = gAreaInfoCache.trackedQuests;
 
         std::vector<std::pair<std::u32string, MuiColor>> lines;
         lines.push_back({ ceText(1328, "Area Info") + U": " + place, kSkinAmber });
@@ -1019,19 +1141,33 @@ namespace {
             }
         }
 
-        lines.push_back({ U"— " + ceText(1400, "Active Quests Here") + U" —", kSkinAmber });
-        if (quests.empty()) {
+        lines.push_back({ U"— " + ceText(1646, "Current Area Quests") + U" —", kSkinAmber });
+        if (localQuests.empty()) {
             lines.push_back({ ceText(1401, "No active quests in this area"), kSkinCrtGreenDim });
         } else {
-            for (const std::u32string& q : quests) {
+            for (const std::u32string& q : localQuests) {
                 for (const std::u32string& wrapped : muiWrapText(U"• " + q, w - pad * 2.0f, bodySize)) {
                     lines.push_back({ wrapped, kSkinCrtGreenBright });
                 }
             }
         }
 
-        float contentH = pad * 2.0f + muiLineHeight(titleSize) + ui.dp(4.0f) + (lines.size() - 1) * (lineH + ui.dp(2.0f));
-        float maxH = safe.h * 0.72f;
+        lines.push_back({ U"— " + ceText(1647, "Tracked Quests") + U" —", kSkinAmber });
+        if (trackedQuests.empty()) {
+            lines.push_back({ ceText(1652, "No tracked quests"), kSkinCrtGreenDim });
+        } else {
+            for (const TrackedQuestLine& tq : trackedQuests) {
+                std::u32string prefix = tq.city.empty() ? U"★ " : (U"★ [" + tq.city + U"] ");
+                for (const std::u32string& wrapped : muiWrapText(prefix + tq.text, w - pad * 2.0f, bodySize)) {
+                    lines.push_back({ wrapped, kSkinAmber });
+                }
+            }
+        }
+
+        float btnH = ui.dp(28.0f);
+        float btnAreaH = btnH + ui.dp(6.0f);
+        float contentH = pad * 2.0f + muiLineHeight(titleSize) + ui.dp(4.0f) + (lines.size() - 1) * (lineH + ui.dp(2.0f)) + btnAreaH;
+        float maxH = safe.h * 0.76f;
         float h = std::min(contentH, maxH);
         float topOffset = ui.dp(54.0f);
         if (settings.handheld.hud_minimap) {
@@ -1039,8 +1175,9 @@ namespace {
             float miniSide = ui.dp(szMode == 0 ? 108.0f : (szMode == 1 ? 134.0f : 162.0f));
             topOffset += miniSide + ui.dp(8.0f);
         }
-        MuiRect card = { safe.right() - w, safe.y + topOffset, w, std::min(h, std::max(ui.dp(60.0f), safe.bottom() - (safe.y + topOffset))) };
+        MuiRect card = { safe.right() - w, safe.y + topOffset, w, std::min(h, std::max(ui.dp(92.0f), safe.bottom() - (safe.y + topOffset))) };
 
+        ui.region(card);
         if (settings.handheld.industrial_skin) {
             muiSkinDrawCrtPanel(card, ui.pixelsPerDp, true);
             muiStrokeRoundRect(card, ui.dp(3.0f), ui.dp(1.2f), kSkinCrtGreenDim);
@@ -1049,12 +1186,13 @@ namespace {
             muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.0f), kSkinCrtGreenDim);
         }
 
-        muiPushClip(card.inset(ui.dp(3.0f)));
+        MuiRect btnRect = { card.x + pad, card.bottom() - pad - btnH, card.w - pad * 2.0f, btnH };
+        muiPushClip({ card.x + ui.dp(3.0f), card.y + ui.dp(3.0f), card.w - ui.dp(6.0f), std::max(0.0f, btnRect.y - card.y - ui.dp(6.0f)) });
         float y = card.y + pad;
         for (size_t i = 0; i < lines.size(); i++) {
             float sz = i == 0 ? titleSize : bodySize;
             float lh = muiLineHeight(sz);
-            if (y + lh > card.bottom() - ui.dp(4.0f)) {
+            if (y + lh > btnRect.y - ui.dp(4.0f)) {
                 break;
             }
             float fit = muiFitTextSize(lines[i].first, w - pad * 2.0f, sz, ui.dp(9.5f));
@@ -1062,22 +1200,102 @@ namespace {
             y += lh + ui.dp(2.0f);
         }
         muiPopClip();
+
+        bool viewPressed = false;
+        if (ui.touchable("areainfo.view_quests", btnRect, &viewPressed)) {
+            gDeferredAction = { DeferredActionKind::OpenQuestLog, nullptr, nullptr, gDude };
+        }
+        std::u32string viewLabel = ceText(1648, "View All Quests");
+        if (settings.handheld.industrial_skin) {
+            muiSkinDrawIndustrialButton(btnRect, ui.pixelsPerDp, viewLabel, ui.dp(11.5f), MuiButtonStyle::AccentBorder, viewPressed, false);
+        } else {
+            muiFillRoundRect(btnRect, ui.dp(4.0f), viewPressed ? muiRgb(0x284A2C) : muiRgb(0x132617));
+            muiStrokeRoundRect(btnRect, ui.dp(4.0f), ui.dp(1.0f), kSkinFocusGold);
+            muiDrawTextAligned(viewLabel, btnRect, muiFitTextSize(viewLabel, btnRect.w - ui.dp(10.0f), ui.dp(11.5f), ui.dp(9.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+        }
     }
 
-    void drawQuickReloadPrompt(MuiContext& ui)
+    void drawQuestToastBanner(MuiContext& ui)
+    {
+        uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
+        constexpr uint32_t kFadeInMs = 250u;
+        constexpr uint32_t kHoldMs = 3200u;
+        constexpr uint32_t kFadeOutMs = 450u;
+        constexpr uint32_t kTotalMs = kFadeInMs + kHoldMs + kFadeOutMs;
+
+        if (gActiveQuestToast.active) {
+            uint32_t elapsed = static_cast<uint32_t>(now - gActiveQuestToast.startMs);
+            if (elapsed >= kTotalMs) {
+                gActiveQuestToast.active = false;
+            }
+        }
+
+        if (!gActiveQuestToast.active) {
+            QuestTransitionToast next;
+            if (questTrackerPopToast(&next)) {
+                char buf[512];
+                const char* fmt = muiText(next.isCompleted ? 1635 : 1634,
+                    next.isCompleted ? "[Quest Done] %s: %s" : "[New Quest] %s: %s");
+                std::snprintf(buf, sizeof(buf), fmt, next.locationName.c_str(), next.description.c_str());
+                gActiveQuestToast.text = muiDecodeGameText(buf);
+                gActiveQuestToast.isCompleted = next.isCompleted;
+                gActiveQuestToast.startMs = now;
+                gActiveQuestToast.active = true;
+            }
+        }
+
+        if (!gActiveQuestToast.active || gActiveQuestToast.text.empty()) {
+            return;
+        }
+
+        uint32_t elapsed = static_cast<uint32_t>(now - gActiveQuestToast.startMs);
+        float alpha = 1.0f;
+        if (elapsed < kFadeInMs) {
+            alpha = static_cast<float>(elapsed) / static_cast<float>(kFadeInMs);
+        } else if (elapsed > kFadeInMs + kHoldMs) {
+            alpha = 1.0f - static_cast<float>(elapsed - (kFadeInMs + kHoldMs)) / static_cast<float>(kFadeOutMs);
+        }
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+        if (alpha <= 0.01f) {
+            return;
+        }
+
+        MuiRect safe = ui.safeRect();
+        float fontSize = ui.dp(12.5f);
+        float minW = std::min(safe.w - ui.dp(24.0f), ui.dp(240.0f));
+        float maxW = std::min(safe.w - ui.dp(24.0f), ui.dp(460.0f));
+        float w = std::clamp(muiTextWidth(gActiveQuestToast.text, fontSize) + ui.dp(30.0f), minW, std::max(minW, maxW));
+        float h = ui.dp(32.0f);
+        MuiRect banner = { safe.centerX() - w * 0.5f, safe.y + ui.dp(42.0f), w, h };
+
+        MuiColor accent = gActiveQuestToast.isCompleted ? kSkinCrtGreenBright : kSkinAmber;
+        MuiColor border = gActiveQuestToast.isCompleted ? kSkinCrtGreen : kSkinFocusGold;
+        Uint8 bgAlpha = static_cast<Uint8>(236.0f * alpha);
+        Uint8 fgAlpha = static_cast<Uint8>(255.0f * alpha);
+
+        muiFillRoundRect(banner, ui.dp(5.0f), kSkinCrtBg.withAlpha(bgAlpha));
+        muiStrokeRoundRect(banner, ui.dp(5.0f), ui.dp(1.4f), border.withAlpha(fgAlpha));
+        muiFillRect({ banner.x + ui.dp(3.0f), banner.y + ui.dp(4.0f), ui.dp(3.0f), banner.h - ui.dp(8.0f) }, accent.withAlpha(fgAlpha));
+
+        MuiRect textRect = { banner.x + ui.dp(12.0f), banner.y, banner.w - ui.dp(20.0f), banner.h };
+        float fit = muiFitTextSize(gActiveQuestToast.text, textRect.w, fontSize, ui.dp(9.5f));
+        muiDrawTextAligned(gActiveQuestToast.text, textRect, fit, accent.withAlpha(fgAlpha), MuiAlign::Center, MuiAlign::Center);
+    }
+
+    bool drawQuickReloadPrompt(MuiContext& ui)
     {
         if (!gReloadPromptActive) {
-            return;
+            return false;
         }
         uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
         uint32_t elapsed = static_cast<uint32_t>(now - gReloadPromptStartMs);
         if (elapsed >= kReloadPromptDurationMs) {
             gReloadPromptActive = false;
             gReloadPromptStartMs = 0;
-            return;
+            return false;
         }
         if (isInCombat() || muiHasModal()) {
-            return;
+            return false;
         }
 
         float remainingRatio = static_cast<float>(kReloadPromptDurationMs - elapsed) / static_cast<float>(kReloadPromptDurationMs);
@@ -1106,6 +1324,7 @@ namespace {
         // Countdown progress stripe along the bottom edge.
         MuiRect prog = { bar.x + ui.dp(4.0f), bar.bottom() - ui.dp(4.0f), (bar.w - ui.dp(8.0f)) * remainingRatio, ui.dp(2.5f) };
         muiFillRect(prog, kSkinAmber);
+        return true;
     }
 
     void pruneExpiredWorldFeedbacks(uint32_t now)
@@ -1407,16 +1626,16 @@ namespace {
         return explorationUxObjectHasVisibleLoot(target);
     }
 
-    void drawQuickLootCard(MuiContext& ui)
+    bool drawQuickLootCard(MuiContext& ui)
     {
         Object* target = explorationUxGetAdsorbedTarget();
         if (!isQuickLootableTarget(target)) {
-            return;
+            return false;
         }
 
         MuiRect targetRect;
         if (!muiObjectRect(target, &targetRect)) {
-            return;
+            return false;
         }
 
         struct QuickItem {
@@ -1431,7 +1650,7 @@ namespace {
             }
         }
         if (visibleItems.empty()) {
-            return;
+            return false;
         }
 
         MuiRect safe = ui.safeRect().inset(ui.dp(6.0f));
@@ -1495,47 +1714,29 @@ namespace {
             muiDrawTextAligned(itemName, nameRect, muiFitTextSize(itemName, nameRect.w, ui.dp(11.5f), ui.dp(8.5f)), kSkinCrtGreenBright, MuiAlign::Start, MuiAlign::Center);
             muiDrawTextAligned(qtyStr, { row.right() - qtyW - ui.dp(4.0f), row.y, qtyW, row.h }, ui.dp(10.5f), kSkinAmber, MuiAlign::End, MuiAlign::Center);
         }
+        return true;
     }
 
-    void drawLockAssistBar(MuiContext& ui)
+    bool drawLockAssistBar(MuiContext& ui)
     {
-        if (!settings.handheld.lock_trap_assist || gLockAssistTarget == nullptr || !gLockAssistActive) {
-            return;
-        }
-        uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
-        if (static_cast<uint32_t>(now - gLockAssistStartMs) >= kLockAssistDurationMs
-            || gLockAssistMap != static_cast<int>(mapGetCurrentMap())
-            || gLockAssistElevation != gElevation
-            || !objectExistsAtCurrentElevation(gLockAssistTarget)
-            || !objectIsLocked(gLockAssistTarget)) {
-            gLockAssistTarget = nullptr;
-            gLockAssistActive = false;
-            gLockAssistStartMs = 0;
-            return;
+        if (!isLockAssistStateValid()) {
+            return false;
         }
 
         MuiRect targetRect;
         if (!muiObjectRect(gLockAssistTarget, &targetRect)) {
-            return;
+            return false;
         }
 
-        Object* bestActor = gDude;
-        int bestSkill = (gDude != nullptr) ? skillGetValue(gDude, SKILL_LOCKPICK) : 0;
-        for (Object* member : get_all_party_members_objects(false)) {
-            if (member != nullptr && member != gDude && member->elevation == gElevation && !critterIsDead(member)) {
-                int s = skillGetValue(member, SKILL_LOCKPICK);
-                if (s > bestSkill) {
-                    bestSkill = s;
-                    bestActor = member;
-                }
-            }
-        }
+        Object* bestActor = findBestLockpickActor();
+        int bestSkill = (bestActor != nullptr) ? skillGetValue(bestActor, SKILL_LOCKPICK) : 0;
 
         std::u32string actorTag;
         if (bestActor != nullptr && bestActor != gDude) {
             actorTag = objectDisplayName(bestActor) + U" ";
         }
-        std::u32string pickLabel = ceText(1554, "Lockpick") + U" (" + actorTag + muiDecodeUtf8(std::to_string(bestSkill).c_str()) + U"%)";
+        std::u32string pickPrefix = gamepadIsActive() ? (gamepadHintLabel(GamepadHintButton::X) + U" ") : U"";
+        std::u32string pickLabel = pickPrefix + ceText(1554, "Lockpick") + U" (" + actorTag + muiDecodeUtf8(std::to_string(bestSkill).c_str()) + U"%)";
         std::u32string itemLabel = ceText(1555, "Use Item");
 
         MuiRect safe = ui.safeRect().inset(ui.dp(6.0f));
@@ -1558,27 +1759,48 @@ namespace {
         if (ui.touchable("lockassist.pick", btnPick, &p1)) {
             gDeferredAction = { DeferredActionKind::LockpickSkill, gLockAssistTarget, nullptr, bestActor };
             gLockAssistActive = false;
+            gLockAssistXTracking = false;
             gLockAssistStartMs = 0;
         }
         if (ui.touchable("lockassist.item", btnItem, &p2)) {
             gDeferredAction = { DeferredActionKind::LockUseItem, gLockAssistTarget, nullptr, gDude };
             gLockAssistActive = false;
+            gLockAssistXTracking = false;
             gLockAssistStartMs = 0;
         }
 
-        muiFillRoundRect(btnPick, h * 0.5f, p1 ? muiRgb(0x365928) : muiRgb(0x112416, 238));
+        bool xHolding = gLockAssistXTracking && gamepadIsActive() && gamepadPressed(GamepadButton::X);
+        float xHoldRatio = xHolding
+            ? std::clamp(static_cast<float>(gamepadHeldMs(GamepadButton::X)) / static_cast<float>(kLockAssistLongPressMs), 0.0f, 1.0f)
+            : 0.0f;
+
+        muiFillRoundRect(btnPick, h * 0.5f, (p1 || xHolding) ? muiRgb(0x365928) : muiRgb(0x112416, 238));
         muiStrokeRoundRect(btnPick, h * 0.5f, ui.dp(1.2f), kSkinFocusGold);
         muiDrawTextAligned(pickLabel, btnPick, muiFitTextSize(pickLabel, btnPick.w - ui.dp(10.0f), font, ui.dp(9.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
 
         muiFillRoundRect(btnItem, h * 0.5f, p2 ? muiRgb(0x254728) : muiRgb(0x0E1D13, 238));
-        muiStrokeRoundRect(btnItem, h * 0.5f, ui.dp(1.2f), kSkinCrtGreen);
+        if (xHoldRatio > 0.0f) {
+            float barW = std::max(ui.dp(6.0f), (btnItem.w - ui.dp(8.0f)) * xHoldRatio);
+            muiFillRoundRect({ btnItem.x + ui.dp(4.0f), btnItem.bottom() - ui.dp(4.0f), barW, ui.dp(2.5f) }, ui.dp(1.0f), kSkinCrtGreenBright);
+        }
+        muiStrokeRoundRect(btnItem, h * 0.5f, ui.dp(1.2f), xHolding ? kSkinCrtGreenBright : kSkinCrtGreen);
         muiDrawTextAligned(itemLabel, btnItem, font, kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+        return true;
     }
 
     void drawPartyPortraitStrip(MuiContext& ui)
     {
         if (!settings.handheld.party_portrait_strip || gDude == nullptr) {
             return;
+        }
+
+        if (!gSyncedPartyStripSetting || gLastPartyStripCollapsedSetting != settings.handheld.party_strip_collapsed) {
+            gPartyStripCollapsed = settings.handheld.party_strip_collapsed;
+            gLastPartyStripCollapsedSetting = settings.handheld.party_strip_collapsed;
+            gSyncedPartyStripSetting = true;
+            if (gPartyStripCollapsed) {
+                gExpandedPartyMember = nullptr;
+            }
         }
 
         std::vector<Object*> companions;
@@ -1602,8 +1824,9 @@ namespace {
         float totalH = headerH + (gPartyStripCollapsed ? 0.0f : (gap + shownCount * (cardH + gap) + ui.dp(24.0f)));
         float startY = std::clamp(safe.centerY() - totalH * 0.5f, safe.y + ui.dp(62.0f), std::max(safe.y + ui.dp(62.0f), safe.bottom() - totalH - ui.dp(62.0f)));
 
-        std::u32string toggleLabel = (gPartyStripCollapsed ? U"> " : U"< ") + ceText(1548, "Party")
-            + U" (" + muiDecodeUtf8(std::to_string(companions.size()).c_str()) + U")";
+        char partyBuf[64];
+        std::snprintf(partyBuf, sizeof(partyBuf), muiText(1674, "Party (%d)"), static_cast<int>(companions.size()));
+        std::u32string toggleLabel = (gPartyStripCollapsed ? U"> " : U"< ") + muiDecodeGameText(partyBuf);
         float toggleW = gPartyStripCollapsed ? std::min(cardW, muiTextWidth(toggleLabel, ui.dp(11.0f)) + ui.dp(16.0f)) : cardW;
         MuiRect toggleRect = { x, startY, toggleW, headerH };
         bool togglePressed = false;
@@ -1836,16 +2059,16 @@ namespace {
         }
     }
 
-    void executeDeferredOverlayAction()
+    bool executeDeferredOverlayAction()
     {
         if (gDeferredAction.kind == DeferredActionKind::None) {
-            return;
+            return false;
         }
         DeferredOverlayAction act = gDeferredAction;
         gDeferredAction = DeferredOverlayAction {};
 
         if (gDude == nullptr) {
-            return;
+            return false;
         }
 
         switch (act.kind) {
@@ -1965,9 +2188,21 @@ namespace {
             }
             break;
         }
+        case DeferredActionKind::OpenQuestLog: {
+            gAreaInfoOpen = false;
+            PipboyUnavailable reason = pipboyUnavailableReason();
+            if (reason != PipboyUnavailable::None) {
+                pipboyShowUnavailable(reason);
+            } else {
+                soundPlayFile("ib1p1xx1");
+                pipboyOpen(PIPBOY_OPEN_INTENT_QUESTS);
+            }
+            break;
+        }
         default:
             break;
         }
+        return true;
     }
 
     int gLastSeenMap = -1;
@@ -1988,11 +2223,16 @@ void explorationUxReset()
     gSearchPulseStartMs = 0;
     gLockAssistTarget = nullptr;
     gLockAssistActive = false;
+    gLockAssistXTracking = false;
     gLockAssistStartMs = 0;
     gLockAssistMap = -1;
     gLockAssistElevation = 0;
+    gPartyStripCollapsed = settings.handheld.party_strip_collapsed;
+    gLastPartyStripCollapsedSetting = settings.handheld.party_strip_collapsed;
+    gSyncedPartyStripSetting = true;
     gExpandedPartyMember = nullptr;
     gPartyWaitOrderActive = false;
+    gActiveQuestToast = ActiveQuestToast {};
     gMinimapLastRefreshMs = 0;
     gMinimapLastMap = -1;
     gMinimapLastElev = -1;
@@ -2036,6 +2276,7 @@ void explorationUxUpdateFrame()
             gMinimapRichValid = false;
             gLockAssistTarget = nullptr;
             gLockAssistActive = false;
+            gLockAssistXTracking = false;
             gLockAssistStartMs = 0;
             gExpandedPartyMember = nullptr;
             gDeferredAction = DeferredOverlayAction {};
@@ -2049,11 +2290,13 @@ void explorationUxUpdateFrame()
         muiRemove(&gDisambiguatorScreen);
         gDisambiguatorPushed = false;
         if (chosen != nullptr && objectExistsAtCurrentElevation(chosen)) {
-            if (FrmId(chosen).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(chosen)) {
-                playerMoveTo(chosen->tile, false);
-            } else {
-                gAdsorbedTarget = chosen;
-                playerPrimaryAction(chosen);
+            if (!touchControlsApplyActiveTargetingOn(chosen)) {
+                if (FrmId(chosen).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(chosen)) {
+                    playerMoveTo(chosen->tile, false);
+                } else {
+                    gAdsorbedTarget = chosen;
+                    playerPrimaryAction(chosen);
+                }
             }
         }
     }
@@ -2067,11 +2310,13 @@ void explorationUxUpdateFrame()
         gNearbyListPushed = false;
 
         if (primary != nullptr && objectExistsAtCurrentElevation(primary)) {
-            if (FrmId(primary).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(primary)) {
-                playerMoveTo(primary->tile, false);
-            } else {
-                gAdsorbedTarget = primary;
-                playerPrimaryAction(primary);
+            if (!touchControlsApplyActiveTargetingOn(primary)) {
+                if (FrmId(primary).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(primary)) {
+                    playerMoveTo(primary->tile, false);
+                } else {
+                    gAdsorbedTarget = primary;
+                    playerPrimaryAction(primary);
+                }
             }
         } else if (look != nullptr && objectExistsAtCurrentElevation(look)) {
             gAdsorbedTarget = look;
@@ -2092,28 +2337,33 @@ void explorationUxUpdateFrame()
             gReloadPromptStartMs = 0;
             gLockAssistTarget = nullptr;
             gLockAssistActive = false;
+            gLockAssistXTracking = false;
             gLockAssistStartMs = 0;
             gDeferredAction = DeferredOverlayAction {};
         }
         return;
     }
 
-    executeDeferredOverlayAction();
+    bool ranDeferred = executeDeferredOverlayAction();
+    bool canHandleExploreShortcut = !ranDeferred
+        && !touchControlsIsTargetingMode(gameMouseGetMode())
+        && !touchControlsGamepadHandledTargetingFrame()
+        && !explorationUxIsLockAssistActive();
 
     uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
-    if (gReloadPromptActive) {
-        if (static_cast<uint32_t>(now - gReloadPromptStartMs) >= kReloadPromptDurationMs) {
-            gReloadPromptActive = false;
-            gReloadPromptStartMs = 0;
-        } else if (!muiHasModal() && !windowIsModalShown() && gameMouseIsMapInputEnabled() && !gameUiIsDisabledByScript()) {
-            if (gamepadIsActive() && gamepadJustPressed(GamepadButton::X)) {
+    if (gReloadPromptActive && static_cast<uint32_t>(now - gReloadPromptStartMs) >= kReloadPromptDurationMs) {
+        gReloadPromptActive = false;
+        gReloadPromptStartMs = 0;
+    }
+
+    if (canHandleExploreShortcut && !muiHasModal() && !windowIsModalShown() && gameMouseIsMapInputEnabled() && !gameUiIsDisabledByScript()) {
+        if (gamepadIsActive() && gamepadJustPressed(GamepadButton::X)) {
+            if (isQuickLootableTarget(gAdsorbedTarget)) {
+                gDeferredAction = { DeferredActionKind::QuickLootAll, gAdsorbedTarget, nullptr, gDude };
+                executeDeferredOverlayAction();
+            } else if (gReloadPromptActive) {
                 explorationUxTryQuickReloadBothHands();
             }
-        }
-    } else if (!muiHasModal() && !windowIsModalShown() && gameMouseIsMapInputEnabled() && !gameUiIsDisabledByScript()) {
-        if (gamepadIsActive() && gamepadJustPressed(GamepadButton::X) && isQuickLootableTarget(gAdsorbedTarget)) {
-            gDeferredAction = { DeferredActionKind::QuickLootAll, gAdsorbedTarget, nullptr, gDude };
-            executeDeferredOverlayAction();
         }
     }
 
@@ -2162,12 +2412,19 @@ void explorationUxDrawHudInteractive(MuiContext& ui)
     }
 
     if (!muiHasModal() && !windowIsModalShown()) {
+        drawQuestToastBanner(ui);
         if (!isInCombat()) {
-            drawQuickLootCard(ui);
-            drawLockAssistBar(ui);
+            if (!gDisambiguatorPushed) {
+                bool drewCentralCard = drawLockAssistBar(ui);
+                if (!drewCentralCard) {
+                    drewCentralCard = drawQuickLootCard(ui);
+                }
+                if (!drewCentralCard) {
+                    drawQuickReloadPrompt(ui);
+                }
+            }
             drawHudMinimap(ui);
             drawAreaInfoCard(ui);
-            drawQuickReloadPrompt(ui);
         } else {
             drawHudMinimap(ui);
         }
@@ -2535,16 +2792,26 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
     };
     std::vector<HitCand> hits;
 
+    int mouseMode = gameMouseGetMode();
+    bool targeting = touchControlsIsTargetingMode(mouseMode);
+    std::u32string targetingVerb = activeTargetingVerb(mouseMode);
+
     for (Object* obj = objectFindFirstAtElevation(gElevation); obj != nullptr; obj = objectFindNextAtElevation()) {
-        if (!isExplorableObject(obj, true)) {
-            continue;
-        }
-        ObjectType type = FrmId(obj).objectType();
-        if (type == OBJ_TYPE_CRITTER && critterIsDead(obj) && critterFlagCheck(obj, CRITTER_NO_STEAL)) {
-            continue;
-        }
-        if (type == OBJ_TYPE_ITEM && itemGetType(obj) != ITEM_TYPE_CONTAINER && !_proto_action_can_pickup(ProtoId(obj))) {
-            continue;
+        if (targeting) {
+            if (!touchControlsIsSkillTargetable(obj, mouseMode)) {
+                continue;
+            }
+        } else {
+            if (!isExplorableObject(obj, true)) {
+                continue;
+            }
+            ObjectType type = FrmId(obj).objectType();
+            if (type == OBJ_TYPE_CRITTER && critterIsDead(obj) && critterFlagCheck(obj, CRITTER_NO_STEAL)) {
+                continue;
+            }
+            if (type == OBJ_TYPE_ITEM && itemGetType(obj) != ITEM_TYPE_CONTAINER && !_proto_action_can_pickup(ProtoId(obj))) {
+                continue;
+            }
         }
 
         Rect worldRect;
@@ -2562,35 +2829,14 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
             continue;
         }
 
-        std::u32string tag;
-        switch (type) {
-        case OBJ_TYPE_CRITTER:
-            tag = critterIsDead(obj) ? ceText(1481, "[CORPSE]") : ceText(1482, "[NPC]");
-            if (critterIsDead(obj) && !explorationUxObjectHasVisibleLoot(obj)) {
-                tag += U" " + ceText(1500, "[EMPTY]");
-            }
-            break;
-        case OBJ_TYPE_ITEM:
-            tag = itemGetType(obj) == ITEM_TYPE_CONTAINER ? ceText(1483, "[BOX]") : ceText(1484, "[ITEM]");
-            if (isUnscriptedEmptyContainer(obj)) {
-                tag += U" " + ceText(1500, "[EMPTY]");
-            }
-            break;
-        case OBJ_TYPE_SCENERY:
-            tag = ceText(1485, "[OBJ]");
-            break;
-        case OBJ_TYPE_MISC:
-            tag = ceText(1486, "[EXIT]");
-            break;
-        default:
-            break;
-        }
+        std::u32string tag = describeNearbyObjectTag(obj);
+        std::u32string verb = (targeting && !targetingVerb.empty()) ? targetingVerb : primaryVerbForObject(obj);
 
         float cx = (sr.left + sr.right) * 0.5f;
         float cy = (sr.top + sr.bottom) * 0.5f;
         float dx = screenX - cx;
         float dy = screenY - cy;
-        hits.push_back({ { obj, name, primaryVerbForObject(obj), tag, tileDistanceBetween(gDude->tile, obj->tile) }, dx * dx + dy * dy });
+        hits.push_back({ { obj, name, verb, tag, tileDistanceBetween(gDude->tile, obj->tile) }, dx * dx + dy * dy });
     }
 
     if (hits.size() < 2) {
@@ -2626,9 +2872,57 @@ void explorationUxShowLockAssist(Object* target)
     }
     gLockAssistTarget = target;
     gLockAssistActive = true;
+    gLockAssistXTracking = false;
     gLockAssistStartMs = static_cast<uint32_t>(SDL_GetTicks());
     gLockAssistMap = static_cast<int>(mapGetCurrentMap());
     gLockAssistElevation = gElevation;
+}
+
+bool explorationUxIsLockAssistActive()
+{
+    return isLockAssistStateValid();
+}
+
+bool explorationUxTryTriggerLockAssist()
+{
+    if (!gamepadIsActive()
+        || muiHasModal()
+        || windowIsModalShown()
+        || !gameMouseIsMapInputEnabled()
+        || gameUiIsDisabledByScript()
+        || !isLockAssistStateValid()) {
+        gLockAssistXTracking = false;
+        return false;
+    }
+
+    if (gamepadJustPressed(GamepadButton::X)) {
+        gLockAssistXTracking = true;
+        return true;
+    }
+
+    if (gLockAssistXTracking && gamepadPressed(GamepadButton::X)) {
+        if (gamepadHeldMs(GamepadButton::X) >= kLockAssistLongPressMs) {
+            gDeferredAction = { DeferredActionKind::LockUseItem, gLockAssistTarget, nullptr, gDude };
+            gLockAssistXTracking = false;
+            gLockAssistActive = false;
+            gLockAssistStartMs = 0;
+            _gsound_med_butt_press(-1, 0);
+        }
+        return true;
+    }
+
+    if (gLockAssistXTracking && gamepadJustReleased(GamepadButton::X)) {
+        Object* bestActor = findBestLockpickActor();
+        gDeferredAction = { DeferredActionKind::LockpickSkill, gLockAssistTarget, nullptr, bestActor };
+        gLockAssistXTracking = false;
+        gLockAssistActive = false;
+        gLockAssistStartMs = 0;
+        _gsound_med_butt_press(-1, 0);
+        return true;
+    }
+
+    gLockAssistXTracking = false;
+    return false;
 }
 
 std::vector<int> explorationUxGetPinnedWheelPids()

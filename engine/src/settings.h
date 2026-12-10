@@ -452,7 +452,9 @@ struct HandheldSettings {
     bool idle_power_saver = true;
     bool automap_rich_markers = true;
     bool hud_minimap = true;
-    int hud_minimap_size = 1; // 0 = Small, 1 = Medium, 2 = Large
+    int hud_minimap_size = 0; // 0 = Small, 1 = Medium, 2 = Large
+    int hud_preset = 1; // 0 = Classic Clean, 1 = Handheld Ergonomic, 2 = Tablet Full
+    bool party_strip_collapsed = true;
     std::string gamepad_remap;
     // Phase-2 Modern CRPG handheld enhancements (all user-configurable):
     bool item_lock_junk = true;

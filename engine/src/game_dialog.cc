@@ -44,6 +44,7 @@
 #include "party_member.h"
 #include "perk.h"
 #include "proto.h"
+#include "quest_tracker.h"
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
@@ -1240,6 +1241,8 @@ int _gdialogExitFromScript()
     }
 
     _gdDialogWentOff = true;
+
+    questTrackerPollTransitions(true);
 
     return 0;
 }

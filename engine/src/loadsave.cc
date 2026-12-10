@@ -58,6 +58,7 @@
 #include "platform_compat.h"
 #include "preferences.h"
 #include "proto.h"
+#include "quest_tracker.h"
 #include "queue.h"
 #include "random.h"
 #include "save_catalog.h"
@@ -2250,6 +2251,12 @@ static int lsgWriteGameFiles()
         return -1;
     }
 
+    std::string slotSaveDat = lsgMobileSaveDatPath(_slot_cursor);
+    size_t slotSep = slotSaveDat.find_last_of("/\\");
+    if (slotSep != std::string::npos) {
+        questTrackerSaveSlotMeta(slotSaveDat.substr(0, slotSep));
+    }
+
     // Keep the original SAVE.DAT thumbnail for compatibility. The mobile
     // picker can use a wider image captured from the current world view.
     char previewPath[COMPAT_MAX_PATH];
@@ -2395,6 +2402,7 @@ static int lsgLoadGameInSlot(int slot)
     sfallOnAfterGameStarted();
     gGameLoaded = true;
     gSaveCatalog.loaded(slot);
+    questTrackerSyncBaseline(slot);
 
     char title[32];
     snprintf(title, sizeof(title), "loaded slot %d", slot + 1);

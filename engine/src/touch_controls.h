@@ -100,6 +100,24 @@ bool touchControlsGetRadialMenuItemPosition(int menuItem, int* x, int* y);
 // when gamepad cursor/targeting is active on the map.
 bool touchControlsGetGamepadCursor(int* outTile, Object** outTarget);
 
+// Returns true when [mode] is an active item/skill target-picking mode
+// (GAME_MOUSE_MODE_USE_CROSSHAIR or FIRST_GAME_MOUSE_MODE_SKILL..).
+bool touchControlsIsTargetingMode(int mode);
+
+// Returns true if [obj] at the current elevation is a valid candidate target
+// for the given item/skill [mouseMode] (including gDude for First Aid/Doctor/Use On,
+// doors/containers, scripted traps/terminals, and robots).
+bool touchControlsIsSkillTargetable(Object* obj, int mouseMode);
+
+// Executes the currently active skill or Use-On item against [target] when
+// gameMouseGetMode() is in targeting mode, resetting to GAME_MOUSE_MODE_MOVE
+// on success. Returns true if a targeting mode was active and handled the call.
+bool touchControlsApplyActiveTargetingOn(Object* target);
+
+// Returns true if gamepad targeting mode consumed button input during the
+// current frame (prevents frame-bleed into combat/exploration shortcuts).
+bool touchControlsGamepadHandledTargetingFrame();
+
 } // namespace fallout
 
 #endif /* FALLOUT_TOUCH_CONTROLS_H_ */

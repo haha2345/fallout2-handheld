@@ -510,6 +510,8 @@ void initSettingsRegistry(bool isMapper)
     SETTING(automap_rich_markers);
     SETTING(hud_minimap);
     SETTING_P(hud_minimap_size, clamp(0, 2));
+    SETTING_P(hud_preset, clamp(0, 2));
+    SETTING(party_strip_collapsed);
     SETTING(gamepad_remap);
     SETTING(item_lock_junk);
     SETTING_P(locked_item_pids, clampPidCsvLength);

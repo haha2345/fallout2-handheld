@@ -4,6 +4,57 @@
 
 ---
 
+## v1.2.0 (2026-12-10)
+
+本版本完成 **第三阶段人体工学重构、全操作闭环与实时任务日志系统**（详见 [第三阶段人体工学重构与任务日志工程方案](docs/PHASE3_ERGONOMICS_UX_AND_QUEST_LOG_PLAN.md)），并修复超大视口渲染缓冲下的地图物体渲染与触控命中表初始化缺陷，全面经过 WSL2 `ASan+UBSan` 实景自动化回归与 Retroid Pocket 6（`Android 13`）真机复验。
+
+### 核心更新与修复
+
+1. **手柄技能与物品目标施放闭环（`touch_controls.cc` / `exploration_ux.cc` / `touch_hud.cc`）**
+   - **临时战术准星覆盖态**：在直控移动模式（`SteerMode::Direct`）下选定 Skilldex 主动技能或背包“对目标使用物品”进入 `GAME_MOUSE_MODE_USE_CROSSHAIR` 时，左摇杆自动接管准星平移而非触发人物乱跑。
+   - **智能初筛与快速切目标**：`initTargetingCursor()` 依据当前技能/物品类型智能吸附初始目标（急救/医疗/治疗针优先吸附血量不满的同层队友或 `gDude` 本人；开锁/陷阱/维修/科学优先吸附当前交互目标或附近门箱/陷阱；偷窃优先吸附邻近非敌对活体 NPC），并支持十字键 `◀ / ▶` 在视野合法目标间确定性循环切换；`isGamepadSkillTargetable()` 解除 `gDude` 排除限制。
+   - **闭环出口与直达快捷键**：按 `A` 准确执行 `playerUseSkillOn()` / `playerUseActiveItemOn()` 并复位鼠标模式，目标非法时弹出反馈气泡并保持瞄准态；按 `B` 随时取消；`Y` 键附近交互列表与触屏重叠消歧卡统一经 `explorationUxExecuteOrApplyActiveMode()` 消费当前瞄准模式；智能开锁条支持手柄按 `X` 直接开锁、`buildGamepadHints()` 在瞄准态底部独占显示操作提示条。
+
+2. **废土实时任务日志与跨城追踪系统（`quest_tracker.{h,cc}` / `mui_pipboy.cc` / `mui_worldmap.cc` / `lan_save_transfer.cc`）**
+   - **无感读档基线与增量通知**：新增 `QuestTrackerState`（`quest_tracker.{h,cc}`），读档与新开档通过 `questTrackerSyncBaseline()` 静默快照已有任务不误弹提醒；主循环定时与退出对话后经 `questTrackerPollTransitions()` 监测 `gGameGlobalVars`，接取或完成任务时分别弹出琥珀金 `[新接任务]` / 亮绿 `[任务完成]` CRT 顶部横幅提示。
+   - **Pip-Boy 四态任务日志与置顶追踪**：`PipboyScreen::drawQuests()` 顶部新增 `[进行中 / 已完成 / 全部 / 按地区]` 四段筛选栏（支持 `LT / RT` 切换），支持 `X` 键或星标按钮置顶最多 `3` 条追踪任务（已完成自动解除置顶）；实机复测并修复 `PipboyScreen::drawQuestCardsList()` 中 `cardId` 先于 `pinId` 注册导致触控点击 `[☆ 追踪]` 被卡片吞没的问题（同时在点击星标时抑制卡片高亮）。
+   - **跨城联动作战与侧车持久化**：`LB` 系统轮盘新增《任务日志》直达入口；`Select` 区域情报卡分栏展示本地与跨城追踪任务；世界大地图在包含置顶追踪任务的城市绿点外围绘制呼吸闪烁琥珀金追踪菱形框；扩展元数据保存于原版 `SAVE.DAT` 之外的 `SLOTxx/handheld_meta.ini`，并随局域网二维码传档自动打包同步。
+
+3. **双轮盘精简与“按住-拨动-松开”双模手势（`mui_radial.{h,cc}` / `touch_hud.cc`）**
+   - **单页 ≤ 8 扇区硬上限**：剥离 5 项低频设置项回控制中心，将 `LB` 系统轮盘（8 扇区）与 `RB` 战术轮盘（基础 4 扇区 + 最多 4 个固定道具）均收敛为单页，彻底取消轮盘翻页并移除硬编码 `U"More"`（改为 `ce.msg` ID `1615`）；实机复测修复 `LB` 轮盘第 7 扇区标题截断问题，采用简洁本地化标签（`设定` / `Settings`）。
+   - **双模手势与可读性**：支持“按住肩键 + 推摇杆 + 松开即触发（Hold & Flick）”与“轻点驻留 + `A` 确认（Tap & Pick）”双模式；扇区字号提升至 `10 dp+`，轮盘中心轴承区双行大字实时展示完整名称与数量/AP 消耗。
+
+4. **HUD 降噪、触控热区扩容与战斗手柄闭环（`hud_layout.cc` / `combat_tactics.cc` / `gamepad_input.cc` / `exploration_ux.cc`）**
+   - **触控热区达标与浮卡互斥**：四角快捷按钮放大至 `42 × 42 dp`，武器攻击模式条增至 `44 dp`（实高 `36 dp` + `4 dp` Hit-Slop 防边缘误触穿透），右侧战斗结束按钮增至 `94 × 38 dp`；`explorationUxDrawHudInteractive()` 建立单一裁决互斥锁（重叠消歧 > 智能开锁 > 快捷拾取 > 脱战装弹），同屏最多渲染 1 张中央交互浮卡。
+   - **三档 HUD 预设与战斗 `B` 键悔棋**：新增“纯净经典 / 掌机人体工学（默认）/ 平板全辅助”三档 HUD 预设（掌机推荐档默认折叠左缘队友角标）；战斗纯移动后可直接按手柄 `B` 键一键撤销移动并全额退还 AP，底部提示条动态高亮 `[B] 撤销移动`；拆分 `gamepadUiPressed()` 与 `gamepadPressed()`，将自定义改键严格隔离在探索/战斗玩法层，不破坏菜单确认与返回语义。
+
+5. **背包、交易台与控制中心交互闭环（`mui_inventory.cc` / `inventory.cc` / `exploration_ux_policy.{h,cc}` / `mui_barter.cc` / `mui_preferences.cc`）**
+   - **背包三栏闭环**：`30 dp` 三槽装备预设彻底解耦“一键换装”与“存当前选槽 / 长按 `450 ms` 覆写”；将 `[锁定 / 废品 / 轮盘]` 移至右栏底部主按钮正上方的常驻不裁剪工具条并同步注入 `X` 键动作菜单，消除长描述滚屏造成的焦点死区；新增 `handheldAllowedLockedSaleCount()` 保底锁定规则，保护已穿戴件及最后 1 件物品并放行多余同名战利品出售。
+   - **交易台双层宽按钮与手柄检视条**：将天平图标上移融入差额区，交易台底部中央重构为上下双层宽按钮（上层 `[上废品] + [配平]`，下层全宽 `[交易]`）并新增 `22 dp` 手柄聚焦物品实时检视条（名称、单价、重量与核心属性）。
+   - **控制中心单级全宽与即时保存**：顶层切换为 `[掌机与 Mod 控制中心]` ↔ `[原版游戏与系统设置]`，浏览掌机页时自动收起左侧 6 栏目边栏释放横向宽度，移除掌机页无效的灰色 `[应用]` 按钮并统一即时落盘与 `[恢复本页掌机默认]`，在无线传档开关旁内嵌快捷启动按钮。
+
+6. **底层地图渲染与点击命中修复（`engine/src/object.cc`）**
+   - 修复 `objectsInit()` 与 `_obj_offset_table_init()` 在超大逻辑渲染缓冲（如 `worldView` `2688×2016` 边界超出 `200×200` 地图网格）时，`tileFromScreenXY(bounds.left, bounds.top)` 对双奇偶行均返回 `-1` 导致 `_offsetTable[0/1]` 保持未初始化、进而引起人物与地图物体漏渲染及触控命中测试失效的隐藏缺陷：通过向屏幕中心平移整数倍六角晶格周期 `(64*m, 48*k)` 定位合法参考格，并以 `ignoreBounds=true` 计算线性偏移表，彻底恢复世界渲染与触控点选精度。
+
+7. **三语 `ce.msg` 与自动化验收体系扩展**
+   - 简/繁/英三语 `ce.msg` 对齐新增 `1615..1674` 共 60 条词条（累计 733 条全对齐，`MiSans-Medium.ttf` 零缺字）；`ce_unit_tests` 扩展至 **20 项**（新增 `quest_tracker_test`），WSLg `ASan+UBSan` 实景自动化回归扩展至 6 组完整闭环剧本。
+
+### `v1.2.0` 实机更新验证截图（Retroid Pocket 6 · Android 13 · `1920×1080`）
+
+| 单级全宽控制中心与三档 HUD 预设 | 8 扇区单页系统轮盘与《任务日志》入口 |
+| :---: | :---: |
+| ![v1.2.0 单级全宽控制中心](docs/screenshots/v1.2.0/01_control_center_v120.png) | ![v1.2.0 8 扇区系统轮盘](docs/screenshots/v1.2.0/02_system_radial_v120.png) |
+
+| 手柄医疗/技能瞄准覆盖态与底部提示条 | Pip-Boy 四态废土任务日志与置顶追踪 |
+| :---: | :---: |
+| ![v1.2.0 手柄技能瞄准态](docs/screenshots/v1.2.0/03_skill_targeting_v120.png) | ![v1.2.0 Pip-Boy 任务日志](docs/screenshots/v1.2.0/04_pipboy_quests_v120.png) |
+
+| 背包三槽预设与底部常驻锁定/废品/轮盘栏 | 交易台双层宽按钮与手柄实时检视条 |
+| :---: | :---: |
+| ![v1.2.0 背包预设与常驻底栏](docs/screenshots/v1.2.0/05_inventory_presets_bar_v120.png) | ![v1.2.0 交易台双层按钮与检视条](docs/screenshots/v1.2.0/06_barter_inspector_v120.png) |
+
+---
+
 ## v1.1.1 (2026-12-09)
 
 本版本聚焦 **Android 11–16（含 Retroid Pocket 6 / Android 13）存储与字体加载稳定性**、**简/繁/英三语及界面细节全量对齐**、**局域网传档与原生层安全边界加固**，以及 **物理掌机操作体验与发布流程完善**。

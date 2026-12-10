@@ -84,6 +84,28 @@ int main()
         CHECK(!handheldCsvContainsPid(junk, 41));
     }
 
+    // Phase-3 Guarded Item Lock sale/drop allowance policy:
+    {
+        // Unlocked PIDs allow all carried copies (and clamp negative counts to 0):
+        CHECK(handheldAllowedLockedSaleCount(false, 5, 1) == 5);
+        CHECK(handheldAllowedLockedSaleCount(false, 1, 0) == 1);
+        CHECK(handheldAllowedLockedSaleCount(false, 0, 0) == 0);
+        CHECK(handheldAllowedLockedSaleCount(false, -3, 0) == 0);
+
+        // Locked 1 unequipped -> 0 (last copy protected):
+        CHECK(handheldAllowedLockedSaleCount(true, 1, 0) == 0);
+        // Locked 3 with 1 equipped -> 2 excess unequipped copies allowed:
+        CHECK(handheldAllowedLockedSaleCount(true, 3, 1) == 2);
+        // Locked 1 equipped -> 0:
+        CHECK(handheldAllowedLockedSaleCount(true, 1, 1) == 0);
+        // Locked 2 both hands equipped -> 0:
+        CHECK(handheldAllowedLockedSaleCount(true, 2, 2) == 0);
+        // Locked 3 both hands equipped -> 1 excess unequipped copy allowed:
+        CHECK(handheldAllowedLockedSaleCount(true, 3, 2) == 1);
+        // Locked 0 carried -> 0:
+        CHECK(handheldAllowedLockedSaleCount(true, 0, 0) == 0);
+    }
+
     // Phase-2 Feature 4: 3-Slot Loadout Presets serialization & parsing:
     {
         HandheldLoadoutSlot slots[3];

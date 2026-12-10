@@ -58,6 +58,10 @@ enum class JunkToggleResult : int {
 // Rejects [bottleCapsPid] (currency) or non-positive PIDs.
 JunkToggleResult handheldToggleItemJunkLists(int pid, int bottleCapsPid, std::string* lockedCsv, std::string* junkCsv);
 
+// Guarded Item Lock policy: protects equipped instances + at least 1 copy of
+// any locked PID, while allowing excess unequipped copies to be dropped or sold.
+int handheldAllowedLockedSaleCount(bool isLockedPid, int totalCarried, int equippedCount);
+
 // Pure 3-slot Equipment Loadout Preset encoding ("armor0,left0,right0|armor1,left1,right1|armor2,left2,right2").
 // Parser also accepts legacy ';' slot separators for migration, while serializer emits '|' so INI comments never truncate it.
 struct HandheldLoadoutSlot {

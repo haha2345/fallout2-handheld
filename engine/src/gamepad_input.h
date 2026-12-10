@@ -41,6 +41,14 @@ bool gamepadJustReleased(GamepadButton btn);
 bool gamepadRepeatPressed(GamepadButton btn);
 unsigned int gamepadHeldMs(GamepadButton btn);
 
+// UI-only queries: apply `abxy_swap` (Xbox/Switch face layout) only and ignore
+// custom gameplay `gamepad_remap` so modal/menu navigation stays consistent.
+bool gamepadUiPressed(GamepadButton btn);
+bool gamepadUiJustPressed(GamepadButton btn);
+bool gamepadUiJustReleased(GamepadButton btn);
+bool gamepadUiRepeatPressed(GamepadButton btn);
+unsigned int gamepadUiHeldMs(GamepadButton btn);
+
 void gamepadLeftStick(float* outX, float* outY);
 void gamepadRightStick(float* outX, float* outY);
 float gamepadLeftTrigger();

@@ -295,7 +295,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
         fallout::MessageList list = {};
         assert(fallout::messageListInit(&list));
         assert(fallout::messageListLoadFromFile(&list, stream, chtPath.c_str()));
-        assert(list.entries_num == 673);
+        assert(list.entries_num == 733);
 
         // ID 165 is "散開" (Big5: B4 B2 B6 7D), previously truncated at 0x7D.
         std::string text165 = getMessageText(&list, 165);
@@ -316,7 +316,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
             std::u32string decoded = fallout::cjkDecodeString(text, fallout::CjkEncoding::Big5);
             assert(decoded.find(U'\uFFFD') == std::u32string::npos);
         }
-        assert(entriesWith0x7D == 33);
+        assert(entriesWith0x7D == 35);
         assert(entriesWith0x7B > 0);
 
         fallout::messageListFree(&list);
@@ -334,7 +334,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
         fallout::MessageList list = {};
         assert(fallout::messageListInit(&list));
         assert(fallout::messageListLoadInLanguage(&list, "game\\ce.msg", "cht"));
-        assert(list.entries_num == 673);
+        assert(list.entries_num == 733);
         assert(getMessageText(&list, 165) == "\xB4\xB2\xB6\x7D");
         fallout::messageListFree(&list);
     }
@@ -348,7 +348,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
         fallout::MessageList list = {};
         assert(fallout::messageListInit(&list));
         assert(fallout::messageListLoadInLanguage(&list, "game\\ce.msg", "chinese"));
-        assert(list.entries_num == 673);
+        assert(list.entries_num == 733);
         fallout::messageListFree(&list);
     }
 
@@ -365,7 +365,7 @@ void testRealCeMsgFiles(const std::string& ceDatRoot)
         fallout::MessageList list = {};
         assert(fallout::messageListInit(&list));
         assert(fallout::messageListLoadFromFile(&list, stream, enPath.c_str()));
-        assert(list.entries_num == 673);
+        assert(list.entries_num == 733);
         assert(getMessageText(&list, 1180) == "Yes");
         assert(getMessageText(&list, 1181) == "No");
         assert(getMessageText(&list, 409) == std::string("Downloading update\x85"));

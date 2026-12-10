@@ -319,6 +319,8 @@ set(FALLOUT_ENGINE_SOURCES
     "src/perk.h"
     "src/pipboy.cc"
     "src/pipboy.h"
+    "src/quest_tracker.cc"
+    "src/quest_tracker.h"
     "src/proto_instance.cc"
     "src/proto_instance.h"
     "src/proto_types.h"
@@ -1019,8 +1021,11 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
         "src/game_language.cc"
     )
     target_include_directories(message_dbcs_test PRIVATE "src" ${ZLIB_INCLUDE_DIRS} ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(message_dbcs_test PRIVATE ${ZLIB_LIBRARIES} ${SDL2_LIBRARIES})
     add_test(NAME message_dbcs_test
         COMMAND message_dbcs_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
+    ce_add_test(quest_tracker_test "src/quest_tracker.cc")
+    target_compile_definitions(quest_tracker_test PRIVATE QUEST_TRACKER_LOGIC_ONLY)
     ce_add_test(lan_save_transfer_test "src/lan_save_transfer.cc")
     target_compile_definitions(lan_save_transfer_test PRIVATE LAN_SAVE_TRANSFER_LOGIC_ONLY)
     target_include_directories(lan_save_transfer_test PRIVATE ${ZLIB_INCLUDE_DIRS})
@@ -1064,6 +1069,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             exploration_ux_policy_test
             sfall_global_vars_test
             message_dbcs_test
+            quest_tracker_test
             lan_save_transfer_test
             cjk_charset_test
             cjk_font_coverage_test

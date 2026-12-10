@@ -31,6 +31,7 @@ namespace {
 
         int selectedIndex = -1;
         bool stickActive = false;
+        bool holdFlickActive = false;
         unsigned int openTime = 0;
 
         bool wasPointerDown = false;
@@ -64,7 +65,7 @@ namespace {
         }
 
         std::u32string pageDetail = muiDecodeUtf8((std::to_string(gRadial.page + 1) + "/" + std::to_string(pageCount)).c_str());
-        gRadial.items.push_back({ kRadialNextPageItemId, MuiIcon::Play, U"More", pageDetail, true, false });
+        gRadial.items.push_back({ kRadialNextPageItemId, MuiIcon::Play, muiDecodeGameText(muiText(1615, "More")), pageDetail, true, false });
     }
 
     int angleToSector(float dx, float dy, int count)
@@ -192,6 +193,13 @@ void muiRadialSetStick(float axisX, float axisY)
     } else if (mag < 0.20f && gRadial.stickActive) {
         gRadial.selectedIndex = -1;
         gRadial.stickActive = false;
+    }
+}
+
+void muiRadialSetHoldFlickActive(bool active)
+{
+    if (gRadial.open) {
+        gRadial.holdFlickActive = active;
     }
 }
 
@@ -345,7 +353,8 @@ void muiRadialRender(MuiContext& ui)
     }
 
     // Draw each sector pod.
-    float labelSize = std::clamp(nodeRadius * 0.37f, ui.dp(8.5f), ui.dp(10.5f));
+    float minLabelSize = ui.dp(10.0f);
+    float labelSize = std::max(minLabelSize, std::clamp(nodeRadius * 0.42f, minLabelSize, ui.dp(11.5f)));
     float detailSize = std::clamp(nodeRadius * 0.33f, ui.dp(7.5f), ui.dp(9.5f));
     for (int i = 0; i < count; i++) {
         const MuiRadialItem& item = gRadial.items[i];
@@ -391,9 +400,13 @@ void muiRadialRender(MuiContext& ui)
         muiDrawIcon(item.icon, nx, iconY, iconSize, iconColor);
 
         if (!item.label.empty()) {
-            MuiRect lblRect = { nx - nodeRadius * 0.92f, ny + nodeRadius * 0.22f, nodeRadius * 1.84f, nodeRadius * 0.56f };
-            float fit = muiFitTextSize(item.label, lblRect.w, labelSize, ui.dp(7.0f));
-            muiDrawTextAligned(item.label, lblRect, fit, textColor, MuiAlign::Center, MuiAlign::Center);
+            MuiRect lblRect = { nx - nodeRadius * 0.96f, ny + nodeRadius * 0.16f, nodeRadius * 1.92f, nodeRadius * 0.62f };
+            std::u32string sectorLabel = item.label;
+            if (muiTextWidth(sectorLabel, minLabelSize) > lblRect.w && sectorLabel.size() > 4) {
+                sectorLabel = sectorLabel.substr(0, 4);
+            }
+            float fit = muiFitTextSize(sectorLabel, lblRect.w, labelSize, minLabelSize);
+            muiDrawTextAligned(sectorLabel, lblRect, fit, textColor, MuiAlign::Center, MuiAlign::Center);
         }
 
         // Active status LED indicator dot on top-right rim of the pod.
@@ -426,27 +439,60 @@ void muiRadialRender(MuiContext& ui)
     muiFillCircle(cx, cy, crtR, kSkinCrtBg);
     muiStrokeCircle(cx, cy, crtR, ui.dp(1.5f), kSkinCrtShadow);
 
-    float innerW = crtR * 1.65f;
+    float innerW = crtR * 1.68f;
     if (gRadial.selectedIndex >= 0 && gRadial.selectedIndex < count) {
         const MuiRadialItem& sel = gRadial.items[gRadial.selectedIndex];
-        float titleSize = muiFitTextSize(gRadial.title, innerW * 0.85f, ui.dp(9.5f), ui.dp(7.5f));
-        float mainSize = muiFitTextSize(sel.label, innerW, ui.dp(14.0f), ui.dp(9.5f));
-        float subSize = muiFitTextSize(sel.detail, innerW * 0.9f, ui.dp(10.5f), ui.dp(8.0f));
+        float titleSize = muiFitTextSize(gRadial.title, innerW * 0.85f, ui.dp(9.5f), ui.dp(8.0f));
+        float mainSize = ui.dp(13.0f);
+        float subSize = muiFitTextSize(sel.detail, innerW * 0.9f, ui.dp(11.0f), ui.dp(9.0f));
+
+        std::vector<std::u32string> nameLines = muiWrapText(sel.label, innerW, mainSize);
+        if (nameLines.empty()) {
+            nameLines.push_back(sel.label);
+        } else if (nameLines.size() > 2) {
+            std::u32string tail = nameLines[1];
+            for (size_t li = 2; li < nameLines.size(); li++) {
+                tail += nameLines[li];
+            }
+            nameLines.resize(2);
+            nameLines[1] = tail;
+        }
+        float lineH = muiLineHeight(mainSize);
+        float blockH = lineH * static_cast<float>(nameLines.size());
+        float nameTopY = cy - blockH * 0.5f - (sel.detail.empty() ? 0.0f : ui.dp(3.0f));
 
         if (!gRadial.title.empty()) {
-            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, cy - crtR * 0.65f, innerW, muiLineHeight(titleSize) }, titleSize, kSkinBronze, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, cy - crtR * 0.72f, innerW, muiLineHeight(titleSize) }, titleSize, kSkinBronze, MuiAlign::Center, MuiAlign::Center);
         }
         MuiColor mainColor = sel.enabled ? (sel.active ? kSkinCrtGreenBright : kSkinAmber) : kSkinDangerRed;
-        muiDrawTextAligned(sel.label, { cx - innerW * 0.5f, cy - muiLineHeight(mainSize) * 0.5f, innerW, muiLineHeight(mainSize) }, mainSize, mainColor, MuiAlign::Center, MuiAlign::Center);
+        for (size_t li = 0; li < nameLines.size(); li++) {
+            float fitLine = muiFitTextSize(nameLines[li], innerW, mainSize, ui.dp(10.5f));
+            muiDrawTextAligned(nameLines[li], { cx - innerW * 0.5f, nameTopY + static_cast<float>(li) * lineH, innerW, lineH }, fitLine, mainColor, MuiAlign::Center, MuiAlign::Center);
+        }
         if (!sel.detail.empty()) {
-            muiDrawTextAligned(sel.detail, { cx - innerW * 0.5f, cy + crtR * 0.30f, innerW, muiLineHeight(subSize) }, subSize, sel.enabled ? kSkinCrtGreen : kSkinDangerRed, MuiAlign::Center, MuiAlign::Center);
+            float detailY = std::max(nameTopY + blockH + ui.dp(1.0f), cy + crtR * 0.34f);
+            muiDrawTextAligned(sel.detail, { cx - innerW * 0.5f, detailY, innerW, muiLineHeight(subSize) }, subSize, sel.enabled ? kSkinCrtGreen : kSkinDangerRed, MuiAlign::Center, MuiAlign::Center);
         }
     } else {
         muiStrokeCircle(cx, cy, crtR * 0.45f, ui.dp(1.0f), kSkinCrtGreenDim.withAlpha(110));
         if (!gRadial.title.empty()) {
-            float titleSize = muiFitTextSize(gRadial.title, innerW, ui.dp(13.0f), ui.dp(9.0f));
-            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, cy - muiLineHeight(titleSize) * 0.5f, innerW, muiLineHeight(titleSize) }, titleSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            float titleSize = muiFitTextSize(gRadial.title, innerW, ui.dp(13.0f), ui.dp(10.0f));
+            float titleY = gRadial.holdFlickActive ? (cy - muiLineHeight(titleSize) * 0.85f) : (cy - muiLineHeight(titleSize) * 0.5f);
+            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, titleY, innerW, muiLineHeight(titleSize) }, titleSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
         }
+    }
+
+    if (gRadial.holdFlickActive) {
+        std::u32string hintText = gRadial.selectedIndex >= 0
+            ? muiDecodeGameText(muiText(1669, "Release to Confirm"))
+            : muiDecodeGameText(muiText(1670, "Center to Cancel"));
+        float hintSize = ui.dp(9.5f);
+        float hintW = std::min(outerRadius * 1.3f, muiTextWidth(hintText, hintSize) + ui.dp(14.0f));
+        float hintH = muiLineHeight(hintSize) + ui.dp(4.0f);
+        MuiRect hintPill = { cx - hintW * 0.5f, cy + hubRadius - hintH * 0.35f, hintW, hintH };
+        muiFillRoundRect(hintPill, ui.dp(4.0f), kSkinCrtBg.withAlpha(235));
+        muiStrokeRoundRect(hintPill, ui.dp(4.0f), ui.dp(1.0f), gRadial.selectedIndex >= 0 ? kSkinFocusGold : kSkinBronze);
+        muiDrawTextAligned(hintText, hintPill, hintSize, gRadial.selectedIndex >= 0 ? kSkinAmber : kSkinBronze, MuiAlign::Center, MuiAlign::Center);
     }
     (void)dpScale;
 }

@@ -49,6 +49,7 @@
 #include "mui_draw.h"
 #include "mui_notify.h"
 #include "mui_skin.h"
+#include "quest_tracker.h"
 #include "save_storage.h"
 #include "settings.h"
 #endif
@@ -1709,6 +1710,9 @@ namespace {
                 int count = extracted ? writeImportedSlotGroups(slotGroups, &err) : 0;
                 if (count > 0) {
                     saveCountDirty = true;
+                    if (gGameLoaded) {
+                        questTrackerSyncBaseline(-1);
+                    }
                     _gsound_med_butt_press(-1, 0);
                     std::string msg = formatCeMessageLiteral(muiText(1612, "Imported %d save slot(s) via Wi-Fi"), {}, { count });
                     lastEvent = msg;
@@ -2030,7 +2034,7 @@ void muiLanSaveTransferRun()
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
-        if (keyCode == KEY_ESCAPE || gamepadJustPressed(GamepadButton::B)) {
+        if (keyCode == KEY_ESCAPE || gamepadUiJustPressed(GamepadButton::B)) {
             screen.back();
         }
         if (_game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE) {

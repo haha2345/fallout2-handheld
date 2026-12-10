@@ -46,6 +46,15 @@ namespace {
     std::array<unsigned int, kButtonCount> gHeldMs {};
     std::array<unsigned int, kButtonCount> gNextRepeatMs {};
 
+    std::array<bool, kButtonCount> gUiCurrentDown {};
+    std::array<bool, kButtonCount> gUiPrevDown {};
+    std::array<bool, kButtonCount> gUiJustPressed {};
+    std::array<bool, kButtonCount> gUiJustReleased {};
+    std::array<bool, kButtonCount> gUiRepeatPressed {};
+    std::array<unsigned int, kButtonCount> gUiPressStartMs {};
+    std::array<unsigned int, kButtonCount> gUiHeldMs {};
+    std::array<unsigned int, kButtonCount> gUiNextRepeatMs {};
+
     std::array<bool, kButtonCount> gRawPhysDown {};
     std::array<bool, kButtonCount> gPrevRawPhysDown {};
     std::array<bool, kButtonCount> gHardwareButtonDown {};
@@ -54,19 +63,8 @@ namespace {
     GamepadButton gCapturedRebindButton = GamepadButton::Count;
 
     std::string gCachedRemapSpec;
-    // Maps logical action index -> physical button index.
-    std::array<int, kButtonCount> gPhysForAction {};
-    // Maps physical button index -> logical action index.
-    std::array<int, kButtonCount> gActionForPhys {};
+    GamepadRemapTable gRemapTable {};
     bool gRemapInitialized = false;
-
-    void rebuildIdentityRemap()
-    {
-        for (int i = 0; i < kButtonCount; i++) {
-            gPhysForAction[i] = i;
-            gActionForPhys[i] = i;
-        }
-    }
 
     void syncCustomRemapTable()
     {
@@ -75,63 +73,7 @@ namespace {
         }
         gRemapInitialized = true;
         gCachedRemapSpec = settings.handheld.gamepad_remap;
-        rebuildIdentityRemap();
-
-        if (gCachedRemapSpec.empty()) {
-            return;
-        }
-
-        std::array<int, kButtonCount> parsed {};
-        std::array<bool, kButtonCount> used {};
-        int count = 0;
-        const char* p = gCachedRemapSpec.c_str();
-        while (*p != '\0' && count < kButtonCount) {
-            while (*p == ' ' || *p == ',') {
-                ++p;
-            }
-            if (*p == '\0') {
-                break;
-            }
-            char* endPtr = nullptr;
-            long val = std::strtol(p, &endPtr, 10);
-            if (endPtr == p || val < 0 || val >= kButtonCount || used[static_cast<size_t>(val)]) {
-                count = -1;
-                break;
-            }
-            parsed[static_cast<size_t>(count)] = static_cast<int>(val);
-            used[static_cast<size_t>(val)] = true;
-            ++count;
-            p = endPtr;
-        }
-
-        if (count == kButtonCount) {
-            gPhysForAction = parsed;
-            for (int action = 0; action < kButtonCount; action++) {
-                gActionForPhys[static_cast<size_t>(gPhysForAction[action])] = action;
-            }
-        }
-    }
-
-    std::string serializePhysForAction()
-    {
-        bool isIdentity = true;
-        for (int i = 0; i < kButtonCount; i++) {
-            if (gPhysForAction[i] != i) {
-                isIdentity = false;
-                break;
-            }
-        }
-        if (isIdentity) {
-            return std::string();
-        }
-        std::string out;
-        for (int i = 0; i < kButtonCount; i++) {
-            if (i > 0) {
-                out.push_back(',');
-            }
-            out += std::to_string(gPhysForAction[i]);
-        }
-        return out;
+        gamepadParseRemapSpec(gCachedRemapSpec.c_str(), &gRemapTable);
     }
 
     int btnIndex(GamepadButton btn)
@@ -396,6 +338,14 @@ namespace {
         gPressStartMs.fill(0);
         gHeldMs.fill(0);
         gNextRepeatMs.fill(0);
+        gUiCurrentDown.fill(false);
+        gUiPrevDown.fill(false);
+        gUiJustPressed.fill(false);
+        gUiJustReleased.fill(false);
+        gUiRepeatPressed.fill(false);
+        gUiPressStartMs.fill(0);
+        gUiHeldMs.fill(0);
+        gUiNextRepeatMs.fill(0);
         gRawPhysDown.fill(false);
         gPrevRawPhysDown.fill(false);
         gHardwareButtonDown.fill(false);
@@ -644,35 +594,60 @@ void gamepadUpdateFrame(unsigned int nowMs)
         gRepeatPressed.fill(false);
         gPrevDown.fill(false);
         gHeldMs.fill(0);
+        gUiCurrentDown.fill(false);
+        gUiJustPressed.fill(false);
+        gUiJustReleased.fill(false);
+        gUiRepeatPressed.fill(false);
+        gUiPrevDown.fill(false);
+        gUiHeldMs.fill(0);
         return;
     }
 
-    for (int i = 0; i < kButtonCount; i++) {
-        int phys = gPhysForAction[i];
+    auto updateButtonTrack = [&](int idx, int phys,
+                                 std::array<bool, kButtonCount>& curDown,
+                                 std::array<bool, kButtonCount>& prevDown,
+                                 std::array<bool, kButtonCount>& justPressed,
+                                 std::array<bool, kButtonCount>& justReleased,
+                                 std::array<bool, kButtonCount>& repeatPressed,
+                                 std::array<unsigned int, kButtonCount>& pressStartMs,
+                                 std::array<unsigned int, kButtonCount>& heldMs,
+                                 std::array<unsigned int, kButtonCount>& nextRepeatMs) {
         bool effectiveDown = (phys >= 0 && phys < kButtonCount)
             ? (gRawPhysDown[phys] && !gSuppressedPhysUntilRelease[phys])
             : false;
 
-        gCurrentDown[i] = effectiveDown;
-        gJustPressed[i] = effectiveDown && !gPrevDown[i];
-        gJustReleased[i] = !effectiveDown && gPrevDown[i];
-        gPrevDown[i] = effectiveDown;
+        curDown[idx] = effectiveDown;
+        justPressed[idx] = effectiveDown && !prevDown[idx];
+        justReleased[idx] = !effectiveDown && prevDown[idx];
+        prevDown[idx] = effectiveDown;
 
-        gRepeatPressed[i] = false;
-        if (gJustPressed[i]) {
-            gPressStartMs[i] = nowMs;
-            gHeldMs[i] = 0;
-            gRepeatPressed[i] = true;
-            gNextRepeatMs[i] = nowMs + kRepeatInitialDelayMs;
+        repeatPressed[idx] = false;
+        if (justPressed[idx]) {
+            pressStartMs[idx] = nowMs;
+            heldMs[idx] = 0;
+            repeatPressed[idx] = true;
+            nextRepeatMs[idx] = nowMs + kRepeatInitialDelayMs;
         } else if (effectiveDown) {
-            gHeldMs[i] = nowMs >= gPressStartMs[i] ? nowMs - gPressStartMs[i] : 0;
-            if (static_cast<int>(nowMs - gNextRepeatMs[i]) >= 0) {
-                gRepeatPressed[i] = true;
-                gNextRepeatMs[i] = nowMs + kRepeatIntervalMs;
+            heldMs[idx] = nowMs >= pressStartMs[idx] ? nowMs - pressStartMs[idx] : 0;
+            if (static_cast<int>(nowMs - nextRepeatMs[idx]) >= 0) {
+                repeatPressed[idx] = true;
+                nextRepeatMs[idx] = nowMs + kRepeatIntervalMs;
             }
         } else {
-            gHeldMs[i] = 0;
+            heldMs[idx] = 0;
         }
+    };
+
+    for (int i = 0; i < kButtonCount; i++) {
+        GamepadButton gameplaySrc = gamepadResolveGameplayActionSource(static_cast<GamepadButton>(i), gRemapTable);
+        updateButtonTrack(i, btnIndex(gameplaySrc),
+            gCurrentDown, gPrevDown, gJustPressed, gJustReleased,
+            gRepeatPressed, gPressStartMs, gHeldMs, gNextRepeatMs);
+
+        GamepadButton uiSrc = gamepadResolveUiActionSource(static_cast<GamepadButton>(i));
+        updateButtonTrack(i, btnIndex(uiSrc),
+            gUiCurrentDown, gUiPrevDown, gUiJustPressed, gUiJustReleased,
+            gUiRepeatPressed, gUiPressStartMs, gUiHeldMs, gUiNextRepeatMs);
     }
 }
 
@@ -724,6 +699,31 @@ bool gamepadRepeatPressed(GamepadButton btn)
 unsigned int gamepadHeldMs(GamepadButton btn)
 {
     return isValidButton(btn) ? gHeldMs[btnIndex(btn)] : 0;
+}
+
+bool gamepadUiPressed(GamepadButton btn)
+{
+    return isValidButton(btn) && gUiCurrentDown[btnIndex(btn)];
+}
+
+bool gamepadUiJustPressed(GamepadButton btn)
+{
+    return isValidButton(btn) && gUiJustPressed[btnIndex(btn)];
+}
+
+bool gamepadUiJustReleased(GamepadButton btn)
+{
+    return isValidButton(btn) && gUiJustReleased[btnIndex(btn)];
+}
+
+bool gamepadUiRepeatPressed(GamepadButton btn)
+{
+    return isValidButton(btn) && gUiRepeatPressed[btnIndex(btn)];
+}
+
+unsigned int gamepadUiHeldMs(GamepadButton btn)
+{
+    return isValidButton(btn) ? gUiHeldMs[btnIndex(btn)] : 0;
 }
 
 void gamepadLeftStick(float* outX, float* outY)
@@ -829,7 +829,7 @@ GamepadButton gamepadGetBoundPhysical(GamepadButton logicalAction)
     if (!isValidButton(logicalAction)) {
         return GamepadButton::Count;
     }
-    return static_cast<GamepadButton>(gPhysForAction[btnIndex(logicalAction)]);
+    return static_cast<GamepadButton>(gRemapTable.physForAction[btnIndex(logicalAction)]);
 }
 
 void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton physicalBtn)
@@ -840,25 +840,25 @@ void gamepadBindActionToPhysical(GamepadButton logicalAction, GamepadButton phys
     }
     int targetAction = btnIndex(logicalAction);
     int newPhys = btnIndex(physicalBtn);
-    int oldPhys = gPhysForAction[targetAction];
+    int oldPhys = gRemapTable.physForAction[targetAction];
     if (oldPhys == newPhys) {
         return;
     }
-    int conflictingAction = gActionForPhys[newPhys];
-    gPhysForAction[targetAction] = newPhys;
-    gActionForPhys[newPhys] = targetAction;
+    int conflictingAction = gRemapTable.actionForPhys[newPhys];
+    gRemapTable.physForAction[targetAction] = newPhys;
+    gRemapTable.actionForPhys[newPhys] = targetAction;
     if (conflictingAction >= 0 && conflictingAction < kButtonCount) {
-        gPhysForAction[conflictingAction] = oldPhys;
-        gActionForPhys[oldPhys] = conflictingAction;
+        gRemapTable.physForAction[conflictingAction] = oldPhys;
+        gRemapTable.actionForPhys[oldPhys] = conflictingAction;
     }
-    settings.handheld.gamepad_remap = serializePhysForAction();
+    settings.handheld.gamepad_remap = gamepadSerializeRemapTable(gRemapTable);
     gCachedRemapSpec = settings.handheld.gamepad_remap;
     settingsSave();
 }
 
 void gamepadResetBindings()
 {
-    rebuildIdentityRemap();
+    gamepadRemapSetIdentity(&gRemapTable);
     settings.handheld.gamepad_remap.clear();
     gCachedRemapSpec.clear();
     gRemapInitialized = true;
@@ -869,7 +869,7 @@ bool gamepadHasCustomBindings()
 {
     syncCustomRemapTable();
     for (int i = 0; i < kButtonCount; i++) {
-        if (gPhysForAction[i] != i) {
+        if (gRemapTable.physForAction[i] != i) {
             return true;
         }
     }

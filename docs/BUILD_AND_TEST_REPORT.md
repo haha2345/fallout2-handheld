@@ -1,10 +1,10 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.1.1`）
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.2.0`）
 
-> **当前版本**：`v1.1.1`（`versionName=1.1.1`, `versionCode=10101001`；完整更新明细与实机截图见 [CHANGELOG.md](../CHANGELOG.md)）
+> **当前版本**：`v1.2.0`（`versionName=1.2.0`, `versionCode=10102000`；完整更新明细与实机截图见 [CHANGELOG.md](../CHANGELOG.md)）
 >
 > **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（已于 Retroid Pocket 6 / Android 13 实测）及 Android 平板（Android 15 实测）
 > **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）
-> **当前验证范围**：**全仓 WSL2 ASan/UBSan 19/19 单元测试、Android Gradle JUnit 4 94/94、离线发布验签及 Android 13 掌机 + Android 15 平板双真机实测全部完成**
+> **当前验证范围**：**全仓 WSL2 ASan/UBSan `20/20` 单元测试、WSLg `6/6` HF 1.6.2D 实景自动化剧本、Android Gradle JUnit `94/94`（1 skipped）、`os/web` `21` 项 Python 测试、离线发布 14 项验签及 Retroid Pocket 6（Android 13）真机复验全部完成**
 
 ---
 
@@ -12,8 +12,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.1.1-arm64.apk` | `v1.1.1`（`10101001`），APK Signature Scheme v2 正式证书验签与 43/43 `ce.dat` 对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.1.1-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.2.0-arm64.apk` | `v1.2.0`（`10102000`），APK Signature Scheme v2 正式证书验签与 43/43 `ce.dat` 对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.2.0-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 与攻略覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（无 BOM）+ 19 章纯文本全流程真实攻略 `handheld_guide.txt` |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
@@ -66,22 +66,55 @@
    - **三语与多模块稳定性**：简/繁/英 673 条 `ce.msg` 双向对齐、Big5 双字节尾字节解析修复、`shared_ptr` 共享 CJK 字库缓冲（省 ~31 MB RAM）、局域网传档 CSPRNG PIN 与流式 ZIP 降峰值内存、后台切出存档隔离到专用滚存槽 `SLOT996`；
    - **构建与验收闭环**：新增仓库根目录 `.github/workflows/{ci,android-release}.yml`、`gitver.cmake` 绑定 `.git/HEAD` 自动刷新哈希，`verify_release.py` 增加 `aapt2` 清单、内嵌哈希与 43/43 `assets/ce.dat` 全量核验，`deploy_to_handheld.ps1` 增加 Android 13 `/data/local/tmp` 推送兜底。
 
+9. **`v1.2.0` — 第三阶段人体工学重构、全操作闭环与实时任务日志（详见 [PHASE3_ERGONOMICS_UX_AND_QUEST_LOG_PLAN.md](PHASE3_ERGONOMICS_UX_AND_QUEST_LOG_PLAN.md)）**：
+   - **手柄技能与目标瞄准闭环（`touch_controls.cc`, `exploration_ux.cc`, `touch_hud.cc`）**：直控模式下进入 `GAME_MOUSE_MODE_USE_CROSSHAIR` 时自动切入临时战术准星覆盖态并支持智能初筛吸附（包含 `gDude` 本人及伤员/门箱/陷阱/NPC）、十字键 `◀/▶` 循环切目标、`A` 施放、`B` 取消、智能开锁条 `X` 键直开与底部独占提示条；
+   - **实时废土任务追踪器与四态日志（`quest_tracker.{h,cc}`, `pipboy.{h,cc}`, `mui_pipboy.cc`, `mui_worldmap.cc`, `lan_save_transfer.cc`）**：引入静默基线快照 `questTrackerSyncBaseline()` 与增量轮询 `questTrackerPollTransitions()`，新增接取/完成 CRT 通知横幅、Pip-Boy 四态日志（`进行中 / 已完成 / 全部 / 按地区`、`LT/RT` 切页、`X`/触控星标置顶最多 3 条）、`LB` 轮盘《任务日志》入口、`Select` 区域情报卡跨城追踪与大地图闪烁追踪靶标；扩展数据存 `SLOTxx/handheld_meta.ini` 并随局域网扫码 ZIP 同步；
+   - **双轮盘单页 ≤8 扇区与快拨手势（`mui_radial.{h,cc}`, `touch_hud.cc`）**：剥离 5 项低频设置，取消分页与硬编码 `U"More"`（改用 `ce.msg` ID `1615`），支持“按住肩键 + 推摇杆 + 松开触发”快拨流与“轻点驻留 + `A` 确认”双模手势；
+   - **HUD 热区、背包、交易与控制中心闭环（`hud_layout.cc`, `combat_tactics.cc`, `gamepad_input.cc`, `mui_inventory.cc`, `inventory.cc`, `exploration_ux_policy.{h,cc}`, `mui_barter.cc`, `mui_preferences.cc`）**：四角热区 `42 dp` / 武器模式 `36 dp` 实高+Hit-Slop / 结束回合 `94×38 dp`、中央浮卡互斥锁、三档 HUD 预设、战斗 `B` 键纯移动悔棋、菜单与玩法改键作用域分离；背包三槽预设解耦存/换装与右栏底部常驻 `[锁定/废品/轮盘]` 工具条、`handheldAllowedLockedSaleCount()` 保底锁定；交易台双层宽按钮与 `22 dp` 手柄实时检视条；控制中心顶层单级全宽布局与即时保存契约；
+   - **引擎渲染/命中底层修复与本地化校验（`object.cc`, `ce.msg`, `quest_tracker_test.cc`）**：修复 `objectsInit()` / `_obj_offset_table_init()` 在超大逻辑缓冲下的六角晶格周期偏移与 `ignoreBounds=true` 初始化缺陷；三语 `ce.msg` 新增 `1615..1674` 共 60 条词条（总计 733 条全对齐，`MiSans-Medium.ttf` 零缺字）；`ce_unit_tests` 扩充至 `20` 项。
+
 ---
 
-## 三、`v1.1.1` 构建、离线验签与双真机复验摘要
+## 三、`v1.2.0` 构建、离线验签与真机复验摘要
 
-### 3.1 `v1.1.1` 构建与自动化测试结果
+### 3.1 `v1.2.0` 构建与全量自动化测试结果
 
-- **Android ARM64 Release**：`powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a` -> `BUILD SUCCESSFUL`（`v1.1.1` / `versionCode=10101001`，正式签名证书指纹 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）；
-- **`verify_release.py --require-sha256`**：APK v2 签名、证书指纹 pin、`.apk.sha256` 匹配、`aapt2` 清单（非 debuggable）、ELF64 AArch64、`HEAD` 哈希内嵌、**43/43 `assets/ce.dat` 全量非空对账**、`MiSans-Medium`（`29,571` 字形）/ 三语 673 条 `ce.msg` / 19 章攻略 0 缺字、74 条目 DAT2 与 7 个 GBK INI 全项 `[PASS]`；
-- **WSL2 ASan+UBSan 与 Android Gradle 单测**：`ce_unit_tests` **`19/19` PASS**（含新增 `platform_compat_test` 多层 `0111` 祖先目录 / `compat_mkdir_recursive` / `..` 用例与 `dfile_test` 正斜杠用例）、`script_serialization_test.py`（2,328 + 608）PASS、`os/web` 21 项 PASS（skipped 3），Android `testDebugUnitTest` **`94/94` PASS**（含 `ce.dat` 缺失自愈与交换恢复用例）。
+- **Android ARM64 Release**：`tools\build_apk.ps1 -Variant Release -Abi arm64-v8a` -> `BUILD SUCCESSFUL`（`v1.2.0` / `versionCode=10102000`，正式签名证书指纹 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）；
+- **`verify_release.py --require-sha256`**：14/14 项检查全部 `[PASS]`（APK Signature Scheme v2 + 证书指纹 pin、`.apk.sha256` 侧车一致、`aapt2` 清单 `versionName=1.2.0`/`versionCode=10102000` 且非 debuggable、ELF64 AArch64 `.so` 校验、43/43 `assets/ce.dat` 全量非空对账、`MiSans-Medium` 29,571 字形 / 733 条三语 `ce.msg` / 19 章攻略 0 缺字、74 条目 DAT2 与 7 个 GBK INI）；
+- **WSL2 ASan+UBSan C++ 单元测试（`ctest --test-dir out/build/linux-asan --output-on-failure`）**：**`20/20` PASS**（在原 19 项基础上新增 `quest_tracker_test`，总耗时 `8.76s`）；
+- **脚本序列化与 Web Python 回归**：`python3 tests/script_serialization_test.py` **PASS**（2,328 save/parse + 608 reader 用例）；`python3 -B -m unittest discover -s os/web -p 'test_*.py' -v` **OK**（21 项：18 passed, 3 skipped，因本地未运行 Emscripten Web 构建跳过 3 项浏览器端运行测试）；
+- **Android JVM / Gradle 单元测试**：JDK 17 独立回归 `GameLanguageTestMain` 与 `UpdateReleaseCompatibilityTestMain` 均输出 `ok`；`.\gradlew.bat testDebugUnitTest` **BUILD SUCCESSFUL**（10 个测试套件共 95 项：94 passed, 0 failed, 0 errors, 1 skipped in `RealGamesTest`）；
+- **仓库卫生检查（CI `tools-check` 镜像）**：`VERSION` 与 `engine/VERSION` 严格同步为 `1.2.0`，`tools/*.py` AST 与 `py_compile` 全部通过，`verify_release.py --help` 正常。
 
-### 3.2 Retroid Pocket 6（Android 13）与 Android 15 平板双机复验（`v1.1.1`）
+### 3.2 WSLg `ASan+UBSan` HF 1.6.2D 实景自动化回归（6 组闭环剧本）
 
-- **Retroid Pocket 6（`kalama` / Android 13 / SELinux Permissive / `1920×1080`）**：主动删除外部 FUSE `ce.dat` 后冷启动，确认外部不再生成且 `debug.log` 明确从 `/data/data/io.github.imbaner.fallout2ce/files/ce.dat` 挂载、`TrueType CJK Font: ACTIVE`、`MiSans-Medium.ttf: OK (7913 KB)`；四屏截图归档于 [docs/screenshots/v1.1.1/](screenshots/v1.1.1/) 并嵌入 [CHANGELOG.md](../CHANGELOG.md)，全程 `logcat` 0 崩溃、0 JNI 错误、0 `avc: denied`。
-- **Android 15 平板（`DiPad150` / `3096×2064`）**：17+ 屏全链路实测（主菜单、改键监听空白取消、LAN 二维码扫码 PIN 鉴权传档与 `HTTP 403/400/200` 校验、`SLOT08` 读档、HUD 彩色雷达与 19 章攻略、后台切换滚存隔离 `SLOT996`）及删除外部 FUSE `ce.dat` 后脱离 FUSE 启动复验均通过。
+在 WSL2 WSLg 环境（`ASan + UBSan`、`ASAN_OPTIONS=detect_leaks=0 LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy`，挂载真实 HF 1.6.2D + 28 Mods + `ce.dat` + `handheld_overlay` 隔离沙盒）下，6 组端到端自动化剧本 **6/6 全部通过**（`exit=0`，0 ASan/UBSan 报错）：
 
-### 3.3 `v1.1.0` 历史基线构建与验证详情
+1. **`handheld_skill_gamepad`**（exit `0`）：`handheld_skill_gamepad PASS (targetables=3, cycled=1)` — 验证直控模式下进入技能准星态、十字键切换目标、`A` 键施放与 `B` 键取消闭环；
+2. **`handheld_quest_lifecycle`**（exit `0`）：`handheld_quest_lifecycle PASS (gvar=9, key=1019692599)` — 验证基线静默、GVAR 跃迁触发新接/完成通知、`QuestTracker` 置顶排序与大地图城市标联动；
+3. **`handheld_inv_barter_ergo`**（exit `0`）：`handheld_inv_barter_ergo PASS (s0.left=4, s1.left=7, offeredKnives=1)` — 验证背包三槽预设不覆盖、焦点定位、`handheldAllowedLockedSaleCount` 保底锁定放行多余武器并在 `ARTEMPLE.MAP` 克林特交易台完成上桌验证；
+4. **`handheld_combat_undo_b`**（exit `0`）：`handheld_combat_undo_b PASS (originTile=17488, postActionTile=18091, originAp=14)` — 验证战斗纯移动后 `B` 键一键退回起点并全额返还 AP、执行攻击动作后悔棋快照立即失效；
+5. **`handheld_combat`**（exit `0`）：`handheld_combat PASS (previewed=1, moveTile=18091, totalAp=7, medCost=4)` — 验证走近攻击只读预演、动态快捷医疗 AP 消耗及攻击触发；
+6. **`handheld_controls`**（exit `0`）：`handheld_controls PASS (zoomSettingPreserved=1.000)` — 验证临时战术放大镜不污染 `settings.world_view.zoom`、手柄重置与图钉路径沙盒隔离。
+
+> 实景排查记录：测试过程中排查出 `engine/src/object.cc`（`objectsInit` 与 `_obj_offset_table_init`）在超大视口逻辑缓冲超出 `200×200` 地图边界时 `_offsetTable[0/1]` 未正确初始化的隐患，已通过六角晶格周期平移至中心与 `ignoreBounds=true` 修复并纳入最终构建。
+
+### 3.3 Retroid Pocket 6（`Android 13` / `1920×1080`）`v1.2.0` 实体掌机真机复验
+
+- **运行环境与日志核验**：部署至 Retroid Pocket 6 保留玩家游戏资产与存档实测，`debug.log` 与 `session_latest.log` 确认从内部存储 `/data/data/io.github.imbaner.fallout2ce/files/ce.dat` 加载 `MiSans-Medium.ttf`、`Build: F2 Touch 1.2.0 · Android 13` 及自动滚存 `SLOT996` 正常读档；`logcat` 全程 **0 `SIGSEGV`/`SIGABRT`、0 Java/JNI 异常、0 `avc: denied`**。
+- **全功能真机逐项复测与即刻修复**：
+  - 验证控制中心单级全宽展开、三档 HUD 预设切换与无失效 `[应用]` 按钮；
+  - 验证 `LB` 8 扇区系统轮盘（实机发现第 7 扇区长标题截断问题，已在 `src/touch_hud.cc` `touchHudOpenSystemRadial` 调整为简洁本地化 `设定`/`Settings` 标签并重编复测通过）；
+  - 验证医生/医疗技能瞄准覆盖态自动吸附队友并独占显示底部手柄提示条；
+  - 验证 Pip-Boy 四态任务日志、`LT/RT` 切换与置顶追踪（实机发现 `src/mui_pipboy.cc` `drawQuestCardsList` 中 `cardId` 先于 `pinId` 注册导致触控点击 `[☆ 追踪]` 被卡片吞没的问题，调整为优先检测 `pinId` 并抑制卡片误高亮，重新打包上机实测触控点按 `[☆ 追踪]` 与十字键导航均即时切换为 `★ 追踪中`）；
+  - 验证背包三槽预设、底部常驻 `[锁定防丢 | 标为废品 | 轮盘]` 工具条与交易台双层宽按钮 + `22 dp` 手柄实时检视条；
+  - 以上 6 屏无遮挡 `1920×1080` 实机截图已归档至 [docs/screenshots/v1.2.0/](screenshots/v1.2.0/) 并嵌入 [CHANGELOG.md](../CHANGELOG.md)。
+
+### 3.4 `v1.1.1` 与 `v1.1.0` 历史基线摘要
+
+- **`v1.1.1`（`versionCode=10101001`）**：完成内部 `ext4/f2fs` 存储迁移脱离 FUSE、10+ 项文件兼容修复、673 条三语 `ce.msg` 对齐、`ce_unit_tests` `19/19`、Retroid Pocket 6（Android 13）与 Android 15 平板（`DiPad150` / `3096×2064`，17+ 屏全链路与 LAN 二维码传档 `HTTP 403/400/200` 校验）实测。
+
+#### `v1.1.0` 历史基线构建与验证详情
 
 - **历史版本快照**：`v1.1.0`（`versionCode=10101000`）本地构建 APK（`10,070,517` 字节）与 `verify_release.py` 全量验收记录保留如下：
 
@@ -94,7 +127,7 @@
 5. `[PASS] DAT fix pack verified`：`zz_hf162d_handheld_fix.dat` 共 74 条目严格满足 `db.cc` ASCII 大小写不敏感二分查找顺序、zlib 全部解压正常、`scripts\glochkzf.int` 偏移 `340..348` 已打上无条件跳转补丁（`c001000001de8004`，跳过启动强退分支）、64 个中文 `.msg`（`text\chs\*`）在 `MiSans-Medium.ttf` 缺失字形数为 0，且 `mods_order_handheld.txt` 已启用 `WM_CHS_v0.5.dat` / `DOGMET.dat` / `Z_UP_video.dat` / `D_car.dat`；
 6. `[PASS] Physical GBK INI overlay verified`：`releases/handheld_overlay/` 下 7 个 `.ini` 文件均无 UTF-8 BOM 且通过 GBK 严格校验。
 
-### 3.3 WSL2 Linux `ASan+UBSan`、CJK 与实景集成测试结果
+### 3.5 WSL2 Linux 早期 `ASan+UBSan`、CJK 与实景集成测试基线
 
 1. **WSL2 5 项独立 CJK/语言测试**：`cjk_charset_test`、`cjk_font_coverage_test`（`MiSans-Medium.ttf`）、`chinese_ui_localization_test`、`cjk_font_pack_test`、`game_language_test` 全部输出 `ok`；
 2. **`tests/script_serialization_test.py`**：`PASS: 2328 save/parse cases` + `PASS: 608 reader cases`；
@@ -106,7 +139,7 @@
    - `handheld_controls`（exit 0）：验证 `worldViewSetTemporaryZoom(2.5f)` 后 `settings.world_view.zoom` 未被污染（保持 `1.000`）、`gamepadResetState()` 与 `explorationUxResolvePinsPath()` 正常。
    - **以上 4 项全程 0 ASan 内存越界/UAF 报错、0 异常崩溃**（仅上游 `.int` 脚本存在与本次无关的 sfall opcode 8202 提示）。
 
-### 3.4 Android Java / JVM 单元测试说明
+### 3.6 Android Java / JVM 单元测试说明
 
 - **Java CLI 回归**：`UpdateReleaseCompatibilityTestMain` 输出 `ok`（仓库指向 `haha2345/fallout2-handheld`）。
 - **Android Gradle 单元测试**：`UpdateReleaseTest` 与 `ProblemDialogTest` 定向测试通过；完整 `testPhoneUnitTest` 为 72 passed/skipped、1 pre-existing failure（`RealGamesTest` 跳过）。
@@ -122,8 +155,8 @@
    - Skilldex、潜行、物品高亮、区域信息卡、克林特对话 + 历史回看 tab + 四区交易界面 + 径向轮盘；
    - 新版关于页面（`woden3702@gmail.com` + 分享日志 + 离线日志路径）、问题回报弹窗及系统分享面板（`diagnostic_*.log` 双写至私有与 `Android/media/` 目录，无 `FileUriExposedException` 或原生崩溃）；
    - **`v1.1.0` 新增特性真机全链路实测**：主菜单 `v1.1.0` 徽标与原有存档无缝读取、右上角实时雷达小地图点按呼出彩色分类全自动地图、Pip-Boy 19 章内置攻略排版渲染（0 缺字）、背包三套装备预设栏与物品锁/废品角标、可视化手柄按键图解与改键页、战斗纯移动 `撤销移动 (+5 AP)` 触控瞬移归位与 AP 退还、以及局域网二维码无线扫码传档（PIN 鉴权、单槽/全槽含 `proto/` 子目录 `.zip` 下载与上传回环校验，全程 0 崩溃）。
-2. **真机待继续深度体验与回归项**：
-   - 使用实体自带物理手柄测试双通道键位手感、摇杆步链、`LB`/`RB` 切换、长按 `R3` 透视放大镜及马达震动反馈。
+2. **后续长流程体验与回归建议**：
+   - 物理手柄双通道与 `LB`/`RB` 双轮盘闭环已于 `v1.2.0` 在 Retroid Pocket 6（Android 13）完成实机复验；后续重点关注繁体中文（`cht`）压缩包全流程与多端跨城追踪传档长流程体验。
 3. **快速部署命令**：
    ```powershell
    Set-Location "<REPO_ROOT>\tools"

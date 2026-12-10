@@ -109,6 +109,14 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY);
 // Displays an interactive floating Lockpick / Use-Item quick-assist bar beside a locked door or container.
 void explorationUxShowLockAssist(Object* target);
 
+// Returns true when the Lockpick quick-assist bar is currently active and valid.
+bool explorationUxIsLockAssistActive();
+
+// Handles gamepad [X] while the Lockpick quick-assist bar is active:
+// short-press (< 450 ms) triggers LockpickSkill and long-press (>= 450 ms) triggers LockUseItem.
+// Returns true if the Lockpick quick-assist bar owned and consumed [X] this frame.
+bool explorationUxTryTriggerLockAssist();
+
 // Custom Tactics Wheel pinned item slots (up to 4 item proto IDs persisted in settings.handheld.wheel_pinned_pids):
 std::vector<int> explorationUxGetPinnedWheelPids();
 bool explorationUxIsPidPinnedToWheel(int pid);
