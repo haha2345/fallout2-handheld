@@ -2,7 +2,7 @@
 
 基于 `fallout2-ce`（Community Edition 移动端分支）重构定制的《辐射 2》Android 掌机版，专为 **5.5 英寸 1080p（16:9 横屏）内置实体手柄安卓掌机**与 Android 平板优化，完整适配 **HF 1.6.2D**（RPU 2.4.34 + 拓展队友 + 语音头像包 + 中文整合）。
 
-- **当前版本**：`v1.1.1`（见 [VERSION](VERSION)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
+- **当前版本**：`v1.1.1`（见 [VERSION](VERSION)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
 - **开源单仓库**：<https://github.com/haha2345/fallout2-handheld>（已整合 `engine/` C++/Android 引擎源码、构建工具与 HF 1.6.2D 掌机修复层）
 - **问题反馈 / 联系邮箱**：`woden3702@gmail.com`
 
@@ -132,6 +132,7 @@ python3 tests/script_serialization_test.py
 
 ### 5. 更多文档与验证报告
 
+- [版本更新记录与实机截图归档 (CHANGELOG)](CHANGELOG.md)
 - [构建、测试与真机验证报告](docs/BUILD_AND_TEST_REPORT.md)
 - [第二阶段掌机增强工程方案](docs/PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md)
 - [辐射 2 HF 1.6.2D 全地图全分支真实攻略集](docs/辐射2_HF162D_全地图全分支真实攻略集.md)

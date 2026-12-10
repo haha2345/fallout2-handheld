@@ -133,6 +133,10 @@ Java regression tests require JDK 17. Android, web and desktop commands are in
 - Release versions and tags follow strict **`vMAJOR.MINOR.PATCH`** (increment
   `PATCH` on every release, e.g. `v1.1.0` -> `v1.1.1`; no `-mobile.N-chs.N` or
   `-handheld.N` suffixes). Both `../VERSION` and `engine/VERSION` must match.
+- Every version update MUST add a release notes section in root `../CHANGELOG.md`
+  and archive visually verified real-device feature screenshots under
+  `../docs/screenshots/v<MAJOR.MINOR.PATCH>/` linked inside `../CHANGELOG.md`
+  (see root `../AGENTS.md` for the mandatory release documentation workflow).
 - Release assets are `Fallout2-Handheld-HF162D-v<ver>-arm64.apk` and its LF
   `.sha256` sidecar, published to `haha2345/fallout2-handheld`.
 - The persistent signing key is stored in repository secrets
@@ -168,6 +172,8 @@ listed in `docs/android-cjk-diagnosis.md`.
 Keep one source of truth per topic:
 
 - Monorepo overview & user guide: `../README.md`
+- Release changelog & screenshots: `../CHANGELOG.md`
+- Root repo release policy: `../AGENTS.md`
 - Engine project index: `docs/README.md`
 - File ownership and data flow: `docs/PROJECT_MAP.md`
 - Runtime architecture: `docs/ARCHITECTURE.md`

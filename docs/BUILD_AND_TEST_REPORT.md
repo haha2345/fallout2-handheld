@@ -1,10 +1,10 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.1.0`）
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.1.1`）
 
-> **当前版本**：`v1.1.0`（`versionName=1.1.0`, `versionCode=10101000`）
+> **当前版本**：`v1.1.1`（`versionName=1.1.1`, `versionCode=10101001`；完整更新明细与实机截图见 [CHANGELOG.md](../CHANGELOG.md)）
 >
-> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机及 Android 平板  
-> **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）  
-> **当前验证范围**：**本地全量编译、WSL2 ASan/UBSan 集成测试、离线发布验签及 Android 15 平板真机实测全部完成**
+> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（已于 Retroid Pocket 6 / Android 13 实测）及 Android 平板（Android 15 实测）
+> **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）
+> **当前验证范围**：**全仓 WSL2 ASan/UBSan 19/19 单元测试、Android Gradle JUnit 4 94/94、离线发布验签及 Android 13 掌机 + Android 15 平板双真机实测全部完成**
 
 ---
 
@@ -12,8 +12,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` | `10,070,517` 字节 (`9.60 MiB`)；`v1.1.0`（`10101000`），APK Signature Scheme v2 正式证书验签通过 |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk.sha256` | `a9264ff1c1facb83e308d793b2842beb86c641c65531f3cedd280ade28349a08` |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.1.1-arm64.apk` | `v1.1.1`（`10101001`），APK Signature Scheme v2 正式证书验签与 43/43 `ce.dat` 对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.1.1-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 与攻略覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（无 BOM）+ 19 章纯文本全流程真实攻略 `handheld_guide.txt` |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
@@ -61,22 +61,29 @@
    - **第二阶段 5 大掌机增强（详见 [PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md](PHASE2_HANDHELD_ENHANCEMENTS_PLAN.md)）**：① 背包贵重物品锁定防丢 + 废品标记与交易页一键清仓；② 战斗纯移动一键撤销（瞬移归位并退还 AP，任何非纯移动动作或状态变化即刻失效）；③ 大地图 `1x / 2x / 3x` 行军调速与野外技能遭遇侦察横幅；④ `战斗装 / 交涉装 / 技术装` 三套装备预设一键切换；⑤ 局域网二维码无线扫码传档（内置 ISO/IEC 18004 QR 矩阵渲染与非阻塞 HTTP 传档服务，支持 `SLOTxx/proto/` 队友原型子目录递归打包/解包、原空槽位号还原与 `loadsave.cc` 基础原型自愈回退）；
    - **内置 19 章全地图全分支真实攻略百科**：Pip-Boy 百科内置 `handheld_guide.txt`（19 章、`17,863` 字，覆盖阿罗由至英克雷钻井平台全主线、四大城市家族与善恶多结局路线及 HF 1.6.2D / RPU 扩展内容，零缺字，同步提供外部热更新覆盖支持）。
 
+8. **`v1.1.1` — 全仓安全加固、Android 13 掌机存储脱离 FUSE 与三语/工程闭环（详见 [CHANGELOG.md](../CHANGELOG.md)）**：
+   - **Android 13 / Retroid Pocket 6 系统性加固**：将内置 `ce.dat` 迁入内部 `ext4/f2fs` 存储并加入 8 项核心资源自愈、逐文件 `fsync` 与自底向上绝对路径锚定；修复 `compat_mkdir_recursive` `EEXIST` 中断、`fileFindFirst`/`DT_UNKNOWN`、`dfile` 正斜杠查询、`chs_font_manager` 回退漏搜 `fonts\cjk\` 等底层文件问题；锁定主存储媒体目录防止 microSD 卷漂移，全 Activity 改为 `sensorLandscape` + 完整 `configChanges`，补齐导入/选游戏页面手柄焦点框与 `B` 键返回；
+   - **三语与多模块稳定性**：简/繁/英 673 条 `ce.msg` 双向对齐、Big5 双字节尾字节解析修复、`shared_ptr` 共享 CJK 字库缓冲（省 ~31 MB RAM）、局域网传档 CSPRNG PIN 与流式 ZIP 降峰值内存、后台切出存档隔离到专用滚存槽 `SLOT996`；
+   - **构建与验收闭环**：新增仓库根目录 `.github/workflows/{ci,android-release}.yml`、`gitver.cmake` 绑定 `.git/HEAD` 自动刷新哈希，`verify_release.py` 增加 `aapt2` 清单、内嵌哈希与 43/43 `assets/ce.dat` 全量核验，`deploy_to_handheld.ps1` 增加 Android 13 `/data/local/tmp` 推送兜底。
+
 ---
 
-## 三、构建与离线验证实测结果
+## 三、`v1.1.1` 构建、离线验签与双真机复验摘要
 
-### 3.1 Release ARM64 编译输出
+### 3.1 `v1.1.1` 构建与自动化测试结果
 
-执行命令：
-```powershell
-powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
-```
-- **构建结果**：`BUILD SUCCESSFUL`（`v1.1.0` / `versionCode=10101000`，持久化正式签名 `CN=Fallout 2 Handheld`，证书 SHA-256 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）
-- **生成 APK**：`releases/Fallout2-Handheld-HF162D-v1.1.0-arm64.apk`（`10,070,517` 字节 / `9.60 MiB`）
+- **Android ARM64 Release**：`powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a` -> `BUILD SUCCESSFUL`（`v1.1.1` / `versionCode=10101001`，正式签名证书指纹 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）；
+- **`verify_release.py --require-sha256`**：APK v2 签名、证书指纹 pin、`.apk.sha256` 匹配、`aapt2` 清单（非 debuggable）、ELF64 AArch64、`HEAD` 哈希内嵌、**43/43 `assets/ce.dat` 全量非空对账**、`MiSans-Medium`（`29,571` 字形）/ 三语 673 条 `ce.msg` / 19 章攻略 0 缺字、74 条目 DAT2 与 7 个 GBK INI 全项 `[PASS]`；
+- **WSL2 ASan+UBSan 与 Android Gradle 单测**：`ce_unit_tests` **`19/19` PASS**（含新增 `platform_compat_test` 多层 `0111` 祖先目录 / `compat_mkdir_recursive` / `..` 用例与 `dfile_test` 正斜杠用例）、`script_serialization_test.py`（2,328 + 608）PASS、`os/web` 21 项 PASS（skipped 3），Android `testDebugUnitTest` **`94/94` PASS**（含 `ce.dat` 缺失自愈与交换恢复用例）。
 
-### 3.2 `verify_release.py` 全量离线验收结果
+### 3.2 Retroid Pocket 6（Android 13）与 Android 15 平板双机复验（`v1.1.1`）
 
-执行命令：`python tools\verify_release.py --sdk-dir "<ANDROID_SDK>"`（退出码 `0`）：
+- **Retroid Pocket 6（`kalama` / Android 13 / SELinux Permissive / `1920×1080`）**：主动删除外部 FUSE `ce.dat` 后冷启动，确认外部不再生成且 `debug.log` 明确从 `/data/data/io.github.imbaner.fallout2ce/files/ce.dat` 挂载、`TrueType CJK Font: ACTIVE`、`MiSans-Medium.ttf: OK (7913 KB)`；四屏截图归档于 [docs/screenshots/v1.1.1/](screenshots/v1.1.1/) 并嵌入 [CHANGELOG.md](../CHANGELOG.md)，全程 `logcat` 0 崩溃、0 JNI 错误、0 `avc: denied`。
+- **Android 15 平板（`DiPad150` / `3096×2064`）**：17+ 屏全链路实测（主菜单、改键监听空白取消、LAN 二维码扫码 PIN 鉴权传档与 `HTTP 403/400/200` 校验、`SLOT08` 读档、HUD 彩色雷达与 19 章攻略、后台切换滚存隔离 `SLOT996`）及删除外部 FUSE `ce.dat` 后脱离 FUSE 启动复验均通过。
+
+### 3.3 `v1.1.0` 历史基线构建与验证详情
+
+- **历史版本快照**：`v1.1.0`（`versionCode=10101000`）本地构建 APK（`10,070,517` 字节）与 `verify_release.py` 全量验收记录保留如下：
 
 1. `[PASS] APK Signature Verified`：`apksigner verify --verbose --print-certs` 验证 `APK Signature Scheme v2: true`（非 `Android Debug` 临时证书）；
 2. `[PASS] ELF64 AArch64 & Version verified`：
@@ -122,4 +129,4 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -A
    Set-Location "<REPO_ROOT>\tools"
    .\deploy_to_handheld.ps1 -Logcat
    ```
-   该脚本自动安装 `Fallout2-Handheld-HF162D-v1.1.0-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层（含 `handheld_guide.txt`）。
+   该脚本自动安装 `Fallout2-Handheld-HF162D-v<VERSION>-arm64.apk` 并推送 `zz_hf162d_handheld_fix.dat`、`mods_order_handheld.txt`（重命名为 `mods_order.txt`）及 `handheld_overlay/` 覆盖层（含 `handheld_guide.txt`）。
