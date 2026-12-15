@@ -38,6 +38,7 @@ static void worldViewPanByWorld(float dx, float dy);
 static void worldViewNeededRect(Rect* rect);
 static bool worldViewScrollStep(int dx, int dy);
 static void worldViewDraw(SDL_Renderer* renderer);
+static void worldViewDrawDirectFallback(SDL_Renderer* renderer, const SDL_Rect& srcRect, const SDL_FRect& destRect, SDL_ScaleMode scaleMode);
 static void worldViewUpdatePalette();
 static void worldViewRenderOverlay(SDL_Renderer* renderer, float centerX, float centerY);
 
@@ -94,6 +95,9 @@ static int gOverlayAnchorY = 0;
 static SDL_Texture* gOverlayTexture = nullptr;
 static int gOverlayTextureWidth = 0;
 static int gOverlayTextureHeight = 0;
+static SDL_Texture* gFallbackTexture = nullptr;
+static int gFallbackTextureWidth = 0;
+static int gFallbackTextureHeight = 0;
 
 bool worldViewInit(int viewWidth, int viewHeight)
 {
@@ -662,6 +666,28 @@ static void worldViewDraw(SDL_Renderer* renderer)
     SDL_RenderGetScale(renderer, &renderScaleX, &renderScaleY);
     float scale = gZoom * std::min(renderScaleX, renderScaleY);
 
+    SDL_RendererInfo rendererInfo;
+    int maxTexW = 4096;
+    int maxTexH = 4096;
+    if (SDL_GetRendererInfo(renderer, &rendererInfo) == 0) {
+        if (rendererInfo.max_texture_width > 0) {
+            maxTexW = rendererInfo.max_texture_width;
+        }
+        if (rendererInfo.max_texture_height > 0) {
+            maxTexH = rendererInfo.max_texture_height;
+        }
+    }
+
+    int outW = 0;
+    int outH = 0;
+    if (SDL_GetRendererOutputSize(renderer, &outW, &outH) != 0 || outW <= 0 || outH <= 0) {
+        outW = gViewWidth;
+        outH = gViewHeight;
+    }
+
+    const int maxComposeW = std::min(maxTexW, std::clamp(outW, 1920, 2560));
+    const int maxComposeH = std::min(maxTexH, std::clamp(outH, 1080, 1600));
+
     // Nearest: composed 1:1, scaled with nearest. Linear: composed 1:1,
     // scaled with bilinear. Sharp bilinear: composed with nearest by the
     // largest integer factor, the remaining fractional part is smoothed.
@@ -672,51 +698,83 @@ static void worldViewDraw(SDL_Renderer* renderer)
         scaleMode = SDL_ScaleModeNearest;
         break;
     case WORLD_VIEW_FILTER_SHARP:
-        factor = std::max(static_cast<int>(floorf(scale + 0.001f)), 1);
-        if (fabsf(scale - factor) < 0.001f) {
-            scaleMode = SDL_ScaleModeNearest;
+        factor = std::clamp(static_cast<int>(floorf(scale + 0.001f)), 1, 3);
+        while (factor > 1 && (srcRect.w * factor > maxComposeW || srcRect.h * factor > maxComposeH)) {
+            factor--;
         }
         break;
     default:
         break;
     }
 
-    int width = srcRect.w * factor;
-    int height = srcRect.h * factor;
-    if (gComposeTexture == nullptr || gComposeTextureWidth < width || gComposeTextureHeight < height) {
-        if (gComposeTexture != nullptr) {
-            SDL_DestroyTexture(gComposeTexture);
-        }
-
-        gComposeTextureWidth = std::max(width, gComposeTextureWidth);
-        gComposeTextureHeight = std::max(height, gComposeTextureHeight);
-        gComposeTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, gComposeTextureWidth, gComposeTextureHeight);
-        if (gComposeTexture == nullptr) {
-            gComposeTextureWidth = 0;
-            gComposeTextureHeight = 0;
-            return;
-        }
-        SDL_SetTextureBlendMode(gComposeTexture, SDL_BLENDMODE_NONE);
+    // Release oversized historical FBOs so peak resolutions do not hold large VRAM.
+    if (gComposeTexture != nullptr && (gComposeTextureWidth > maxComposeW || gComposeTextureHeight > maxComposeH)) {
+        SDL_DestroyTexture(gComposeTexture);
+        gComposeTexture = nullptr;
+        gComposeTextureWidth = 0;
+        gComposeTextureHeight = 0;
         gComposeValid = false;
     }
 
-    bool sameSource = srcRect.x == gComposeSource.x && srcRect.y == gComposeSource.y && srcRect.w == gComposeSource.w && srcRect.h == gComposeSource.h;
-    if (!gComposeValid || gComposeVersion != worldTextureVersion() || gComposeFactor != factor || !sameSource) {
-        if (SDL_SetRenderTarget(renderer, gComposeTexture) != 0) {
-            return;
-        }
-        worldTextureDraw(renderer, srcRect, factor);
-        SDL_SetRenderTarget(renderer, nullptr);
+    bool composedReady = false;
+    for (int attemptFactor = factor; attemptFactor >= 1;) {
+        int width = srcRect.w * attemptFactor;
+        int height = srcRect.h * attemptFactor;
+        if (gComposeTexture == nullptr || gComposeTextureWidth < width || gComposeTextureHeight < height) {
+            if (gComposeTexture != nullptr) {
+                SDL_DestroyTexture(gComposeTexture);
+                gComposeTexture = nullptr;
+            }
 
-        gComposeValid = true;
-        gComposeVersion = worldTextureVersion();
-        gComposeFactor = factor;
-        gComposeSource = srcRect;
+            gComposeTextureWidth = std::max(width, gComposeTextureWidth);
+            gComposeTextureHeight = std::max(height, gComposeTextureHeight);
+            gComposeTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, gComposeTextureWidth, gComposeTextureHeight);
+            if (gComposeTexture == nullptr) {
+                gComposeTextureWidth = 0;
+                gComposeTextureHeight = 0;
+                gComposeValid = false;
+                if (attemptFactor > 1) {
+                    attemptFactor = 1;
+                    continue;
+                }
+                break;
+            }
+            SDL_SetTextureBlendMode(gComposeTexture, SDL_BLENDMODE_NONE);
+            gComposeValid = false;
+        }
+
+        bool sameSource = srcRect.x == gComposeSource.x && srcRect.y == gComposeSource.y && srcRect.w == gComposeSource.w && srcRect.h == gComposeSource.h;
+        if (!gComposeValid || gComposeVersion != worldTextureVersion() || gComposeFactor != attemptFactor || !sameSource) {
+            if (SDL_SetRenderTarget(renderer, gComposeTexture) != 0) {
+                SDL_SetRenderTarget(renderer, nullptr);
+                SDL_DestroyTexture(gComposeTexture);
+                gComposeTexture = nullptr;
+                gComposeTextureWidth = 0;
+                gComposeTextureHeight = 0;
+                gComposeValid = false;
+                if (attemptFactor > 1) {
+                    attemptFactor = 1;
+                    continue;
+                }
+                break;
+            }
+            worldTextureDraw(renderer, srcRect, attemptFactor);
+            SDL_SetRenderTarget(renderer, nullptr);
+
+            gComposeValid = true;
+            gComposeVersion = worldTextureVersion();
+            gComposeFactor = attemptFactor;
+            gComposeSource = srcRect;
+        }
+
+        factor = attemptFactor;
+        composedReady = true;
+        break;
     }
 
-    SDL_SetTextureScaleMode(gComposeTexture, scaleMode);
-
-    SDL_Rect textureRect = { 0, 0, width, height };
+    if (gFilter == WORLD_VIEW_FILTER_SHARP) {
+        scaleMode = fabsf(scale - factor) < 0.001f ? SDL_ScaleModeNearest : SDL_ScaleModeLinear;
+    }
 
     SDL_Rect clipRect;
     clipRect.x = 0;
@@ -724,9 +782,64 @@ static void worldViewDraw(SDL_Renderer* renderer)
     clipRect.w = gViewWidth;
     clipRect.h = gViewHeight;
     SDL_RenderSetClipRect(renderer, &clipRect);
-    SDL_RenderCopyF(renderer, gComposeTexture, &textureRect, &destRect);
+
+    if (composedReady) {
+        SDL_SetTextureScaleMode(gComposeTexture, scaleMode);
+        SDL_Rect textureRect = { 0, 0, srcRect.w * factor, srcRect.h * factor };
+        SDL_RenderCopyF(renderer, gComposeTexture, &textureRect, &destRect);
+    } else {
+        worldViewDrawDirectFallback(renderer, srcRect, destRect, scaleMode);
+    }
+
     worldViewRenderOverlay(renderer, centerX, centerY);
     SDL_RenderSetClipRect(renderer, nullptr);
+    SDL_SetRenderTarget(renderer, nullptr);
+}
+
+static void worldViewDrawDirectFallback(SDL_Renderer* renderer, const SDL_Rect& srcRect, const SDL_FRect& destRect, SDL_ScaleMode scaleMode)
+{
+    if (gWorldBuffer == nullptr || srcRect.w <= 0 || srcRect.h <= 0) {
+        return;
+    }
+
+    worldViewUpdatePalette();
+
+    if (gFallbackTexture == nullptr || gFallbackTextureWidth < srcRect.w || gFallbackTextureHeight < srcRect.h) {
+        if (gFallbackTexture != nullptr) {
+            SDL_DestroyTexture(gFallbackTexture);
+            gFallbackTexture = nullptr;
+        }
+
+        gFallbackTextureWidth = std::max(srcRect.w, gFallbackTextureWidth);
+        gFallbackTextureHeight = std::max(srcRect.h, gFallbackTextureHeight);
+        gFallbackTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, gFallbackTextureWidth, gFallbackTextureHeight);
+        if (gFallbackTexture == nullptr) {
+            gFallbackTextureWidth = 0;
+            gFallbackTextureHeight = 0;
+            return;
+        }
+        SDL_SetTextureBlendMode(gFallbackTexture, SDL_BLENDMODE_NONE);
+    }
+
+    SDL_SetTextureScaleMode(gFallbackTexture, scaleMode);
+
+    SDL_Rect lockRect = { 0, 0, srcRect.w, srcRect.h };
+    void* pixels = nullptr;
+    int pitch = 0;
+    if (SDL_LockTexture(gFallbackTexture, &lockRect, &pixels, &pitch) != 0) {
+        return;
+    }
+
+    for (int y = 0; y < srcRect.h; y++) {
+        const unsigned char* src = gWorldBuffer + static_cast<size_t>(srcRect.y + y) * gWorldWidth + srcRect.x;
+        Uint32* dest = reinterpret_cast<Uint32*>(reinterpret_cast<unsigned char*>(pixels) + static_cast<size_t>(y) * pitch);
+        for (int x = 0; x < srcRect.w; x++) {
+            dest[x] = gPalette[src[x]];
+        }
+    }
+
+    SDL_UnlockTexture(gFallbackTexture);
+    SDL_RenderCopyF(renderer, gFallbackTexture, &lockRect, &destRect);
 }
 
 void worldViewSetFilter(int filter)
@@ -882,6 +995,13 @@ void worldViewResetRenderer()
         gComposeTextureHeight = 0;
     }
     gComposeValid = false;
+
+    if (gFallbackTexture != nullptr) {
+        SDL_DestroyTexture(gFallbackTexture);
+        gFallbackTexture = nullptr;
+        gFallbackTextureWidth = 0;
+        gFallbackTextureHeight = 0;
+    }
 
     worldTextureResetRenderer();
 }

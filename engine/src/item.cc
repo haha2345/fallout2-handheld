@@ -3760,8 +3760,12 @@ bool booksGetInfo(const ProtoId& protoId, int* messageIdPtr, Skill* skillPtr)
 {
     for (auto& bookDescription : gBooks) {
         if (ProtoId(bookDescription.bookPid) == protoId) {
-            *messageIdPtr = bookDescription.messageId;
-            *skillPtr = bookDescription.skill;
+            if (messageIdPtr != nullptr) {
+                *messageIdPtr = bookDescription.messageId;
+            }
+            if (skillPtr != nullptr) {
+                *skillPtr = bookDescription.skill;
+            }
             return true;
         }
     }

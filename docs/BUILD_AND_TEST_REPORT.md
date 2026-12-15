@@ -1,10 +1,10 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.2.0`）
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.2.1`）
 
-> **当前版本**：`v1.2.0`（`versionName=1.2.0`, `versionCode=10102000`；完整更新明细与实机截图见 [CHANGELOG.md](../CHANGELOG.md)）
+> **当前版本**：`v1.2.1`（`versionName=1.2.1`, `versionCode=10102001`；完整更新明细与截图见 [CHANGELOG.md](../CHANGELOG.md)）
 >
-> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（已于 Retroid Pocket 6 / Android 13 实测）及 Android 平板（Android 15 实测）
+> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（基线曾于 Retroid Pocket 6 / Android 13 实测）及 Android 平板（Android 15 实测）
 > **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）
-> **当前验证范围**：**全仓 WSL2 ASan/UBSan `20/20` 单元测试、WSLg `6/6` HF 1.6.2D 实景自动化剧本、Android Gradle JUnit `94/94`（1 skipped）、`os/web` `21` 项 Python 测试、离线发布 14 项验签及 Retroid Pocket 6（Android 13）真机复验全部完成**
+> **当前验证范围**：**全仓 WSL2 ASan/UBSan `21/21` 单元测试、WSLg `10/10` HF 1.6.2D 实景自动化剧本（含未打补丁原版环境与 `2560×1600` 3K 分辨率）、Android Gradle JUnit `94/94`（1 skipped）、`os/web` `21` 项 Python 测试及离线发布 14 项验签全部完成**；RP4 Pro、骁龙 8 Elite 与 Y700 等目标优化设备暂无本地真机，待社区实测反馈。
 
 ---
 
@@ -12,8 +12,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.2.0-arm64.apk` | `v1.2.0`（`10102000`），APK Signature Scheme v2 正式证书验签与 43/43 `ce.dat` 对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.2.0-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.2.1-arm64.apk` | `v1.2.1`（`10102001`），APK Signature Scheme v2 正式证书验签与 43/43 `ce.dat` 对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.2.1-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `494,839` 字节，74 个条目（通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 与攻略覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（无 BOM）+ 19 章纯文本全流程真实攻略 `handheld_guide.txt` |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
@@ -75,18 +75,33 @@
 
 ---
 
-## 三、`v1.2.0` 构建、离线验签与真机复验摘要
+## 三、`v1.2.1` 与 `v1.2.0` 构建、离线验签与实景回归摘要
 
-### 3.1 `v1.2.0` 构建与全量自动化测试结果
+### 3.1 `v1.2.1` P0 专项修复、系统优化与全量本地仿真
 
-- **Android ARM64 Release**：`tools\build_apk.ps1 -Variant Release -Abi arm64-v8a` -> `BUILD SUCCESSFUL`（`v1.2.0` / `versionCode=10102000`，正式签名证书指纹 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）；
-- **`verify_release.py --require-sha256`**：14/14 项检查全部 `[PASS]`（APK Signature Scheme v2 + 证书指纹 pin、`.apk.sha256` 侧车一致、`aapt2` 清单 `versionName=1.2.0`/`versionCode=10102000` 且非 debuggable、ELF64 AArch64 `.so` 校验、43/43 `assets/ce.dat` 全量非空对账、`MiSans-Medium` 29,571 字形 / 733 条三语 `ce.msg` / 19 章攻略 0 缺字、74 条目 DAT2 与 7 个 GBK INI）；
-- **WSL2 ASan+UBSan C++ 单元测试（`ctest --test-dir out/build/linux-asan --output-on-failure`）**：**`20/20` PASS**（在原 19 项基础上新增 `quest_tracker_test`，总耗时 `8.76s`）；
+- **P0 修复与系统优化清单**：
+  - 交易 `~5s` 临时数组膨胀防崩（`inventory.cc` / `game_dialog.cc` 模态循环 `DeleteAllTempArrays()` 与 `gBarterPartyTargets` 静态副本）及未清理原版 HF 1.6.2D 直装防护（`sfall_ext.{h,cc}` 自动跳过 `InventoryFilter.dat` / `F2MechanicsMiniRework.dat`、剥离 `;`/`#` 行内注释；`sfall_metarules.cc` 拦截未补丁 `glochkzf` `signal_close_game`）；
+  - 背包书籍阅读与双布局 `[穿戴 / 使用]` 统一按钮（`inventory.cc` / `mui_inventory.cc` / `item.cc`）；
+  - 离开地图容器内定时炸药防误伤队友与防跨图进战（`queue.cc` / `actions.{h,cc}` / `map.cc` / `scripts.{h,cc}`）；
+  - 双通道手柄 `250 ms` 去重、弹窗/主菜单淡入后 `150 ms` `A`/`B` 防连击穿透保护（`gamepad_input.cc` / `mui_focus.{h,cc}` / `mui.cc` / `mainmenu.cc`）；
+  - 纯触屏瞄准底端 `[× 取消]`、原版模态弹窗右上角 `[← 返回]`、交易界面 `[← 返回]`（`touch_hud.cc` / `mui_game_dialog.cc`）及 `walk_when_sneaking = true`（`settings.h`）；
+  - 3K `SHARP` 预放大/合成纹理上限与两级直绘兜底（`world_view.cc`）、Android `"opengles2"` 渲染优先（`svga.cc`）及 `SDL_GetPerformanceCounter()` 分段限帧（`fps_limiter.cc`）；
+  - 控制中心 `LT/RT` 切页、交易检视条 UTF-32 安全截断、任务追踪器 GBK/UTF-8 兼容、`Fallout 2 Handheld` 应用名与定制废土掌机图标。
+- **WSL2 `ASan+UBSan` 单元测试**：`ctest --test-dir out/build/linux-asan --output-on-failure` 通过 **`21/21`**（新增 `tests/p0_regressions_test.cc`，验证潜行默认开关、Mod 注释解析与过滤、SDL 虚拟手柄双通道去重与 150ms 弹跳保护）；
+- **WSLg `ASan+UBSan` HF 1.6.2D 全量实景回归（10 组运行 `10/10` 退出码 `0`）**：
+  - 在未打手持补丁 `raw_hf162d`（`854×480`）跑通 `handheld_p0_raw_barter_books`（确认跳过 x86-incompatible Mods、阅读《急救指南》涨技能并消耗、交易驻留 405 帧回收临时数组、`dialog.tab.back` 切回对话）；
+  - 在已打补丁 `patched_hf162d`（`854×480`）与 `patched_3k`（`2560×1600`）双分辨率跑通 `handheld_p0_bomb_sneak_touch_gpu`（潜行保持、触控 `hud.cancel_target`、`hud.vanilla_modal_back`、`WORLD_VIEW_FILTER_SHARP` 3K 合成与离图容器炸药 0 伤/0 进战），跑通无 `--dev-new-game` 启动的 `handheld_p0_mainmenu_gamepad_bounce`（设定按 `B` 后紧随 `A`+`RETURN` 稳留主菜单）及全部 6 项既有 `handheld_*` 回归剧本；6 屏 `v1.2.1` 验收截图归档于 [docs/screenshots/v1.2.1/](screenshots/v1.2.1/)。
+- **尚未覆盖的真机硬件环境**：本地 WSLg 采用 `LIBGL_ALWAYS_SOFTWARE=1` 软件渲染及虚拟手柄事件，**RP4 Pro、骁龙 8 Elite 及拯救者 Y700 等 3K 平板真机尚未实测**，需待后续社区真实设备反馈确认。
+
+### 3.2 `v1.2.0` 构建与历史自动化基线结果
+
+- **Android ARM64 Release**：`tools\build_apk.ps1 -Variant Release -Abi arm64-v8a` -> `BUILD SUCCESSFUL`（正式签名证书指纹 `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`）；
+- **`verify_release.py --require-sha256`**：14/14 项检查全部 `[PASS]`（APK Signature Scheme v2 + 证书指纹 pin、`.apk.sha256` 侧车一致、`aapt2` 清单非 debuggable、ELF64 AArch64 `.so` 校验、43/43 `assets/ce.dat` 全量非空对账、`MiSans-Medium` 29,571 字形 / 733 条三语 `ce.msg` / 19 章攻略 0 缺字、74 条目 DAT2 与 7 个 GBK INI）；
 - **脚本序列化与 Web Python 回归**：`python3 tests/script_serialization_test.py` **PASS**（2,328 save/parse + 608 reader 用例）；`python3 -B -m unittest discover -s os/web -p 'test_*.py' -v` **OK**（21 项：18 passed, 3 skipped，因本地未运行 Emscripten Web 构建跳过 3 项浏览器端运行测试）；
 - **Android JVM / Gradle 单元测试**：JDK 17 独立回归 `GameLanguageTestMain` 与 `UpdateReleaseCompatibilityTestMain` 均输出 `ok`；`.\gradlew.bat testDebugUnitTest` **BUILD SUCCESSFUL**（10 个测试套件共 95 项：94 passed, 0 failed, 0 errors, 1 skipped in `RealGamesTest`）；
-- **仓库卫生检查（CI `tools-check` 镜像）**：`VERSION` 与 `engine/VERSION` 严格同步为 `1.2.0`，`tools/*.py` AST 与 `py_compile` 全部通过，`verify_release.py --help` 正常。
+- **仓库卫生检查（CI `tools-check` 镜像）**：`VERSION` 与 `engine/VERSION` 严格同步，所有 `tools/*.py` AST 与 `py_compile` 全部通过，`verify_release.py --help` 正常。
 
-### 3.2 WSLg `ASan+UBSan` HF 1.6.2D 实景自动化回归（6 组闭环剧本）
+### 3.3 `v1.2.0` 既有 6 组 WSLg 剧本基线明细
 
 在 WSL2 WSLg 环境（`ASan + UBSan`、`ASAN_OPTIONS=detect_leaks=0 LIBGL_ALWAYS_SOFTWARE=1 SDL_AUDIODRIVER=dummy`，挂载真实 HF 1.6.2D + 28 Mods + `ce.dat` + `handheld_overlay` 隔离沙盒）下，6 组端到端自动化剧本 **6/6 全部通过**（`exit=0`，0 ASan/UBSan 报错）：
 
@@ -141,9 +156,8 @@
 
 ### 3.6 Android Java / JVM 单元测试说明
 
-- **Java CLI 回归**：`UpdateReleaseCompatibilityTestMain` 输出 `ok`（仓库指向 `haha2345/fallout2-handheld`）。
-- **Android Gradle 单元测试**：`UpdateReleaseTest` 与 `ProblemDialogTest` 定向测试通过；完整 `testPhoneUnitTest` 为 72 passed/skipped、1 pre-existing failure（`RealGamesTest` 跳过）。
-- **已知 Windows 宿主机测试局限**：上游 `GameSavesTest > exportThenImportElsewhere` 在 Windows 宿主机运行会失败，原因是上游 [GameSaves.java:169](../engine/os/android/app/src/main/java/com/alexbatalov/fallout2ce/GameSaves.java#L169) 调用 `File.renameTo` 覆盖已存在的 `saves.txt`（POSIX/Linux 与 Android 允许原子替换，Windows NTFS `renameTo` 拒绝覆盖现有文件），该问题仅影响 Windows 宿主机单测，不影响安卓真机运行。
+- **Java CLI 回归**：`GameLanguageTestMain` 与 `UpdateReleaseCompatibilityTestMain` 均输出 `ok`（更新源指向 `haha2345/fallout2-handheld`）。
+- **Android Gradle 单元测试**：`.\gradlew.bat --no-daemon :app:testDebugUnitTest -PEXCLUDE_NATIVE_LIBS=true` 在 Linux CI 与 Windows 宿主机下均全量通过（10 个测试套件共 95 项：`94 passed, 0 failed, 0 errors, 1 skipped` in `RealGamesTest`，其中 `GameSavesTest` 15/15 项在修复覆盖重命名兼容后已在 Windows NTFS 宿主机通过）。
 
 ---
 

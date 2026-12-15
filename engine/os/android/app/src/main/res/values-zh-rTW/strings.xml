@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">F2 Touch</string>
+    <string name="app_name">輻射2 掌機版</string>
 
     <string name="import_title">遊戲檔案</string>
     <string name="import_welcome">Fallout 2 CE 需要你自行擁有的 Fallout 2 遊戲檔案（GOG、Steam 或光碟版）。\n\n請用傳輸線、雲端硬碟或通訊軟體，把電腦上的遊戲資料夾（也可打包成一個 .zip、.7z 或 .rar）傳到手機，然後在這裡選取。已安裝的模組（RPU 等）和存檔也會一併帶入。</string>

@@ -74,6 +74,7 @@
 #include "save_storage.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_arrays.h"
 #include "skill.h"
 #include "sound.h"
 #include "stat.h"
@@ -4879,6 +4880,66 @@ static const DevAutotestStep kDevAutotestHandheldCombatUndoBSteps[] = {
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 7, 5, 0, 2, "hcu10_verify_no_revert" },
 };
 
+static const DevAutotestStep kDevAutotestHandheldP0RawBarterBooksSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "p0b00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 0, 0, 2, "p0b01_setup_books" },
+    { DEV_AUTOTEST_ACTION_GIVE_ITEM, 80, 1, 0, 2, "p0b02_give_firstaid" },
+    { DEV_AUTOTEST_ACTION_GIVE_ITEM, 73, 1, 0, 2, "p0b03_give_science" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Inventory), 0, 0, 25, "p0b04_open_inv" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "p0b05_wait_inv", "inventory.pid.80" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "p0b06_select_book", "inventory.pid.80" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "p0b07_wait_use_btn", "inventory.equip_use" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "p0b08_tap_use_book", "inventory.equip_use" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 1, 0, 5, "p0b09_capture_book" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 20, "p0b10_close_inv", "inventory.back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 2, 0, 5, "p0b11_verify_book" },
+    { DEV_AUTOTEST_ACTION_ADD_PARTY_MEMBER, 97, 2, ROTATION_SE, 10, "p0b12_add_sulik", "Kcsulik.int" },
+    { DEV_AUTOTEST_ACTION_TALK_PARTY_MEMBER, 97, 0, 0, 20, "p0b13_talk_sulik" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 900, 0, 0, 20, "p0b14_talking" },
+    { DEV_AUTOTEST_ACTION_DIALOG_BARTER, 0, 0, 0, 40, "p0b15_open_barter" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 10, "p0b16_wait_barter", "barter.offer.button" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 3, 0, 405, "p0b17_barter_alloc" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 4, 0, 5, "p0b18_barter_check" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 30, "p0b19_tap_barter_back", "dialog.tab.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "p0b20_wait_talk_back", "dialog.tab.barter" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 5, 0, 20, "p0b21_exit_dialog" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 8, 6, 0, 2, "p0b22_pass" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldP0BombSneakTouchGpuSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "p0s00_map" },
+    { DEV_AUTOTEST_ACTION_ADD_SKILL, SKILL_SNEAK, 150, 1, 1, "p0s00b_add_sneak" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 0, 0, 45, "p0s01_sneak_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 1, 0, 5, "p0s02_sneak_check" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Skilldex), 0, 0, 15, "p0s02b_open_skills" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 60, 0, 0, 3, "p0s02c_wait_skills", "skills.4" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "p0s02d_pick_first_aid", "skills.4" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 60, 0, 0, 3, "p0s03_wait_cancel_target", "hud.cancel_target" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 2, 0, 3, "p0s04_capture_cancel" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "p0s05_tap_cancel", "hud.cancel_target" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 3, 0, 3, "p0s06_open_modal" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 60, 0, 0, 3, "p0s07_wait_vanilla_back", "hud.vanilla_modal_back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 4, 0, 5, "p0s08_test_vanilla_back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 5, 0, 3, "p0s09_sharp_zoom" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 6, 0, 3, "p0s10_sharp_check" },
+    { DEV_AUTOTEST_ACTION_ADD_PARTY_MEMBER, 97, 2, ROTATION_SE, 10, "p0s11_add_sulik", "Kcsulik.int" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 7, 0, 5, "p0s12_plant_bomb" },
+    { DEV_AUTOTEST_ACTION_MAP_TRANSITION, 0, -1, 0, 120, "p0s13_leave_map", "desert2.map" },
+    { DEV_AUTOTEST_ACTION_WAIT_MAP_LOADED, 1500, 0, 0, 15, "p0s14_wait_loaded" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 9, 8, 0, 2, "p0s15_verify_bomb" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldP0MainmenuGamepadBounceSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 35, "mmb00_title" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 0, 0, 2, "mmb01_attach_pad" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 35, "mmb02_open_settings", "mainmenu.settings" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "mmb03_wait_prefs", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 1, 0, 3, "mmb04_capture_prefs" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 2, 0, 1, "mmb05_press_dual_b" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 3, 0, 18, "mmb06_bounce_a" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 4, 0, 2, "mmb07_verify_stayed" },
+};
+
 // The map's view moves while the dude takes out his weapon (the game waits
 // for the animation), not while a script holds the game's UI.
 static const DevAutotestStep kDevAutotestWeaponPanSteps[] = {
@@ -5218,6 +5279,8 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("handheld_quest_lifecycle", kDevAutotestHandheldQuestLifecycleSteps),
     devAutotestScenario("handheld_inv_barter_ergo", kDevAutotestHandheldInvBarterErgoSteps),
     devAutotestScenario("handheld_combat_undo_b", kDevAutotestHandheldCombatUndoBSteps),
+    devAutotestScenario("handheld_p0_raw_barter_books", kDevAutotestHandheldP0RawBarterBooksSteps),
+    devAutotestScenario("handheld_p0_bomb_sneak_touch_gpu", kDevAutotestHandheldP0BombSneakTouchGpuSteps),
     devAutotestScenario("dispositions", kDevAutotestDispositionsSteps),
     devAutotestScenario("sonoraparty", kDevAutotestSonoraPartySteps),
     devAutotestScenario("dogmeatcontrol", kDevAutotestDogmeatControlSteps),
@@ -5360,6 +5423,10 @@ void devAutotestSetScenario(const char* name)
     } else if (strcmp(name, "muiloadsavemainempty") == 0) {
         gDevAutotestSteps = kDevAutotestMuiMainMenuEmptySteps;
         gDevAutotestStepCount = sizeof(kDevAutotestMuiMainMenuEmptySteps) / sizeof(kDevAutotestMuiMainMenuEmptySteps[0]);
+        gDevAutotestSaves = DevAutotestSaves::Empty;
+    } else if (strcmp(name, "handheld_p0_mainmenu_gamepad_bounce") == 0) {
+        gDevAutotestSteps = kDevAutotestHandheldP0MainmenuGamepadBounceSteps;
+        gDevAutotestStepCount = sizeof(kDevAutotestHandheldP0MainmenuGamepadBounceSteps) / sizeof(kDevAutotestHandheldP0MainmenuGamepadBounceSteps[0]);
         gDevAutotestSaves = DevAutotestSaves::Empty;
     } else if (strcmp(name, "armorlook") == 0) {
         gDevAutotestSteps = kDevAutotestArmorLookSteps;
@@ -10580,6 +10647,362 @@ void devAutotestTick()
                     settings.handheld.combat_move_undo = origMoveUndo;
                     devAutotestLog("  handheld_combat_undo_b PASS (originTile=%d, postActionTile=%d, originAp=%d)\n",
                         sOriginTile, sPostActionTile, sOriginAp);
+                }
+            } else if (mode == 8) {
+                // handheld_p0_raw_barter_books
+                static int sFirstAidBefore = -1;
+                static int sScienceBefore = -1;
+                static ArrayId sTempArrayId = 0;
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books gDude null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sFirstAidBefore = skillGetValue(gDude, SKILL_FIRST_AID);
+                    sScienceBefore = skillGetValue(gDude, SKILL_SCIENCE);
+                    int bookMsgId = 0;
+                    Skill bookSkill = SKILL_INVALID;
+                    if (!booksGetInfo(ProtoId(ItemProtoTypeId::FirstAidBook), &bookMsgId, &bookSkill)
+                        || !booksGetInfo(ProtoId(ItemProtoTypeId::BigBookOfScience), &bookMsgId, &bookSkill)) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books booksGetInfo failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 1) {
+                    devAutotestCaptureNextFrame("p0_book_read_notify");
+                } else if (phase == 2) {
+                    int firstAidAfter = skillGetValue(gDude, SKILL_FIRST_AID);
+                    int booksLeft = objectGetCarriedQuantityByProtoId(gDude, ProtoId(ItemProtoTypeId::FirstAidBook));
+                    if (firstAidAfter <= sFirstAidBefore || booksLeft != 0) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books book not read/consumed (skill=%d->%d, left=%d)\n",
+                            sFirstAidBefore, firstAidAfter, booksLeft);
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  p0_books PASS (FirstAid %d -> %d, ScienceBefore=%d, booksLeft=%d)\n",
+                        sFirstAidBefore, firstAidAfter, sScienceBefore, booksLeft);
+                } else if (phase == 3) {
+                    sTempArrayId = CreateTempArray(16, 0);
+                    if (sTempArrayId == 0 || !ArrayExists(sTempArrayId)) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books CreateTempArray failed inside barter\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 4) {
+                    if (ArrayExists(sTempArrayId)) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books temp array %u leaked across 405 frames in barter\n",
+                            sTempArrayId);
+                        exit(EXIT_FAILURE);
+                    }
+                    float bx = 0.0f;
+                    float by = 0.0f;
+                    if (!muiGetWidgetCenter("dialog.tab.back", &bx, &by)) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books dialog.tab.back missing on barter tab\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("p0_barter_back_btn");
+                } else if (phase == 5) {
+                    int optCount = gameDialogGetOptionCount();
+                    if (optCount > 0) {
+                        gameDialogChooseOption(optCount - 1);
+                    } else {
+                        enqueueInputEvent(KEY_0);
+                    }
+                } else if (phase == 6) {
+                    if (muiHasModal()) {
+                        devAutotestLog("FAIL: handheld_p0_raw_barter_books modal still open after dialog exit\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  handheld_p0_raw_barter_books PASS\n");
+                }
+            } else if (mode == 9) {
+                // handheld_p0_bomb_sneak_touch_gpu
+                static int sSneakStartTile = -1;
+                static int sModalWin = -1;
+                static int sOrigFilter = 2;
+                static float sOrigZoom = 1.0f;
+                static int sDudeHpBefore = 0;
+                static int sSulikHpBefore = 0;
+                static Object* sSulik = nullptr;
+                if (phase == 0) {
+                    if (!settings.qol.walk_when_sneaking) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu walk_when_sneaking default false\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    gamepadNotifyTouchEvent();
+                    touchControlsReset();
+                    if (!dudeHasState(DUDE_STATE_SNEAKING)) {
+                        gameCommandExecute({ GameCommandType::Sneak }, false);
+                    }
+                    if (!dudeHasState(DUDE_STATE_SNEAKING) || !dudeIsSneaking()) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu failed to enable sneak (state=%d, working=%d)\n",
+                            dudeHasState(DUDE_STATE_SNEAKING) ? 1 : 0, dudeIsSneaking() ? 1 : 0);
+                        exit(EXIT_FAILURE);
+                    }
+                    sSneakStartTile = gDude->tile;
+                    int destTile = -1;
+                    for (int rot = 0; rot < ROTATION_COUNT && destTile == -1; rot++) {
+                        int cand = tileGetTileInDirection(sSneakStartTile, static_cast<Rotation>(rot), 3);
+                        if (tileIsValid(cand) && _obj_blocking_at(gDude, cand, gDude->elevation) == nullptr
+                            && _make_path(gDude, sSneakStartTile, cand, nullptr, 1) > 0) {
+                            destTile = cand;
+                        }
+                    }
+                    if (destTile == -1) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu no sneak destination tile\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    dudeRunToTile(destTile, -1);
+                } else if (phase == 1) {
+                    if (gDude->tile == sSneakStartTile || !dudeHasState(DUDE_STATE_SNEAKING) || !dudeIsSneaking()) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu sneak dropped or dude stayed (%d -> %d, state=%d, sneak=%d)\n",
+                            sSneakStartTile, gDude->tile, dudeHasState(DUDE_STATE_SNEAKING) ? 1 : 0, dudeIsSneaking() ? 1 : 0);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (dudeHasState(DUDE_STATE_SNEAKING)) {
+                        gameCommandExecute({ GameCommandType::Sneak }, false);
+                    }
+                    gamepadNotifyTouchEvent();
+                    touchControlsReset();
+                } else if (phase == 2) {
+                    float cx = 0.0f;
+                    float cy = 0.0f;
+                    if (!muiGetWidgetCenter("hud.cancel_target", &cx, &cy)) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu hud.cancel_target missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("p0_cancel_target");
+                } else if (phase == 3) {
+                    if (touchControlsIsTargetingMode(gameMouseGetMode())) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu targeting mode not canceled\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sModalWin = windowCreate(120, 80, 400, 300, static_cast<ColorWithFlags>(256), WINDOW_MODAL);
+                    if (sModalWin == -1) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu failed to create modal window\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    windowRefresh(sModalWin);
+                } else if (phase == 4) {
+                    float bx = 0.0f;
+                    float by = 0.0f;
+                    if (!muiGetWidgetCenter("hud.vanilla_modal_back", &bx, &by)) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu hud.vanilla_modal_back missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("p0_vanilla_modal_back");
+                    renderPresent();
+
+                    inputEventQueueReset();
+                    SDL_Event downEv;
+                    SDL_zero(downEv);
+                    downEv.type = SDL_FINGERDOWN;
+                    downEv.tfinger.timestamp = SDL_GetTicks();
+                    downEv.tfinger.touchId = 1;
+                    downEv.tfinger.fingerId = 9001;
+                    downEv.tfinger.x = bx;
+                    downEv.tfinger.y = by;
+                    downEv.tfinger.pressure = 1.0f;
+                    muiHandleFingerEvent(&downEv);
+                    renderPresent();
+
+                    SDL_Event upEv = downEv;
+                    upEv.type = SDL_FINGERUP;
+                    upEv.tfinger.timestamp = SDL_GetTicks();
+                    muiHandleFingerEvent(&upEv);
+                    renderPresent();
+
+                    bool sawEscape = false;
+                    int key = -1;
+                    while ((key = inputGetInput()) != -1) {
+                        if (key == KEY_ESCAPE) {
+                            sawEscape = true;
+                        }
+                    }
+                    inputEventQueueReset();
+                    windowDestroy(sModalWin);
+                    sModalWin = -1;
+                    if (!sawEscape) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu hud.vanilla_modal_back did not emit KEY_ESCAPE\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 5) {
+                    if (windowIsModalShown()) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu modal window leaked\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sOrigFilter = settings.world_view.filter;
+                    sOrigZoom = worldViewGetZoom();
+                    worldViewSetFilter(2);
+                    worldViewSetZoom(1.75f, screenGetWidth() * 0.5f, screenGetHeight() * 0.5f);
+                    devAutotestCaptureNextFrame("p0_sharp_zoom");
+                } else if (phase == 6) {
+                    worldViewSetZoom(2.5f, screenGetWidth() * 0.5f, screenGetHeight() * 0.5f);
+                    renderPresent();
+                    worldViewSetZoom(1.0f, screenGetWidth() * 0.5f, screenGetHeight() * 0.5f);
+                    renderPresent();
+                    if (gSdlRenderer == nullptr || SDL_GetRenderTarget(gSdlRenderer) != nullptr) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu SDL render target left dirty\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    worldViewSetFilter(sOrigFilter);
+                    worldViewSetZoom(sOrigZoom, screenGetWidth() * 0.5f, screenGetHeight() * 0.5f);
+                } else if (phase == 7) {
+                    sSulik = gDevAutotestPartyMember;
+                    if (gDude == nullptr || sSulik == nullptr) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu missing dude or Sulik\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sDudeHpBefore = gDude->data.critter.hp;
+                    sSulikHpBefore = sSulik->data.critter.hp;
+
+                    Object* bag = nullptr;
+                    Object* dynamite = nullptr;
+                    int bagTile = tileGetTileInDirection(gDude->tile, ROTATION_E, 1);
+                    if (objectCreateWithProtoId(&bag, ProtoId(46)) != 0
+                        || objectCreateWithProtoId(&dynamite, ProtoId(ItemProtoTypeId::Dynamite)) != 0) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu failed to create bag or dynamite\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    objectSetLocation(bag, bagTile, gDude->elevation, nullptr);
+                    if (itemAdd(bag, dynamite, 1) == 0) {
+                        _obj_disconnect(dynamite, nullptr);
+                    }
+                    queueAddEvent(50, dynamite, nullptr, EVENT_TYPE_EXPLOSION);
+                } else if (phase == 8) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu gDude null after transition\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    Object* sulikAfter = nullptr;
+                    for (Object* object = objectFindFirstAtElevation(gDude->elevation); object != nullptr; object = objectFindNextAtElevation()) {
+                        if (FrmId(object).objectType() == OBJ_TYPE_CRITTER && objectIsPartyMember(object)
+                            && (ProtoId(object).pid() & 0xFFFFFF) == 97) {
+                            sulikAfter = object;
+                            break;
+                        }
+                    }
+                    int sulikHpAfter = sulikAfter != nullptr ? sulikAfter->data.critter.hp : -1;
+                    if (gDude->data.critter.hp < sDudeHpBefore || sulikAfter == nullptr || sulikHpAfter < sSulikHpBefore || isInCombat()) {
+                        devAutotestLog("FAIL: handheld_p0_bomb_sneak_touch_gpu bomb hurt party or triggered combat (dude=%d->%d, sulik=%d->%d, combat=%d)\n",
+                            sDudeHpBefore, gDude->data.critter.hp, sSulikHpBefore, sulikHpAfter, isInCombat() ? 1 : 0);
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  handheld_p0_bomb_sneak_touch_gpu PASS (dudeHP=%d->%d, sulikHP=%d->%d, combat=%d)\n",
+                        sDudeHpBefore, gDude->data.critter.hp, sSulikHpBefore, sulikHpAfter, isInCombat() ? 1 : 0);
+                }
+            } else if (mode == 10) {
+                // handheld_p0_mainmenu_gamepad_bounce
+                static int sVirtualJoyIndex = -1;
+                static SDL_GameController* sVirtualCtrl = nullptr;
+                static SDL_JoystickID sVirtualJoyId = -1;
+                static bool sOrigCaptures = true;
+                auto pushDualChannelButton = [&](SDL_GameControllerButton btn, SDL_Keycode key1, SDL_Keycode key2) {
+                    Uint32 now = SDL_GetTicks();
+                    SDL_Event ev;
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONDOWN;
+                    ev.common.timestamp = now;
+                    ev.cbutton.which = sVirtualJoyId;
+                    ev.cbutton.button = static_cast<Uint8>(btn);
+                    ev.cbutton.state = SDL_PRESSED;
+                    SDL_PushEvent(&ev);
+
+                    SDL_zero(ev);
+                    ev.type = SDL_KEYDOWN;
+                    ev.common.timestamp = now;
+                    ev.key.state = SDL_PRESSED;
+                    ev.key.keysym.scancode = SDL_GetScancodeFromKey(key1);
+                    ev.key.keysym.sym = key1;
+                    SDL_PushEvent(&ev);
+
+                    if (key2 != SDLK_UNKNOWN) {
+                        ev.key.keysym.scancode = SDL_GetScancodeFromKey(key2);
+                        ev.key.keysym.sym = key2;
+                        SDL_PushEvent(&ev);
+                    }
+
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONUP;
+                    ev.common.timestamp = now + 5;
+                    ev.cbutton.which = sVirtualJoyId;
+                    ev.cbutton.button = static_cast<Uint8>(btn);
+                    ev.cbutton.state = SDL_RELEASED;
+                    SDL_PushEvent(&ev);
+
+                    SDL_zero(ev);
+                    ev.type = SDL_KEYUP;
+                    ev.common.timestamp = now + 5;
+                    ev.key.state = SDL_RELEASED;
+                    ev.key.keysym.scancode = SDL_GetScancodeFromKey(key1);
+                    ev.key.keysym.sym = key1;
+                    SDL_PushEvent(&ev);
+
+                    if (key2 != SDLK_UNKNOWN) {
+                        ev.key.keysym.scancode = SDL_GetScancodeFromKey(key2);
+                        ev.key.keysym.sym = key2;
+                        SDL_PushEvent(&ev);
+                    }
+                };
+                if (phase == 0) {
+                    if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
+                        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+                    }
+                    sVirtualJoyIndex = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 16, 0);
+                    if (sVirtualJoyIndex < 0) {
+                        devAutotestLog("FAIL: handheld_p0_mainmenu_gamepad_bounce SDL_JoystickAttachVirtual failed: %s\n", SDL_GetError());
+                        exit(EXIT_FAILURE);
+                    }
+                    sVirtualCtrl = SDL_GameControllerOpen(sVirtualJoyIndex);
+                    if (sVirtualCtrl == nullptr) {
+                        devAutotestLog("FAIL: handheld_p0_mainmenu_gamepad_bounce SDL_GameControllerOpen failed: %s\n", SDL_GetError());
+                        exit(EXIT_FAILURE);
+                    }
+                    sVirtualJoyId = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(sVirtualCtrl));
+                    SDL_PumpEvents();
+                    float x = 0.0f;
+                    float y = 0.0f;
+                    if (!muiGetWidgetCenter("mainmenu.settings", &x, &y)) {
+                        devAutotestLog("FAIL: handheld_p0_mainmenu_gamepad_bounce mainmenu.settings missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 1) {
+                    devAutotestCaptureNextFrame("p0_mainmenu_prefs");
+                } else if (phase == 2) {
+                    sOrigCaptures = gDevAutotestCaptures;
+                    gDevAutotestCaptures = false;
+                    pushDualChannelButton(SDL_CONTROLLER_BUTTON_B, SDLK_AC_BACK, SDLK_ESCAPE);
+                } else if (phase == 3) {
+                    float dummyX = 0.0f;
+                    float dummyY = 0.0f;
+                    if (muiGetWidgetCenter("prefs.back", &dummyX, &dummyY) || !muiGetWidgetCenter("mainmenu.settings", &dummyX, &dummyY)) {
+                        gDevAutotestCaptures = sOrigCaptures;
+                        devAutotestLog("FAIL: handheld_p0_mainmenu_gamepad_bounce did not return to main menu after B\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    pushDualChannelButton(SDL_CONTROLLER_BUTTON_A, SDLK_RETURN, SDLK_UNKNOWN);
+                } else if (phase == 4) {
+                    gDevAutotestCaptures = sOrigCaptures;
+                    float sx = 0.0f;
+                    float sy = 0.0f;
+                    float nx = 0.0f;
+                    float ny = 0.0f;
+                    bool stayedMainMenu = (_game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE)
+                        && muiGetWidgetCenter("mainmenu.settings", &sx, &sy)
+                        && muiGetWidgetCenter("mainmenu.new", &nx, &ny);
+                    devAutotestCaptureNextFrame("p0_mainmenu_after_bounce");
+                    renderPresent();
+                    if (sVirtualCtrl != nullptr) {
+                        SDL_GameControllerClose(sVirtualCtrl);
+                        sVirtualCtrl = nullptr;
+                    }
+                    if (sVirtualJoyIndex >= 0) {
+                        SDL_JoystickDetachVirtual(sVirtualJoyIndex);
+                        sVirtualJoyIndex = -1;
+                    }
+                    if (!stayedMainMenu) {
+                        devAutotestLog("FAIL: handheld_p0_mainmenu_gamepad_bounce bounced out of main menu (quit=%d)\n",
+                            static_cast<int>(_game_user_wants_to_quit));
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  handheld_p0_mainmenu_gamepad_bounce PASS\n");
                 }
             }
             break;

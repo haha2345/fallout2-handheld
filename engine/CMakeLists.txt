@@ -1053,6 +1053,10 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat/text/chinese/game/ce.msg")
     ce_add_test(cjk_font_pack_test "src/cjk_font_pack.cc")
     ce_add_test(game_language_test "src/game_language.cc")
+    ce_add_test(p0_regressions_test "src/gamepad_input.cc" "src/gamepad_math.cc" "src/sfall_ext.cc")
+    target_compile_definitions(p0_regressions_test PRIVATE SFALL_MOD_POLICY_ONLY FALLOUT_FORCE_TOUCH_ONLY=1)
+    target_include_directories(p0_regressions_test PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(p0_regressions_test PRIVATE ${SDL2_LIBRARIES})
 
     add_custom_target(ce_unit_tests
         DEPENDS
@@ -1076,5 +1080,6 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             chinese_ui_localization_test
             cjk_font_pack_test
             game_language_test
+            p0_regressions_test
     )
 endif()

@@ -74,7 +74,7 @@
   * 在 `touchControlsProcessGamepad` 顶部提取 `bool targetingMode = gameMouseGetMode() >= GAME_MOUSE_MODE_USE_CROSSHAIR;`，追踪 `gPrevTargetingMode` 处理进入首帧的智能落点与退出清理。
   * 拦截 `GamepadButton::B`（优先退出 `targetingMode`）、`DPadLeft/Right`（调用 `cycleSkillTarget(-1/+1)`）与 `GamepadButton::A`（分发 `playerUseActiveItemOn` / `playerUseSkillOn`）。
 * **`engine/src/exploration_ux.cc`**：
-  * 抽出公共分发函数 `explorationUxExecuteOrApplyActiveMode(Object* target)`，统一替换 `exploration_ux.cc:2056`（消歧列表）与 `2074`（附近交互列表）中的硬编码 `playerPrimaryAction`。
+  * 消歧列表与附近交互列表在触发目标前统一调用 `touchControlsApplyActiveTargetingOn(Object* target)` 消费当前技能/物品瞄准态，仅在非瞄准态下回退至 `playerPrimaryAction`。
   * 在 `drawLockAssistBar`（`1518` 行）上锁辅助条激活且无模态窗口时，支持手柄按 **`X` 键** 直接触发 `LockpickSkill`（按钮文案前缀 `[X] 开锁 (85%)`），长按 `X` 触发 `LockUseItem`。
 * **`engine/src/touch_hud.cc`**：
   * `buildGamepadHints` 检测到 `targetingSkill() != SKILL_INVALID || gameMouseGetMode() == GAME_MOUSE_MODE_USE_CROSSHAIR` 时，底部提示条独占显示：`[LS] 准星  [◀▶] 切换目标  [A] 施放  [B] 取消`。
@@ -227,7 +227,7 @@ struct QuestItemView {
 
 ### 4.1 C++ 纯逻辑与 ASan/UBSan 单元测试（WSL2 Ninja 构建）
 
-在现有 19 项 `ce_unit_tests` 基础上扩展至 **21 项**：
+在现有 19 项 `ce_unit_tests` 基础上扩展至 **20 项**：
 
 1. **新增 `engine/tests/quest_tracker_test.cc`**：
    * **基线静默测试**：模拟读档时已有 5 个进行中任务、3 个已完成任务，调用 ` syncBaseline()` 验证返回 0 条弹窗通知；
@@ -311,4 +311,4 @@ python -B tools\verify_release.py --require-sha256
 - [ ] **D5.** 控制中心切换至“掌机与 Mod 控制中心”5 个子页时，左侧原版栏目栏自动收起，右侧占满全宽，底部不再显示常灰失效的 `[应用]` 按钮；`LAN 二维码传档` 开关旁可直接点击启动扫码传档。
 
 ### E. 构建与质量门禁
-- [ ] **E1.** WSL2 `ASan + UBSan` 下 21/21 C++ 单元测试与 `dev_autotest` 新增闭环剧本 0 报错通过；Android `testDebugUnitTest` 全绿；`verify_release.py --require-sha256` 全部检查项输出 `[PASS]`。
+- [ ] **E1.** WSL2 `ASan + UBSan` 下 20/20 C++ 单元测试与 `dev_autotest` 新增闭环剧本 0 报错通过；Android `testDebugUnitTest` 全绿；`verify_release.py --require-sha256` 全部检查项输出 `[PASS]`。

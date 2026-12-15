@@ -1439,6 +1439,39 @@ int muiDialogTabs(MuiContext& ui, const MuiRect& column, MuiDialogTab active, bo
     float y = column.y;
     int result = -1;
 
+    if (active == MuiDialogTab::Barter) {
+        MuiRect backRect = { column.x, y, size, size };
+        y += size + gap;
+        const MuiTheme& theme = muiTheme();
+        bool pressed = false;
+        bool tapped = ui.touchable("dialog.tab.back", backRect, &pressed);
+        bool focused = ui.isFocused("dialog.tab.back");
+        std::u32string label = muiDecodeGameText(muiText(1326, "Back"));
+        MuiRect lblRect = { backRect.x + ui.dp(3.0f), backRect.y + backRect.h * 0.58f, backRect.w - ui.dp(6.0f), backRect.h * 0.36f };
+        float fit = muiFitTextSize(label, lblRect.w, ui.dp(10.0f), ui.dp(7.5f));
+
+        if (settings.handheld.industrial_skin) {
+            muiSkinDrawIndustrialButton(backRect, ui.pixelsPerDp, U"", 0.0f, MuiButtonStyle::AccentBorder, pressed, focused);
+            MuiColor fg = pressed ? kSkinCrtGreenBright : kSkinCrtGreen;
+            muiDrawIcon(MuiIcon::Back, backRect.centerX(), backRect.y + backRect.h * 0.38f, backRect.w * 0.36f, fg);
+            muiDrawTextAligned(label, lblRect, fit, fg, MuiAlign::Center, MuiAlign::Center);
+            if (focused) {
+                ui.drawFocusBrackets(backRect);
+            }
+        } else {
+            MuiColor fill = pressed ? theme.buttonPressed : theme.button;
+            muiFillRoundRect(backRect, ui.dp(theme.radius), fill);
+            muiStrokeRoundRect(backRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), pressed ? theme.accent : theme.buttonBorder);
+            muiDrawIcon(MuiIcon::Back, backRect.centerX(), backRect.y + backRect.h * 0.38f, backRect.w * 0.36f, theme.accent);
+            muiDrawTextAligned(label, lblRect, fit, theme.accent, MuiAlign::Center, MuiAlign::Center);
+        }
+
+        if (tapped) {
+            _gsound_red_butt_press(-1, 0);
+            result = static_cast<int>(MuiDialogTab::Talk);
+        }
+    }
+
     struct Tab {
         MuiDialogTab tab;
         const char* id;

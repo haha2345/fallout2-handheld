@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">F2 Touch</string>
+    <string name="app_name">辐射2 掌机版</string>
 
     <string name="import_title">游戏文件</string>
     <string name="import_welcome">Fallout 2 CE 需要你自行拥有的 Fallout 2 游戏文件（GOG、Steam 或光盘版）。\n\n请用数据线、云盘或通讯软件，把电脑上的游戏文件夹（也可打包成一个 .zip、.7z 或 .rar）传到手机，然后在这里选择。已安装的模组（RPU 等）和存档也会一并带入。</string>

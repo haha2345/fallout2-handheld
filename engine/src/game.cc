@@ -26,6 +26,7 @@
 #include "draw.h"
 #include "endgame.h"
 #include "error_report.h"
+#include "exploration_ux.h"
 #include "font_manager.h"
 #include "game.h"
 #include "game_charset.h"
@@ -612,6 +613,7 @@ int gameHandleKey(int eventCode, bool isInCombatMode)
 
     if (gGameLoaded && !GameMode::isInGameMode(GameMode::kDialog | GameMode::kLoadGame | GameMode::kSaveGame | GameMode::kPipboy)) {
         questTrackerPollTransitions(false);
+        explorationUxUpdateQuestToast();
     }
 
 #if FALLOUT_TOUCH_ONLY

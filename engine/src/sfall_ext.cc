@@ -1,10 +1,12 @@
 #include "sfall_ext.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#ifndef SFALL_MOD_POLICY_ONLY
 #include "db.h"
 #include "debug.h"
 #include "file_find.h"
@@ -13,8 +15,70 @@
 #include "scripts.h"
 #include "sfall_arrays.h"
 #include "sfall_global_vars.h"
+#endif
 
 namespace fallout {
+
+namespace {
+
+    bool asciiEqualsIgnoreCase(const std::string& a, const char* b)
+    {
+        if (b == nullptr) {
+            return false;
+        }
+        size_t idx = 0;
+        while (idx < a.size() && b[idx] != '\0') {
+            if (std::tolower(static_cast<unsigned char>(a[idx])) != std::tolower(static_cast<unsigned char>(b[idx]))) {
+                return false;
+            }
+            ++idx;
+        }
+        return idx == a.size() && b[idx] == '\0';
+    }
+
+} // namespace
+
+bool sfallParseModOrderLine(const std::string& rawLine, std::string* outEntry)
+{
+    if (outEntry == nullptr) {
+        return false;
+    }
+
+    std::string modPath = rawLine;
+    size_t commentPos = modPath.find_first_of(";#");
+    if (commentPos != std::string::npos) {
+        modPath.erase(commentPos);
+    }
+
+    // ltrim
+    modPath.erase(modPath.begin(), std::find_if(modPath.begin(), modPath.end(), [](unsigned char ch) {
+        return !std::isspace(ch);
+    }));
+
+    // rtrim
+    modPath.erase(std::find_if(modPath.rbegin(), modPath.rend(), [](unsigned char ch) {
+        return !std::isspace(ch);
+    }).base(),
+        modPath.end());
+
+    if (modPath.empty()) {
+        outEntry->clear();
+        return false;
+    }
+
+    *outEntry = std::move(modPath);
+    return true;
+}
+
+bool sfallIsIncompatibleX86Mod(const std::string& modPath)
+{
+    size_t slash = modPath.find_last_of("/\\");
+    std::string baseName = (slash == std::string::npos) ? modPath : modPath.substr(slash + 1);
+    return asciiEqualsIgnoreCase(baseName, "InventoryFilter.dat")
+        || asciiEqualsIgnoreCase(baseName, "F2MechanicsMiniRework.dat");
+}
+
+#ifndef SFALL_MOD_POLICY_ONLY
 
 /**
  * Load mods from the mod directory
@@ -59,6 +123,10 @@ void sfallLoadMods()
             std::sort(mods.begin(), mods.end());
 
             for (const std::string& mod : mods) {
+                if (sfallIsIncompatibleX86Mod(mod)) {
+                    debugPrint("Commenting out x86-incompatible mod in generated %s: %s\n", loadOrderFilepath, mod.c_str());
+                    fileWriteString("; ", stream);
+                }
                 fileWriteString(mod.c_str(), stream);
                 fileWriteString("\n", stream);
             }
@@ -72,24 +140,14 @@ void sfallLoadMods()
         int numMods = 0;
         char mod[COMPAT_MAX_PATH];
         while (fileReadString(mod, COMPAT_MAX_PATH, stream)) {
-            std::string modPath { mod };
+            std::string modPath;
+            if (!sfallParseModOrderLine(mod, &modPath))
+                continue; // skip empty or comment-only lines
 
-            if (modPath.find_first_of(";#") != std::string::npos)
-                continue; // skip comments
-
-            // ltrim
-            modPath.erase(modPath.begin(), std::find_if(modPath.begin(), modPath.end(), [](unsigned char ch) {
-                return !isspace(ch);
-            }));
-
-            // rtrim
-            modPath.erase(std::find_if(modPath.rbegin(), modPath.rend(), [](unsigned char ch) {
-                return !isspace(ch);
-            }).base(),
-                modPath.end());
-
-            if (modPath.empty())
-                continue; // skip empty lines
+            if (sfallIsIncompatibleX86Mod(modPath)) {
+                debugPrint("Skipping x86-incompatible mod %s (hardcodes fallout2.exe addresses)\n", modPath.c_str());
+                continue;
+            }
 
             char normalizedModPath[COMPAT_MAX_PATH];
             compat_makepath(normalizedModPath, nullptr, modsPath, modPath.c_str(), nullptr);
@@ -243,5 +301,7 @@ bool sfallLoadGameData(File* stream)
 
     return true;
 }
+
+#endif /* !SFALL_MOD_POLICY_ONLY */
 
 } // namespace fallout

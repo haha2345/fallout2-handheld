@@ -245,6 +245,36 @@ int main()
         CHECK(!bad.deserializeMetaIni("[other]\nfoo=bar\n"));
     }
 
+    // 5. UTF-8 and raw DBCS (GB18030 / Big5) city name safety (no trail-byte ASCII folding collision).
+    {
+        QuestTrackerState state;
+        // Big5 "十" = 0xA4 0x5A ('Z') vs Big5 "么" = 0xA4 0x7A ('z'): naive ASCII tolower collides!
+        const std::string big5Ten("\xA4\x5A", 2);
+        const std::string big5Me("\xA4\x7A", 2);
+        const std::string mixedUpper = std::string("Vault ") + big5Ten;
+        const std::string mixedLower = std::string("vault ") + big5Ten;
+        const std::string mixedWrong = std::string("vault ") + big5Me;
+
+        std::vector<QuestDefInput> defs = {
+            makeDef(0, 1500, 100, 10, 1, 2, 1, big5Ten, "DBCS Quest", false),
+            makeDef(1, 1501, 200, 11, 1, 2, 1, mixedUpper, "Mixed DBCS Quest", false),
+            makeDef(2, 1502, 300, 12, 1, 2, 1, "阿罗由 Sector-A", "UTF-8 Quest", false),
+        };
+        state.syncBaseline(defs);
+        auto active = state.getItems(QuestFilterTab::Active);
+        CHECK(active.size() == 3);
+        for (const auto& item : active) {
+            CHECK(state.togglePin(item.questKey) == QuestPinToggleResult::Pinned);
+        }
+
+        CHECK(state.cityNameHasPinnedQuest(big5Ten.c_str()));
+        CHECK(!state.cityNameHasPinnedQuest(big5Me.c_str()));
+        CHECK(state.cityNameHasPinnedQuest(mixedLower.c_str()));
+        CHECK(!state.cityNameHasPinnedQuest(mixedWrong.c_str()));
+        CHECK(state.cityNameHasPinnedQuest("阿罗由 sector-a"));
+        CHECK(!state.cityNameHasPinnedQuest("克拉马斯 sector-a"));
+    }
+
     std::printf("quest_tracker_test: ok\n");
     return EXIT_SUCCESS;
 }

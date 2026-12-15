@@ -4,6 +4,58 @@
 
 ---
 
+## v1.2.1 (2026-12-15)
+
+本版本为面向社区实机反馈与崩溃邮件的 **P0 专项修复与系统优化小版本**，重点解决 HF 1.6.2D 玩家长时交易崩溃、直装原版整合包闪退、背包无法阅读书籍、跨图定时炸药误伤与跨图进战、双通道手柄按 `B` 退回主菜单误穿透、纯触屏缺少取消/返回按钮、以及高分辨率/新架构平板 GPU 掉帧与 FBO 溢出隐患。
+
+> [!NOTE]
+> **真机覆盖诚实说明**：作者手头暂无 **Retroid Pocket 4 Pro（RP4 Pro）、骁龙 8 Elite 旗舰设备与拯救者 Y700（3K 平板）**，因此防连击穿透调优、Android `opengles2` 硬件渲染调度及 3K `SHARP` 合成纹理解限均系基于源码根因与机制分析的针对性系统优化，已在本地 WSL2 `ASan+UBSan`（`21/21` 单元测试）与 WSLg 桌面仿真（`10/10` 含未打补丁 HF 1.6.2D 与 `2560×1600` 3K 分辨率端到端实景剧本）中全数跑通验证；真机长时手感与硬件驱动表现欢迎持有上述设备的机友实测并反馈。
+
+### 核心更新与修复
+
+1. **交易 ~5 秒内存崩溃与原版 HF 1.6.2D 直装防崩（`inventory.cc` / `game_dialog.cc` / `sfall_ext.{h,cc}` / `sfall_metarules.cc`）**
+   - **修复交易界面临时数组泄漏**：在物品栏与对话/交易嵌套模态循环中周期性调用 `DeleteAllTempArrays()`，并将 `gBarterPartyTargets` 改为静态副本与单帧只读缓存，消除在交易界面停留数秒触发临时数组无限膨胀引发的 `SIGABRT / std::bad_alloc`。
+   - **兼容未清理的电脑端 HF 1.6.2D 整合包**：`sfall_ext.cc` 新增 `sfallIsIncompatibleX86Mod()`（自动跳过硬编码 x86 原版地址的 `InventoryFilter.dat` 与 `F2MechanicsMiniRework.dat`）与 `sfallParseModOrderLine()`（安全剥离 `mods_order.txt` 中的 `;` / `#` 行内注释）；`sfall_metarules.cc` 在检测到未打手持补丁的 `glochkzf.int` 触发 `signal_close_game` 时自动拦截，防止直装后启动即强退。
+
+2. **背包书籍阅读闭环与双布局使用入口（`inventory.cc` / `mui_inventory.cc` / `item.cc`）**
+   - 完善 `inventoryCanUseOnSelf()` 与 `inventoryUseMiscOrWeaponItem()` 对技能书籍及自用杂项的支持，阅读书籍后通过 `muiNotify()` 实时弹出中文学习提示与上限警告。
+   - 统一平板高分窗口模式（`tall`）与 5.5 寸掌机横屏模式（`!tall`）选中物品后的底部 `[穿戴 / 使用]` 主按钮（`inventory.equip_use`），点按操作列表改用 `muiChooseAction` 列表框（不再误走长按径向菜单），并为 `booksGetInfo()` 补充输出指针判空保护。
+
+3. **离开地图容器定时炸药防误伤与防跨图进战（`queue.cc` / `actions.{h,cc}` / `map.cc` / `scripts.{h,cc}`）**
+   - 离图触发队列爆炸（`!animate && mapExitScriptsRunning()`）且炸药未由主角或队友携带（如留在地面或箱子/容器内）时，强制启用 `excludeParty = true` 过滤主角与队友伤害并屏蔽 `scriptsRequestCombat()`；在 `_map_save_in_game(true)` 清理遗留的待触发战斗请求，彻底解决离开地图后莫名扣血及跨图强行进入战斗的问题。
+
+4. **双通道手柄去重与退回主菜单防弹跳穿透保护（`gamepad_input.cc` / `mui_focus.{h,cc}` / `mui.cc` / `mainmenu.cc`）**
+   - 强化 `SDL_CONTROLLERBUTTON*` 与 Android 镜像 `SDL_KEYDOWN/UP`（含 `AC_BACK` / `ESCAPE` / `RETURN`）`250 ms` 双通道去重过滤；新增 `gamepadSuppressHeldButtons()` 与 `muiFocusResetConfirm()`，在弹窗退出时建立 `150 ms` `A / B` 键防穿透保护窗（保持方向键实时响应），拦截松开 `B` 后紧随的 `A / RETURN` 误触发。
+   - 修复 `mainmenu.cc` `mainMenuWindowUnhide()` 中 `paletteFadeToForMenu` 淡入动画耗尽 `150 ms` 保护窗的问题，在淡入结束后补齐保护窗重置（RP4 Pro 实机弹跳隐患待对应真机验证）。
+
+5. **纯触屏取消/返回闭环与潜行移动保持（`touch_hud.cc` / `mui_game_dialog.cc` / `settings.h`）**
+   - **纯触屏无手柄交互补全**：触控进入技能/物品瞄准态时在屏幕底端居中显示危险红按钮 `[× 取消]`（`hud.cancel_target`）；在原版游戏原生弹窗界面激活 `VanillaModalBackScreen` 右上角浮动 `[← 返回]` 按钮（`hud.vanilla_modal_back`）；在对话交易页签顶部标签栏补全 `[← 返回]` 按钮（`dialog.tab.back`）一键切回对话。
+   - **潜行体验优化**：将 `QolSettings::walk_when_sneaking` 默认值调整为 `true`，确保激活潜行后点击移动不会自动退出潜行状态。
+
+6. **3K 平板 FBO 保护、GLES2 渲染调度与高刷新帧控（`world_view.cc` / `svga.cc` / `fps_limiter.cc`）**
+   - **3K 缩放合成纹理防溢出**：将 `WORLD_VIEW_FILTER_SHARP` 整数预放大倍数限制在 `<= 3`，并将合成 FBO 尺寸钳制在硬件最大纹理与 `[1920..2560] × [1080..1600]` 上限内，超限或创建失败时依次降级 `factor = 1` 与 `worldViewDrawDirectFallback()` 直绘兜底。
+   - **Android GLES2 与高精限帧**：Android 平台优先请求 `"opengles2"` 渲染驱动与 `SDL_RENDERER_ACCELERATED` 标志；`FpsLimiter` 改用 `SDL_GetPerformanceCounter()` 分段高精度休眠替代粗粒度 `SDL_Delay` 轮询（骁龙 8 Elite / Y700 等设备帧率与温控表现待对应真机反馈）。
+
+7. **应用重塑、细节体验打磨与 P0 自动化防线扩展**
+   - 启动器应用名统一为 **`Fallout 2 Handheld`**，替换全新废土掌机机械齿轮桌面图标；控制中心掌机子页支持 `LT / RT` 快捷轮切、交易台检视条改用 UTF-32 安全截断防止多字节中文乱码、任务追踪器增强 GBK/UTF-8 编码兼容并在主循环推进横幅生命周期。
+   - 单元测试 `ce_unit_tests` 扩充至 **21 项**（新增 `p0_regressions_test`），`dev_autotest` 新增 `handheld_p0_raw_barter_books`、`handheld_p0_bomb_sneak_touch_gpu`（覆盖 `854×480` 与 `2560×1600`）及 `handheld_p0_mainmenu_gamepad_bounce` 3 套端到端实景回归剧本。
+
+### `v1.2.1` 本地实景仿真验收截图（WSLg `ASan+UBSan` · HF 1.6.2D · `854×480` 掌机与 `2560×1600` 3K）
+
+| 主菜单 `v1.2.1`（`B`+`A` 防穿透后稳留主菜单） | 背包选中书籍统一显示 `[穿戴 / 使用]` 按钮 |
+| :---: | :---: |
+| ![v1.2.1 主菜单防弹跳](docs/screenshots/v1.2.1/01_main_menu_v121.png) | ![v1.2.1 背包书籍使用按钮](docs/screenshots/v1.2.1/02_book_use_button_v121.png) |
+
+| 背包阅读《急救指南》中文提示与消耗闭环 | 交易界面 405 帧防崩与右上角 `[← 返回]` 按钮 |
+| :---: | :---: |
+| ![v1.2.1 阅读书籍提示](docs/screenshots/v1.2.1/03_book_read_toast_v121.png) | ![v1.2.1 交易界面返回按钮](docs/screenshots/v1.2.1/04_barter_back_v121.png) |
+
+| 触控技能瞄准态底部 `[× 取消]` 按钮 | `2560×1600` 3K `SHARP` 合成渲染与防溢出 |
+| :---: | :---: |
+| ![v1.2.1 触控取消瞄准](docs/screenshots/v1.2.1/05_touch_cancel_target_v121.png) | ![v1.2.1 3K SHARP 缩放](docs/screenshots/v1.2.1/06_sharp_3k_tablet_v121.png) |
+
+---
+
 ## v1.2.0 (2026-12-10)
 
 本版本完成 **第三阶段人体工学重构、全操作闭环与实时任务日志系统**（详见 [第三阶段人体工学重构与任务日志工程方案](docs/PHASE3_ERGONOMICS_UX_AND_QUEST_LOG_PLAN.md)），并修复超大视口渲染缓冲下的地图物体渲染与触控命中表初始化缺陷，全面经过 WSL2 `ASan+UBSan` 实景自动化回归与 Retroid Pocket 6（`Android 13`）真机复验。
@@ -13,7 +65,7 @@
 1. **手柄技能与物品目标施放闭环（`touch_controls.cc` / `exploration_ux.cc` / `touch_hud.cc`）**
    - **临时战术准星覆盖态**：在直控移动模式（`SteerMode::Direct`）下选定 Skilldex 主动技能或背包“对目标使用物品”进入 `GAME_MOUSE_MODE_USE_CROSSHAIR` 时，左摇杆自动接管准星平移而非触发人物乱跑。
    - **智能初筛与快速切目标**：`initTargetingCursor()` 依据当前技能/物品类型智能吸附初始目标（急救/医疗/治疗针优先吸附血量不满的同层队友或 `gDude` 本人；开锁/陷阱/维修/科学优先吸附当前交互目标或附近门箱/陷阱；偷窃优先吸附邻近非敌对活体 NPC），并支持十字键 `◀ / ▶` 在视野合法目标间确定性循环切换；`isGamepadSkillTargetable()` 解除 `gDude` 排除限制。
-   - **闭环出口与直达快捷键**：按 `A` 准确执行 `playerUseSkillOn()` / `playerUseActiveItemOn()` 并复位鼠标模式，目标非法时弹出反馈气泡并保持瞄准态；按 `B` 随时取消；`Y` 键附近交互列表与触屏重叠消歧卡统一经 `explorationUxExecuteOrApplyActiveMode()` 消费当前瞄准模式；智能开锁条支持手柄按 `X` 直接开锁、`buildGamepadHints()` 在瞄准态底部独占显示操作提示条。
+   - **闭环出口与直达快捷键**：按 `A` 准确执行 `playerUseSkillOn()` / `playerUseActiveItemOn()` 并复位鼠标模式，目标非法时弹出反馈气泡并保持瞄准态；按 `B` 随时取消；`Y` 键附近交互列表与触屏重叠消歧卡统一经 `touchControlsApplyActiveTargetingOn()` 消费当前瞄准模式；智能开锁条支持手柄按 `X` 直接开锁、`buildGamepadHints()` 在瞄准态底部独占显示操作提示条。
 
 2. **废土实时任务日志与跨城追踪系统（`quest_tracker.{h,cc}` / `mui_pipboy.cc` / `mui_worldmap.cc` / `lan_save_transfer.cc`）**
    - **无感读档基线与增量通知**：新增 `QuestTrackerState`（`quest_tracker.{h,cc}`），读档与新开档通过 `questTrackerSyncBaseline()` 静默快照已有任务不误弹提醒；主循环定时与退出对话后经 `questTrackerPollTransitions()` 监测 `gGameGlobalVars`，接取或完成任务时分别弹出琥珀金 `[新接任务]` / 亮绿 `[任务完成]` CRT 顶部横幅提示。

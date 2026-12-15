@@ -235,7 +235,11 @@ int _init_vesa_mode(int width, int height)
 int _GNW95_init_window(int width, int height, WindowMode mode, int scale)
 {
     if (gSdlWindow == nullptr) {
+#ifdef __ANDROID__
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
+#else
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+#endif
 
         // CE: Naming a driver turns SDL's command batching off; the mobile UI
         // and the tiled world view make many small draws a frame.
@@ -588,7 +592,10 @@ bool screenIsExclusiveFullscreen()
 
 static bool createRenderer(int width, int height)
 {
-    gSdlRenderer = SDL_CreateRenderer(gSdlWindow, -1, 0);
+    gSdlRenderer = SDL_CreateRenderer(gSdlWindow, -1, SDL_RENDERER_ACCELERATED);
+    if (gSdlRenderer == nullptr) {
+        gSdlRenderer = SDL_CreateRenderer(gSdlWindow, -1, 0);
+    }
     if (gSdlRenderer == nullptr) {
         return false;
     }

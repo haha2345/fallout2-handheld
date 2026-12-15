@@ -54,6 +54,7 @@ enum ScienceRepairTargetType : int {
 
 // 0x5106D0 action_in_explode
 static bool _action_in_explode = false;
+static bool gExplosionSkipCombatRequest = false;
 
 // 0x5106D4 rotation
 Rotation rotation;
@@ -1654,7 +1655,7 @@ bool _action_explode_running()
 
 // action_explode
 // 0x412CF4
-int actionExplode(int tile, MapElevation elevation, int minDamage, int maxDamage, Object* sourceObj, bool animate)
+int actionExplode(int tile, MapElevation elevation, int minDamage, int maxDamage, Object* sourceObj, bool animate, bool excludeParty)
 {
     if (animate && _action_in_explode) {
         return -2;
@@ -1702,6 +1703,12 @@ int actionExplode(int tile, MapElevation elevation, int minDamage, int maxDamage
         }
     }
 
+    const bool silentMapExit = !animate && mapExitScriptsRunning();
+    const bool filterPartyTargets = excludeParty && silentMapExit;
+    if (filterPartyTargets && critter != nullptr && (critter == gDude || objectIsPartyMember(critter))) {
+        critter = nullptr;
+    }
+
     attackInit(attack, explosion, critter, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
 
     attack->tile = tile;
@@ -1717,6 +1724,25 @@ int actionExplode(int tile, MapElevation elevation, int minDamage, int maxDamage
     }
 
     _compute_explosion_on_extras(attack, 0, 0, 1);
+
+    if (filterPartyTargets) {
+        int writeIndex = 0;
+        for (int index = 0; index < attack->extrasLength; index++) {
+            Object* extra = attack->extras[index];
+            if (extra == nullptr || extra == gDude || objectIsPartyMember(extra)) {
+                continue;
+            }
+            if (writeIndex != index) {
+                attack->extras[writeIndex] = attack->extras[index];
+                attack->extrasHitLocation[writeIndex] = attack->extrasHitLocation[index];
+                attack->extrasDamage[writeIndex] = attack->extrasDamage[index];
+                attack->extrasFlags[writeIndex] = attack->extrasFlags[index];
+                attack->extrasKnockback[writeIndex] = attack->extrasKnockback[index];
+            }
+            writeIndex++;
+        }
+        attack->extrasLength = writeIndex;
+    }
 
     for (int index = 0; index < attack->extrasLength; index++) {
         Object* critter = attack->extras[index];
@@ -1787,7 +1813,10 @@ int actionExplode(int tile, MapElevation elevation, int minDamage, int maxDamage
             }
         }
 
+        const bool prevSkipCombatRequest = gExplosionSkipCombatRequest;
+        gExplosionSkipCombatRequest = silentMapExit;
         _report_explosion(attack, sourceObj);
+        gExplosionSkipCombatRequest = prevSkipCombatRequest;
 
         _combat_explode_scenery(explosion, nullptr);
 
@@ -1852,7 +1881,7 @@ int _report_explosion(Attack* attack, Object* sourceObj)
         }
 
         if (anyDefender != nullptr) {
-            if (!isInCombat()) {
+            if (!isInCombat() && !(gExplosionSkipCombatRequest && mapExitScriptsRunning())) {
                 CombatStartData combat;
                 combat.attacker = anyDefender;
                 combat.defender = sourceObj;

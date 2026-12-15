@@ -57,6 +57,7 @@
 #include "reaction.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_arrays.h"
 #include "sfall_script_hooks.h"
 #include "skill.h"
 #include "stat.h"
@@ -396,7 +397,7 @@ static void inventoryExamineItemText(Object* critter, Object* item, void (*fn)(c
 static bool inventoryCanLoadAmmo(Object* weapon, Object* ammo, bool* replaceAmmo);
 static void inventorySetLeftPaneCritter(Object* critter, Object* target, int inventoryWindowType);
 static void inventoryWindowOpenContextMenu(int eventCode, int inventoryWindowType);
-static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int x, int y);
+static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int x, int y, bool fromLongPress = true);
 static void inventoryDropToGround(int keyCode, Object* item, Object** itemSlot, Object* owner, int quantity, bool askQuantity);
 static InventoryMoveResult _move_inventory(Object* item, int slotIndex, Object* targetObj, bool isPlanting, int* stealXpOverridePtr);
 static InventoryMoveResult inventoryLootTransfer(Object* item, int quantity, Object* targetObj, bool isPlanting, bool askQuantity, int* stealXpOverridePtr);
@@ -1860,6 +1861,7 @@ static void inventoryRunWindowLoop()
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }
@@ -1896,6 +1898,7 @@ static void inventoryRunTouchLoop()
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }
@@ -5059,10 +5062,76 @@ static void inventoryUseDrug(Object* item, Object** itemSlot, Object* owner)
     interfaceRenderHitPoints(true);
 }
 
+// Shared by the action menu and UseOnSelf so books, misc items, and weapons
+// use the same objectUseItemInternal / removal / drop / book-notification path.
+static void inventoryUseMiscOrWeaponItem(Object* item, Object** itemSlot, Object* owner)
+{
+    int bookMsgId = -1;
+    Skill bookSkill = SKILL_SMALL_GUNS;
+    const bool isBook = booksGetInfo(item, &bookMsgId, &bookSkill);
+    const int skillBefore = isBook ? skillGetValue(gDude, bookSkill) : 0;
+    const bool wasInCombat = isInCombat();
+
+    if (itemSlot == nullptr) {
+        if (itemRemoveWithReason(owner, item, 1, RemoveInventoryObjectHookReason::UseObj) != 0) {
+            return;
+        }
+    }
+
+    UseItemResultCode useResult;
+    if (isBook || _obj_action_can_use(item)) {
+        useResult = objectUseItemInternal(_stack[0], item);
+    } else {
+        useResult = objectUseItemOnInternal(_stack[0], _stack[0], item);
+    }
+
+    if (useResult == USE_ITEM_RESULT_REMOVE) {
+        if (itemSlot != nullptr) {
+            *itemSlot = nullptr;
+        }
+
+        _obj_connect(item, gDude->tile, gDude->elevation, nullptr);
+        objectDestroy(item);
+    } else if (useResult == USE_ITEM_RESULT_DROP) {
+        if (itemSlot != nullptr) {
+            *itemSlot = nullptr;
+        }
+
+        Rect updatedRect;
+        _obj_connect(item, gDude->tile, gDude->elevation, &updatedRect);
+        tileWindowRefreshRect(&updatedRect, gDude->elevation);
+    } else {
+        if (itemSlot == nullptr) {
+            itemAdd(owner, item, 1);
+        }
+    }
+
+    if (isBook) {
+        MessageListItem messageListItem;
+        if (wasInCombat) {
+            messageListItem.num = 902;
+            if (messageListGetItem(&gProtoMessageList, &messageListItem)) {
+                muiNotify(messageListItem.text, MuiNoticeKind::Warning);
+            }
+        } else if (useResult == USE_ITEM_RESULT_REMOVE) {
+            messageListItem.num = 800;
+            if (messageListGetItem(&gProtoMessageList, &messageListItem)) {
+                muiNotify(messageListItem.text, MuiNoticeKind::Log);
+            }
+
+            const int skillAfter = skillGetValue(gDude, bookSkill);
+            messageListItem.num = skillAfter > skillBefore ? bookMsgId : 801;
+            if (messageListGetItem(&gProtoMessageList, &messageListItem)) {
+                muiNotify(messageListItem.text, MuiNoticeKind::Log);
+            }
+        }
+    }
+}
+
 // CE: Action menu of the item at [keyCode] opened at screen point ([x], [y])
 // and the chosen action; the mobile UI inventory screen opens it by long
-// press.
-static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int x, int y)
+// press or button click.
+static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int x, int y, bool fromLongPress)
 {
     Object* item;
     Object** itemSlot;
@@ -5128,10 +5197,11 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
     int menuItemIndex = 0;
     bool handledCustomMenuAction = false;
 
-    // CE: With gamepad active under mobile UI, show a D-Pad navigable action list
-    // that also exposes Lock/Unlock and Mark/Unmark Junk; touch long-press keeps
-    // the finger-slide radial menu.
-    if (muiIsEnabled() && gamepadIsActive()) {
+    // CE: With gamepad active or non-long-press button click under mobile UI,
+    // show a clickable/D-Pad navigable action list that also exposes
+    // Lock/Unlock and Mark/Unmark Junk; touch long-press keeps the finger-slide
+    // radial menu.
+    if (muiIsEnabled() && (gamepadIsActive() || !fromLongPress)) {
         enum class ActionChoiceKind {
             GameMouse,
             ToggleLock,
@@ -5367,30 +5437,7 @@ static void inventoryRunItemActionMenu(int keyCode, int inventoryWindowType, int
             break;
         case ITEM_TYPE_WEAPON:
         case ITEM_TYPE_MISC:
-            if (itemSlot == nullptr) {
-                itemRemoveWithReason(owner, item, 1, RemoveInventoryObjectHookReason::UseObj);
-            }
-
-            UseItemResultCode useResult;
-            if (_obj_action_can_use(item)) {
-                useResult = objectUseItemInternal(_stack[0], item);
-            } else {
-                useResult = objectUseItemOnInternal(_stack[0], _stack[0], item);
-            }
-
-            if (useResult == USE_ITEM_RESULT_REMOVE) {
-                if (itemSlot != nullptr) {
-                    *itemSlot = nullptr;
-                }
-
-                _obj_connect(item, gDude->tile, gDude->elevation, nullptr);
-                objectDestroy(item);
-            } else {
-                if (itemSlot == nullptr) {
-                    itemAdd(owner, item, 1);
-                }
-            }
-        default:
+            inventoryUseMiscOrWeaponItem(item, itemSlot, owner);
             break;
         }
         break;
@@ -5624,7 +5671,25 @@ bool inventoryCanDropOnto(Object* item, Object* target)
 
 bool inventoryCanUseOnSelf(Object* item)
 {
-    return item != nullptr && itemGetType(item) == ITEM_TYPE_DRUG;
+    if (item == nullptr) {
+        return false;
+    }
+
+    if (itemGetType(item) == ITEM_TYPE_DRUG) {
+        return true;
+    }
+
+    int bookMsgId = -1;
+    Skill bookSkill = SKILL_SMALL_GUNS;
+    if (booksGetInfo(item, &bookMsgId, &bookSkill)) {
+        return true;
+    }
+
+    return itemGetType(item) == ITEM_TYPE_MISC
+        && !explosiveIsExplosive(item)
+        && !explosiveIsActiveExplosive(item)
+        && _obj_action_can_use(item)
+        && !_proto_action_can_use_on(item);
 }
 
 bool inventoryGetSummary(InventorySummary* summary)
@@ -5802,7 +5867,11 @@ static void inventoryPerformAction(const InventoryAction& action)
             return;
         }
 
-        inventoryUseDrug(item, itemSlot, owner);
+        if (itemGetType(item) == ITEM_TYPE_DRUG) {
+            inventoryUseDrug(item, itemSlot, owner);
+        } else {
+            inventoryUseMiscOrWeaponItem(item, itemSlot, owner);
+        }
         gInventoryLastMenuAction = GAME_MOUSE_ACTION_MENU_ITEM_USE;
         gInventoryLastMenuItem = nullptr;
         gInventoryLastMenuVersion++;
@@ -5812,7 +5881,7 @@ static void inventoryPerformAction(const InventoryAction& action)
     case InventoryActionType::OpenActionMenu: {
         int keyCode = inventoryItemKeyCode(action.item, action.slot);
         if (keyCode != -1) {
-            inventoryRunItemActionMenu(keyCode, INVENTORY_WINDOW_TYPE_NORMAL, action.x, action.y);
+            inventoryRunItemActionMenu(keyCode, INVENTORY_WINDOW_TYPE_NORMAL, action.x, action.y, action.fromLongPress);
         }
         break;
     }
@@ -6394,6 +6463,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
             }
 
             renderPresent();
+            DeleteAllTempArrays();
             sharedFpsLimiter.throttle();
         }
     } else {
@@ -6569,6 +6639,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
             }
 
             renderPresent();
+            DeleteAllTempArrays();
             sharedFpsLimiter.throttle();
         }
     }
@@ -6810,6 +6881,42 @@ static void barterGetPriceFactors(Object* dude, Object* npc, double* barterModMu
     }
 }
 
+// CE: State of the running barter loop for the mobile UI barter screen.
+static Object* gBarterBarterer = nullptr;
+static std::vector<Object*> gBarterPartyTargets;
+static int* gBarterPartyTargetIndex = nullptr;
+static std::vector<BarterAction> gBarterActions;
+static BarterRequest gBarterRequest = BarterRequest::None;
+static uint64_t gBarterTableFrameCounter = 0;
+
+struct BarterTableCache {
+    bool dirty = true;
+    uint64_t frame = 0;
+    bool isWeight = false;
+    bool offerButton = false;
+    Object* dude = nullptr;
+    Object* npc = nullptr;
+    Object* invenDude = nullptr;
+    Object* barterer = nullptr;
+    int finalModifier = 0;
+    bool isPartyMember = false;
+    int playerTableCount = -1;
+    int bartererTableCount = -1;
+    int playerTableCost = -1;
+    int bartererTableCost = -1;
+    int bartererTableCaps = -1;
+    int playerTableWeight = -1;
+    int bartererTableWeight = -1;
+    std::pair<int, int> result { 0, 0 };
+};
+
+static BarterTableCache gBarterTableCache;
+
+static void barterInvalidateTableCache()
+{
+    gBarterTableCache.dirty = true;
+}
+
 // Calculates value of NPC/barterer (request) and player (offer) tables.
 //
 // 0x474B2C barter_compute_value
@@ -6820,6 +6927,26 @@ static std::pair<int, int> barterComputeTablesValue(Object* dude, Object* npc, b
     const int rawValue = objectGetCost(gBartererTableObj);
     const int caps = itemGetTotalCaps(gBartererTableObj);
     const int offerValue = objectGetCost(gPlayerTableObj);
+    const int playerTableCount = gPlayerTableObj != nullptr ? gPlayerTableObj->data.inventory.length : 0;
+    const int bartererTableCount = gBartererTableObj != nullptr ? gBartererTableObj->data.inventory.length : 0;
+
+    if (!gBarterTableCache.dirty
+        && gBarterTableCache.frame == gBarterTableFrameCounter
+        && !gBarterTableCache.isWeight
+        && gBarterTableCache.offerButton == offerButton
+        && gBarterTableCache.dude == dude
+        && gBarterTableCache.npc == npc
+        && gBarterTableCache.invenDude == _inven_dude
+        && gBarterTableCache.barterer == gBarterBarterer
+        && gBarterTableCache.finalModifier == gBarterFinalModifier
+        && gBarterTableCache.isPartyMember == gGameDialogSpeakerIsPartyMember
+        && gBarterTableCache.playerTableCount == playerTableCount
+        && gBarterTableCache.bartererTableCount == bartererTableCount
+        && gBarterTableCache.playerTableCost == offerValue
+        && gBarterTableCache.bartererTableCost == rawValue
+        && gBarterTableCache.bartererTableCaps == caps) {
+        return gBarterTableCache.result;
+    }
 
     BarterPriceContext ctx { dude, npc, gBartererTableObj, gPlayerTableObj, 0, offerValue, rawValue, caps, offerButton, false };
 
@@ -6832,7 +6959,26 @@ static std::pair<int, int> barterComputeTablesValue(Object* dude, Object* npc, b
     ctx.value = static_cast<int>(barterModMult * balancedCost + caps);
     scriptHooks_BarterPrice(&ctx);
 
-    return { ctx.value, ctx.offerValue };
+    gBarterTableCache.dirty = false;
+    gBarterTableCache.frame = gBarterTableFrameCounter;
+    gBarterTableCache.isWeight = false;
+    gBarterTableCache.offerButton = offerButton;
+    gBarterTableCache.dude = dude;
+    gBarterTableCache.npc = npc;
+    gBarterTableCache.invenDude = _inven_dude;
+    gBarterTableCache.barterer = gBarterBarterer;
+    gBarterTableCache.finalModifier = gBarterFinalModifier;
+    gBarterTableCache.isPartyMember = gGameDialogSpeakerIsPartyMember;
+    gBarterTableCache.playerTableCount = playerTableCount;
+    gBarterTableCache.bartererTableCount = bartererTableCount;
+    gBarterTableCache.playerTableCost = offerValue;
+    gBarterTableCache.bartererTableCost = rawValue;
+    gBarterTableCache.bartererTableCaps = caps;
+    gBarterTableCache.playerTableWeight = -1;
+    gBarterTableCache.bartererTableWeight = -1;
+    gBarterTableCache.result = { ctx.value, ctx.offerValue };
+
+    return gBarterTableCache.result;
 }
 
 // Calculates weight of NPC (request) and player (offer) tables. Used when bartering with party members.
@@ -6842,21 +6988,57 @@ static std::pair<int, int> barterComputeTablesWeight(Object* dude, Object* npc)
     const int rawValue = objectGetCost(gBartererTableObj);
     const int caps = itemGetTotalCaps(gBartererTableObj);
     const int offerValue = objectGetCost(gPlayerTableObj);
+    const int playerTableCount = gPlayerTableObj != nullptr ? gPlayerTableObj->data.inventory.length : 0;
+    const int bartererTableCount = gBartererTableObj != nullptr ? gBartererTableObj->data.inventory.length : 0;
+    const int bartererWeight = objectGetInventoryWeight(gBartererTableObj);
+    const int playerWeight = objectGetInventoryWeight(gPlayerTableObj);
+
+    if (!gBarterTableCache.dirty
+        && gBarterTableCache.frame == gBarterTableFrameCounter
+        && gBarterTableCache.isWeight
+        && !gBarterTableCache.offerButton
+        && gBarterTableCache.dude == dude
+        && gBarterTableCache.npc == npc
+        && gBarterTableCache.invenDude == _inven_dude
+        && gBarterTableCache.barterer == gBarterBarterer
+        && gBarterTableCache.finalModifier == gBarterFinalModifier
+        && gBarterTableCache.isPartyMember == gGameDialogSpeakerIsPartyMember
+        && gBarterTableCache.playerTableCount == playerTableCount
+        && gBarterTableCache.bartererTableCount == bartererTableCount
+        && gBarterTableCache.playerTableCost == offerValue
+        && gBarterTableCache.bartererTableCost == rawValue
+        && gBarterTableCache.bartererTableCaps == caps
+        && gBarterTableCache.playerTableWeight == playerWeight
+        && gBarterTableCache.bartererTableWeight == bartererWeight) {
+        return gBarterTableCache.result;
+    }
 
     BarterPriceContext ctx { dude, npc, gBartererTableObj, gPlayerTableObj, 0, offerValue, rawValue, caps, false, true };
 
     // Hook is invoked but return values are not used. This matches sfall behavior.
     scriptHooks_BarterPrice(&ctx);
 
-    return { objectGetInventoryWeight(gBartererTableObj), objectGetInventoryWeight(gPlayerTableObj) };
-}
+    gBarterTableCache.dirty = false;
+    gBarterTableCache.frame = gBarterTableFrameCounter;
+    gBarterTableCache.isWeight = true;
+    gBarterTableCache.offerButton = false;
+    gBarterTableCache.dude = dude;
+    gBarterTableCache.npc = npc;
+    gBarterTableCache.invenDude = _inven_dude;
+    gBarterTableCache.barterer = gBarterBarterer;
+    gBarterTableCache.finalModifier = gBarterFinalModifier;
+    gBarterTableCache.isPartyMember = gGameDialogSpeakerIsPartyMember;
+    gBarterTableCache.playerTableCount = playerTableCount;
+    gBarterTableCache.bartererTableCount = bartererTableCount;
+    gBarterTableCache.playerTableCost = offerValue;
+    gBarterTableCache.bartererTableCost = rawValue;
+    gBarterTableCache.bartererTableCaps = caps;
+    gBarterTableCache.playerTableWeight = playerWeight;
+    gBarterTableCache.bartererTableWeight = bartererWeight;
+    gBarterTableCache.result = { bartererWeight, playerWeight };
 
-// CE: State of the running barter loop for the mobile UI barter screen.
-static Object* gBarterBarterer = nullptr;
-static std::vector<Object*>* gBarterPartyTargets = nullptr;
-static int* gBarterPartyTargetIndex = nullptr;
-static std::vector<BarterAction> gBarterActions;
-static BarterRequest gBarterRequest = BarterRequest::None;
+    return gBarterTableCache.result;
+}
 
 // Quantity of [item] in [owner]'s inventory, 0 if it's not there.
 static int barterItemQuantity(Object* owner, Object* item)
@@ -6872,7 +7054,7 @@ static int barterItemQuantity(Object* owner, Object* item)
 
 bool barterGetView(BarterView* view)
 {
-    if (gBarterBarterer == nullptr || gBarterPartyTargets == nullptr) {
+    if (gBarterBarterer == nullptr || gBarterPartyTargets.empty() || gBarterPartyTargetIndex == nullptr) {
         return false;
     }
 
@@ -6890,7 +7072,7 @@ bool barterGetView(BarterView* view)
         view->requestValue = requestValue;
         view->offerValue = offerValue;
     }
-    view->party = *gBarterPartyTargets;
+    view->party = gBarterPartyTargets;
     view->partyIndex = *gBarterPartyTargetIndex;
     return true;
 }
@@ -7311,11 +7493,11 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
             break;
         }
         case BarterActionType::GiveToPartyMember: {
-            if (action.partyIndex < 0 || action.partyIndex >= static_cast<int>(gBarterPartyTargets->size())) {
+            if (action.partyIndex < 0 || action.partyIndex >= static_cast<int>(gBarterPartyTargets.size())) {
                 break;
             }
 
-            Object* member = (*gBarterPartyTargets)[action.partyIndex];
+            Object* member = gBarterPartyTargets[action.partyIndex];
             int quantity = barterItemQuantity(_inven_dude, action.item);
             if (member == _inven_dude || quantity == 0 || !inventoryPartyMemberIsReachable(member)) {
                 break;
@@ -7337,11 +7519,13 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
             break;
         }
         case BarterActionType::SelectPartyMember:
-            if (action.partyIndex >= 0 && action.partyIndex < static_cast<int>(gBarterPartyTargets->size())
+            if (gBarterPartyTargetIndex != nullptr
+                && action.partyIndex >= 0
+                && action.partyIndex < static_cast<int>(gBarterPartyTargets.size())
                 && action.partyIndex != *gBarterPartyTargetIndex
-                && inventoryPartyMemberIsReachable((*gBarterPartyTargets)[action.partyIndex])) {
+                && inventoryPartyMemberIsReachable(gBarterPartyTargets[action.partyIndex])) {
                 *gBarterPartyTargetIndex = action.partyIndex;
-                inventorySetLeftPaneCritter((*gBarterPartyTargets)[action.partyIndex], barterer, INVENTORY_WINDOW_TYPE_TRADE);
+                inventorySetLeftPaneCritter(gBarterPartyTargets[action.partyIndex], barterer, INVENTORY_WINDOW_TYPE_TRADE);
             }
             break;
         case BarterActionType::OpenActionMenu: {
@@ -7423,6 +7607,8 @@ static void barterPerformQueuedActions(Object* barterer, Object* playerTable, Ob
         }
         }
     }
+
+    barterInvalidateTableCache();
 }
 
 // 0x474C50 barter_attempt_transaction
@@ -7924,11 +8110,12 @@ static bool barterSessionBegin(BarterSession& session)
     session.partyTargetIndex = 0;
 
     gBarterBarterer = barterer;
-    gBarterPartyTargets = &partyTargets;
+    gBarterPartyTargets = partyTargets;
     gBarterPartyTargetIndex = &(session.partyTargetIndex);
     gBarterActions.clear();
     gBarterRequest = BarterRequest::None;
     gBarterTableShares.clear();
+    barterInvalidateTableCache();
 
     session.isoWasEnabled = _setup_inventory(INVENTORY_WINDOW_TYPE_TRADE);
 
@@ -7983,6 +8170,8 @@ static void barterSessionOffer(BarterSession& session)
             }
         }
     }
+
+    barterInvalidateTableCache();
 }
 
 // The game's barter: its window with the sides and the tables, the mouse
@@ -8008,6 +8197,7 @@ static void barterRunWindowLoop(BarterSession& session)
 
     int keyCode = -1;
     for (;;) {
+        ++gBarterTableFrameCounter;
         sharedFpsLimiter.mark();
 
         if (keyCode == KEY_ESCAPE || _game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE) {
@@ -8201,6 +8391,7 @@ static void barterRunWindowLoop(BarterSession& session)
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }
@@ -8211,6 +8402,7 @@ static void barterRunWindowLoop(BarterSession& session)
 static void barterRunTouchLoop(BarterSession& session)
 {
     for (;;) {
+        ++gBarterTableFrameCounter;
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
@@ -8241,6 +8433,7 @@ static void barterRunTouchLoop(BarterSession& session)
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }
@@ -8249,10 +8442,11 @@ static void barterRunTouchLoop(BarterSession& session)
 static void barterSessionEnd(BarterSession& session)
 {
     gBarterBarterer = nullptr;
-    gBarterPartyTargets = nullptr;
+    gBarterPartyTargets.clear();
     gBarterPartyTargetIndex = nullptr;
     gBarterActions.clear();
     gBarterRequest = BarterRequest::None;
+    barterInvalidateTableCache();
 
     Object* barterer = session.barterer;
     itemsResetTakenOut();

@@ -246,31 +246,36 @@ namespace {
         return std::max(0, allowedTotal - tableQty);
     }
 
-    std::string sanitizeSingleLine(const char* raw, size_t maxBytes)
+    std::u32string sanitizeSingleLineU32(const char* raw, size_t maxCodepoints)
     {
-        if (raw == nullptr || raw[0] == '\0') {
+        if (raw == nullptr || raw[0] == '\0' || maxCodepoints == 0) {
             return {};
         }
-        std::string out;
-        out.reserve(std::min(maxBytes, strlen(raw)));
+        std::u32string decoded = muiDecodeGameText(raw);
+        std::u32string out;
+        out.reserve(std::min(maxCodepoints + 3, decoded.size()));
         bool prevSpace = true;
-        for (const char* p = raw; *p != '\0'; ++p) {
-            unsigned char ch = static_cast<unsigned char>(*p);
-            if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ') {
+        bool truncated = false;
+        for (char32_t ch : decoded) {
+            if (ch == U'\r' || ch == U'\n' || ch == U'\t' || ch == U' ' || ch == U'\u3000') {
                 if (!prevSpace) {
-                    out.push_back(' ');
+                    out.push_back(U' ');
                     prevSpace = true;
                 }
             } else {
-                out.push_back(*p);
+                if (out.size() >= maxCodepoints) {
+                    truncated = true;
+                    break;
+                }
+                out.push_back(ch);
                 prevSpace = false;
             }
-            if (out.size() >= maxBytes) {
-                break;
-            }
         }
-        while (!out.empty() && out.back() == ' ') {
+        while (!out.empty() && out.back() == U' ') {
             out.pop_back();
+        }
+        if (truncated) {
+            out += U"...";
         }
         return out;
     }
@@ -638,9 +643,9 @@ namespace {
                 line += U"  |  " + muiDecodeGameText(muiText(1628, "Ammo")) + U" " + cal;
             }
         } else if (itemType == ITEM_TYPE_DRUG) {
-            std::string desc = sanitizeSingleLine(itemGetDescription(focusedItem), 64);
+            std::u32string desc = sanitizeSingleLineU32(itemGetDescription(focusedItem), 32);
             if (!desc.empty()) {
-                line += U"  |  " + muiDecodeGameText(desc.c_str());
+                line += U"  |  " + desc;
             }
         }
 

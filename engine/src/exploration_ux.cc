@@ -1215,17 +1215,16 @@ namespace {
         }
     }
 
-    void drawQuestToastBanner(MuiContext& ui)
-    {
-        uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
-        constexpr uint32_t kFadeInMs = 250u;
-        constexpr uint32_t kHoldMs = 3200u;
-        constexpr uint32_t kFadeOutMs = 450u;
-        constexpr uint32_t kTotalMs = kFadeInMs + kHoldMs + kFadeOutMs;
+    constexpr uint32_t kQuestToastFadeInMs = 250u;
+    constexpr uint32_t kQuestToastHoldMs = 3200u;
+    constexpr uint32_t kQuestToastFadeOutMs = 450u;
+    constexpr uint32_t kQuestToastTotalMs = kQuestToastFadeInMs + kQuestToastHoldMs + kQuestToastFadeOutMs;
 
+    void advanceQuestToastBanner(uint32_t now)
+    {
         if (gActiveQuestToast.active) {
             uint32_t elapsed = static_cast<uint32_t>(now - gActiveQuestToast.startMs);
-            if (elapsed >= kTotalMs) {
+            if (elapsed >= kQuestToastTotalMs) {
                 gActiveQuestToast.active = false;
             }
         }
@@ -1243,17 +1242,24 @@ namespace {
                 gActiveQuestToast.active = true;
             }
         }
+    }
 
+    void drawQuestToastBanner(MuiContext& ui)
+    {
         if (!gActiveQuestToast.active || gActiveQuestToast.text.empty()) {
             return;
         }
 
+        uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
         uint32_t elapsed = static_cast<uint32_t>(now - gActiveQuestToast.startMs);
+        if (elapsed >= kQuestToastTotalMs) {
+            return;
+        }
         float alpha = 1.0f;
-        if (elapsed < kFadeInMs) {
-            alpha = static_cast<float>(elapsed) / static_cast<float>(kFadeInMs);
-        } else if (elapsed > kFadeInMs + kHoldMs) {
-            alpha = 1.0f - static_cast<float>(elapsed - (kFadeInMs + kHoldMs)) / static_cast<float>(kFadeOutMs);
+        if (elapsed < kQuestToastFadeInMs) {
+            alpha = static_cast<float>(elapsed) / static_cast<float>(kQuestToastFadeInMs);
+        } else if (elapsed > kQuestToastFadeInMs + kQuestToastHoldMs) {
+            alpha = 1.0f - static_cast<float>(elapsed - (kQuestToastFadeInMs + kQuestToastHoldMs)) / static_cast<float>(kQuestToastFadeOutMs);
         }
         alpha = std::clamp(alpha, 0.0f, 1.0f);
         if (alpha <= 0.01f) {
@@ -2330,6 +2336,8 @@ void explorationUxUpdateFrame()
     }
     gWasInCombat = combatNow;
 
+    explorationUxUpdateQuestToast();
+
     if (!gGameLoaded || gDude == nullptr || isoIsDisabled() || combatNow) {
         if (combatNow || !gGameLoaded) {
             gAdsorbedTarget = nullptr;
@@ -2378,6 +2386,20 @@ void explorationUxUpdateFrame()
     if (gAdsorbedTarget == nullptr) {
         gAdsorbedTarget = findBestAdsorbedTarget(kAdsorbDefaultMaxTiles);
     }
+}
+
+void explorationUxUpdateQuestToast()
+{
+    if (!gGameLoaded || gDude == nullptr || isoIsDisabled()) {
+        return;
+    }
+    if ((GameMode::getCurrentGameMode() & (GameMode::kWorldmap | GameMode::kDialog | GameMode::kEditor | GameMode::kOptions | GameMode::kPreferences | GameMode::kSaveGame | GameMode::kLoadGame | GameMode::kPipboy)) != 0) {
+        return;
+    }
+    if (muiHasModal() || windowIsModalShown()) {
+        return;
+    }
+    advanceQuestToastBanner(static_cast<uint32_t>(SDL_GetTicks()));
 }
 
 void explorationUxDrawOverlay(MuiContext& ui)

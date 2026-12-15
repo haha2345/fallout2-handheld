@@ -297,8 +297,8 @@ namespace {
         void drawDragged(MuiContext& ui, const InventoryView& view);
 
         Object* draggedItem(MuiContext& ui, const InventoryView& view, InventorySlot* slot);
-        void openActionMenu(MuiContext& ui, Object* item, InventorySlot slot);
-        void openActionMenuAt(Object* item, InventorySlot slot, float uiX, float uiY);
+        void openActionMenu(MuiContext& ui, Object* item, InventorySlot slot, bool fromLongPress = true);
+        void openActionMenuAt(Object* item, InventorySlot slot, float uiX, float uiY, bool fromLongPress = false);
         void executeSmartContextAction(const InventoryView& view, Object* item, const MuiRect& rect);
         void move(Object* item, InventorySlot slot, InventoryDropTarget target, Object* targetItem);
     };
@@ -639,12 +639,12 @@ namespace {
             }
 
             if (focused && ui.interactive() && muiFocusPollUiButton(MuiFocusAction::X)) {
-                openActionMenuAt(item, InventorySlot::None, cellRect.centerX(), cellRect.centerY());
+                openActionMenuAt(item, InventorySlot::None, cellRect.centerX(), cellRect.centerY(), false);
             } else if (longPressed && !scrolling) {
                 if (focused && gamepadIsActive()) {
-                    openActionMenuAt(item, InventorySlot::None, cellRect.centerX(), cellRect.centerY());
+                    openActionMenuAt(item, InventorySlot::None, cellRect.centerX(), cellRect.centerY(), true);
                 } else {
-                    openActionMenu(ui, item, InventorySlot::None);
+                    openActionMenu(ui, item, InventorySlot::None, true);
                 }
             } else if (tapped && !scrolling) {
                 if (focused && gamepadIsActive()) {
@@ -1126,12 +1126,12 @@ namespace {
         }
 
         if (focused && item != nullptr && ui.interactive() && muiFocusPollUiButton(MuiFocusAction::X)) {
-            openActionMenuAt(item, slot, rect.centerX(), rect.centerY());
+            openActionMenuAt(item, slot, rect.centerX(), rect.centerY(), false);
         } else if (longPressed) {
             if (focused && gamepadIsActive() && item != nullptr) {
-                openActionMenuAt(item, slot, rect.centerX(), rect.centerY());
+                openActionMenuAt(item, slot, rect.centerX(), rect.centerY(), true);
             } else {
-                openActionMenu(ui, item, slot);
+                openActionMenu(ui, item, slot, true);
             }
         } else if (tapped) {
             if (focused && gamepadIsActive() && item != nullptr) {
@@ -1236,8 +1236,8 @@ namespace {
             && (settings.handheld.item_lock_junk || settings.handheld.custom_wheel_slots);
         float quickRowH = showQuickActions ? ui.dp(30.0f) : 0.0f;
         float quickRowGap = showQuickActions ? ui.dp(5.0f) : 0.0f;
-        float actionBtnH = selected != nullptr && !tall ? ui.dp(32.0f) : 0.0f;
-        float actionGap = selected != nullptr && !tall ? ui.dp(5.0f) : 0.0f;
+        float actionBtnH = selected != nullptr ? ui.dp(tall ? 34.0f : 32.0f) : 0.0f;
+        float actionGap = selected != nullptr ? ui.dp(5.0f) : 0.0f;
         MuiRect content = tall ? topRect.inset(ui.dp(18.0f), ui.dp(14.0f)) : topRect.inset(ui.dp(12.0f), ui.dp(10.0f));
         content.h = std::max(content.h - quickRowH - quickRowGap - actionBtnH - actionGap, ui.dp(24.0f));
 
@@ -1326,7 +1326,7 @@ namespace {
             bottomY += quickRowH;
         }
 
-        if (selected != nullptr && !tall) {
+        if (selected != nullptr) {
             MuiRect btnRect = { content.x, bottomY + actionGap, content.w, actionBtnH };
             std::u32string actionLabel = muiDecodeGameText(muiText(kTextEquipUse, "Equip / Use"));
             if (ui.button("inventory.equip_use", btnRect, actionLabel, MuiButtonStyle::Primary)) {
@@ -1630,17 +1630,18 @@ namespace {
         return payload < static_cast<int>(items.size()) ? items[payload].item : nullptr;
     }
 
-    void InventoryScreen::openActionMenu(MuiContext& ui, Object* item, InventorySlot slot)
+    void InventoryScreen::openActionMenu(MuiContext& ui, Object* item, InventorySlot slot, bool fromLongPress)
     {
-        openActionMenuAt(item, slot, ui.pointerX(), ui.pointerY());
+        openActionMenuAt(item, slot, ui.pointerX(), ui.pointerY(), fromLongPress);
     }
 
-    void InventoryScreen::openActionMenuAt(Object* item, InventorySlot slot, float uiX, float uiY)
+    void InventoryScreen::openActionMenuAt(Object* item, InventorySlot slot, float uiX, float uiY, bool fromLongPress)
     {
         InventoryAction action;
         action.type = InventoryActionType::OpenActionMenu;
         action.item = item;
         action.slot = slot;
+        action.fromLongPress = fromLongPress;
         muiToScreen(uiX, uiY, &(action.x), &(action.y));
         inventoryQueueAction(action);
     }
@@ -1678,21 +1679,6 @@ namespace {
             return;
         }
 
-        if (type == ITEM_TYPE_DRUG) {
-            if (view.critter == gDude && inventoryCanUseOnSelf(item)) {
-                muiSkinPlayButtonSound(false);
-                startFlash(FlashTarget::Figure, InventorySlot::None, nullptr);
-                InventoryAction action;
-                action.type = InventoryActionType::UseOnSelf;
-                action.item = item;
-                action.slot = InventorySlot::None;
-                inventoryQueueAction(action);
-                return;
-            }
-            openActionMenuAt(item, InventorySlot::None, rect.centerX(), rect.centerY());
-            return;
-        }
-
         if (type == ITEM_TYPE_AMMO) {
             Object* primaryWeapon = view.activeHand == HAND_LEFT ? view.leftHand : view.rightHand;
             Object* secondaryWeapon = view.activeHand == HAND_LEFT ? view.rightHand : view.leftHand;
@@ -1712,8 +1698,19 @@ namespace {
             }
         }
 
-        // Books, containers, misc tools, keys, or unloaded ammo: open radial action menu centered on item.
-        openActionMenuAt(item, InventorySlot::None, rect.centerX(), rect.centerY());
+        if (view.critter == gDude && inventoryCanUseOnSelf(item)) {
+            muiSkinPlayButtonSound(false);
+            startFlash(FlashTarget::Figure, InventorySlot::None, nullptr);
+            InventoryAction action;
+            action.type = InventoryActionType::UseOnSelf;
+            action.item = item;
+            action.slot = InventorySlot::None;
+            inventoryQueueAction(action);
+            return;
+        }
+
+        // Containers, tools, keys, explosives, drugs on party members, or unloaded ammo: open clickable action list.
+        openActionMenuAt(item, InventorySlot::None, rect.centerX(), rect.centerY(), false);
     }
 
     void InventoryScreen::move(Object* item, InventorySlot slot, InventoryDropTarget target, Object* targetItem)

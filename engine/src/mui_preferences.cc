@@ -29,6 +29,7 @@
 #include "lan_save_transfer.h"
 #include "loadsave.h"
 #include "message.h"
+#include "mui_focus.h"
 #include "mui_notify.h"
 #include "mui_skin.h"
 #include "mui_update.h"
@@ -1741,6 +1742,45 @@ namespace {
             muiFillRoundRect(panel, ui.dp(7.0f), kPanel);
             muiStrokeRoundRect(panel, ui.dp(7.0f), ui.dp(1.0f), theme.panelBorder);
         }
+        auto pollHandheldSubtabTriggers = [&]() {
+            if (!handheldMode || !ui.interactive() || gamepadIsListeningForRebind()) {
+                return;
+            }
+            int delta = 0;
+            if (muiFocusPollUiButton(MuiFocusAction::LT)) {
+                delta = -1;
+            } else if (muiFocusPollUiButton(MuiFocusAction::RT)) {
+                delta = 1;
+            }
+            if (delta == 0) {
+                return;
+            }
+            static const Section kHandheldOrder[5] = {
+                Section::HandheldControls,
+                Section::HandheldKeymap,
+                Section::HandheldDisplay,
+                Section::HandheldCombat,
+                Section::HandheldMods,
+            };
+            int cur = 0;
+            for (int i = 0; i < 5; i++) {
+                if (kHandheldOrder[i] == section) {
+                    cur = i;
+                    break;
+                }
+            }
+            int next = (cur + delta + 5) % 5;
+            _gsound_red_butt_press(-1, 0);
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
+            section = kHandheldOrder[next];
+            lastHandheldSection = section;
+            if (section == Section::HandheldMods) {
+                modsCacheValid = false;
+            }
+            resetScroll = true;
+        };
+
         MuiRect inner = tall ? panel.inset(ui.dp(18.0f), ui.dp(14.0f)) : panel.inset(ui.dp(8.0f));
         if (section == Section::Files) {
             buildFiles(ui, inner);
@@ -1752,16 +1792,19 @@ namespace {
         }
         if (section == Section::HandheldKeymap) {
             buildHandheldKeymap(ui, inner);
+            pollHandheldSubtabTriggers();
             return;
         }
         if (section == Section::HandheldMods) {
             buildHandheldMods(ui, inner);
+            pollHandheldSubtabTriggers();
             return;
         }
         float buttonHeight = ui.dp(tall ? 52.0f : 40.0f);
         MuiRect buttons = { inner.x, inner.bottom() - buttonHeight, inner.w, buttonHeight };
         MuiRect rowsRect = { inner.x, inner.y, inner.w, buttons.y - gap - inner.y };
         buildRows(ui, rowsRect);
+        pollHandheldSubtabTriggers();
 
         float buttonGap = ui.dp(tall ? 12.0f : 8.0f);
         if (handheldMode) {

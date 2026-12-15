@@ -34,6 +34,7 @@
 #include "map.h"
 #include "map_defs.h"
 #include "message.h"
+#include "movie.h"
 #include "mui.h"
 #include "mui_focus.h"
 #include "mui_icons.h"
@@ -56,6 +57,7 @@
 #include "svga.h"
 #include "tactical_view.h"
 #include "tile.h"
+#include "touch_controls.h"
 #include "window_manager.h"
 
 namespace fallout {
@@ -229,7 +231,20 @@ namespace {
         void back() override;
     };
 
+    class VanillaModalBackScreen : public MuiScreen {
+    public:
+        VanillaModalBackScreen()
+        {
+            modal = false;
+        }
+
+        void build(MuiContext& ui) override;
+        bool isActive() override;
+        void back() override;
+    };
+
     HudScreen gHudScreen;
+    VanillaModalBackScreen gVanillaModalBackScreen;
 
     bool gInitialized = false;
     bool gVisible = false;
@@ -536,6 +551,73 @@ namespace {
         muiStrokeRoundRect(hint, ui.dp(6.0f), ui.dp(1.2f), theme.accent);
         muiDrawIcon(MuiIcon::Target, hint.x + padding + iconSize / 2.0f, hint.centerY(), iconSize, theme.accent);
         muiDrawTextAligned(name, { hint.x + padding + iconSize + ui.dp(8.0f), hint.y, width, hint.h }, size, theme.text, MuiAlign::Start, MuiAlign::Center);
+        if (tapped && gEnabled) {
+            sendCommand({ GameCommandType::Hud, kEventCancelTarget });
+        }
+    }
+
+    void drawIconLabelButton(MuiContext& ui, const MuiRect& rect, MuiIcon icon, const std::u32string& label, MuiButtonStyle style, bool pressed)
+    {
+        const MuiTheme& theme = muiTheme();
+        bool skin = settings.handheld.industrial_skin;
+        MuiColor textColor = theme.buttonText;
+
+        if (skin) {
+            muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, U"", 0.0f, style, pressed, false);
+            if (style == MuiButtonStyle::Danger) {
+                textColor = muiRgb(0xFFB4AC);
+            } else if (style == MuiButtonStyle::Primary) {
+                textColor = kSkinAmber;
+            } else if (style == MuiButtonStyle::AccentBorder) {
+                textColor = kSkinCrtGreenBright;
+            } else {
+                textColor = muiRgb(0xDCE3CE);
+            }
+        } else {
+            MuiColor fill = pressed ? theme.buttonPressed : (style == MuiButtonStyle::Danger ? muiRgb(0x3B1815) : (style == MuiButtonStyle::Primary ? theme.buttonPrimary : theme.button));
+            MuiColor border = style == MuiButtonStyle::Danger ? kSkinDangerRed : (pressed || style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonBorder);
+            textColor = style == MuiButtonStyle::Danger ? muiRgb(0xFFB4AC) : (style == MuiButtonStyle::Primary && !pressed ? theme.buttonPrimaryText : theme.accent);
+            muiFillRoundRect(rect, ui.dp(theme.radius), fill);
+            muiStrokeRoundRect(rect, ui.dp(theme.radius), ui.dp(1.5f), border);
+        }
+
+        float sink = (skin && pressed) ? ui.dp(1.0f) : 0.0f;
+        float iconSize = std::min(rect.h * 0.38f, ui.dp(15.0f));
+        float iconGap = ui.dp(6.0f);
+        float maxTextW = std::max(rect.w - iconSize - iconGap - ui.dp(16.0f), ui.dp(24.0f));
+        float textSize = muiFitTextSize(label, maxTextW, ui.dp(14.0f), ui.dp(10.0f));
+        float textW = std::min(muiTextWidth(label, textSize), maxTextW);
+        float totalW = iconSize + iconGap + textW;
+        float startX = rect.centerX() - totalW * 0.5f;
+
+        muiDrawIcon(icon, startX + iconSize * 0.5f, rect.centerY() + sink, iconSize, textColor);
+        MuiRect textRect = { startX + iconSize + iconGap, rect.y + sink, textW, rect.h };
+        muiPushClip(textRect);
+        muiDrawTextAligned(label, textRect, textSize, textColor, MuiAlign::Start, MuiAlign::Center);
+        muiPopClip();
+    }
+
+    void buildCancelTargetingButton(MuiContext& ui, float leftBound, float rightBound)
+    {
+        std::u32string label = muiDecodeGameText(text({ 1309, "Cancel" }));
+        MuiRect safe = ui.safeRect();
+        float btnH = ui.dp(44.0f);
+        float minW = ui.dp(104.0f);
+        float textSize = ui.dp(14.0f);
+        float iconSize = ui.dp(15.0f);
+        float btnW = std::max(minW, muiTextWidth(label, textSize) + iconSize + ui.dp(36.0f));
+        if (rightBound > leftBound + ui.dp(48.0f)) {
+            btnW = std::min(btnW, rightBound - leftBound);
+        }
+        float btnX = (rightBound > leftBound + btnW)
+            ? std::clamp(safe.centerX() - btnW * 0.5f, leftBound, rightBound - btnW)
+            : (safe.centerX() - btnW * 0.5f);
+        MuiRect rect = { btnX, safe.bottom() - ui.dp(6.0f) - btnH, btnW, btnH };
+
+        bool pressed = false;
+        bool tapped = ui.touchable("hud.cancel_target", rect, &pressed);
+        drawIconLabelButton(ui, rect, MuiIcon::Cancel, label, MuiButtonStyle::Danger, pressed);
+
         if (tapped && gEnabled) {
             sendCommand({ GameCommandType::Hud, kEventCancelTarget });
         }
@@ -1798,6 +1880,44 @@ namespace {
         return true;
     }
 
+    bool VanillaModalBackScreen::isActive()
+    {
+        return gInitialized
+            && !gamepadIsActive()
+            && windowIsModalShown()
+            && !muiHasModal()
+            && !muiCoversScreen()
+            && !mapIsLoading()
+            && _moviePlaying() == 0
+            && _game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE;
+    }
+
+    void VanillaModalBackScreen::back()
+    {
+        enqueueInputEvent(KEY_ESCAPE);
+    }
+
+    void VanillaModalBackScreen::build(MuiContext& ui)
+    {
+        MuiRect safe = ui.safeRect();
+        std::u32string label = muiDecodeGameText(text({ 1326, "Back" }));
+        float btnH = ui.dp(44.0f);
+        float textSize = ui.dp(14.0f);
+        float iconSize = ui.dp(15.0f);
+        float btnW = std::min(safe.w - ui.dp(16.0f), std::max(ui.dp(100.0f), muiTextWidth(label, textSize) + iconSize + ui.dp(34.0f)));
+        float margin = ui.dp(10.0f);
+        MuiRect rect = { safe.right() - margin - btnW, safe.y + margin, btnW, btnH };
+
+        bool pressed = false;
+        bool tapped = ui.touchable("hud.vanilla_modal_back", rect, &pressed);
+        drawIconLabelButton(ui, rect, MuiIcon::Back, label, MuiButtonStyle::Primary, pressed);
+
+        if (tapped) {
+            _gsound_med_butt_press(-1, 0);
+            enqueueInputEvent(KEY_ESCAPE);
+        }
+    }
+
     void HudScreen::build(MuiContext& ui)
     {
         gElementRects.clear();
@@ -1988,6 +2108,8 @@ namespace {
         muiSetLayerAlpha(1.0f);
         ui.isInteractive = baseInteractive && !muiRadialIsOpen();
 
+        bool cancelTargeting = !gamepadActive && !muiRadialIsOpen() && touchControlsIsTargetingMode(gameMouseGetMode());
+
         // Notifications of the log (mui_notify.h) and the log sit cleanly
         // above the bottom hint bar between left side and weapon console.
         float gap = ui.dp(6.0f);
@@ -2001,7 +2123,8 @@ namespace {
             muiNotifyHudArea({}, true);
         } else {
             float toastHeight = ui.dp(4.0f * 26.0f);
-            muiNotifyHudArea({ left, bottom - toastHeight, std::min(right - left, screen.w * 0.45f), toastHeight }, false);
+            float toastBottom = cancelTargeting ? (safe.bottom() - ui.dp(56.0f)) : bottom;
+            muiNotifyHudArea({ left, toastBottom - toastHeight, std::min(right - left, screen.w * 0.45f), toastHeight }, false);
         }
 
         if (gamepadActive) {
@@ -2019,6 +2142,9 @@ namespace {
             }
             ui.isInteractive = baseInteractive;
             buildTargetHint(ui);
+            if (cancelTargeting) {
+                buildCancelTargetingButton(ui, logButton.right() + gap, weaponGroup.x - gap);
+            }
             buildTooltip(ui);
         }
         ui.isInteractive = baseInteractive;
@@ -2073,6 +2199,7 @@ void touchHudInit()
 
     // Bottom of the mobile UI stack, other screens go above.
     muiPush(&gHudScreen);
+    muiPush(&gVanillaModalBackScreen);
 
     if (!gTickerAdded) {
         tickersAdd(ticker);
@@ -2091,6 +2218,7 @@ void touchHudFree()
         gTickerAdded = false;
     }
 
+    muiRemove(&gVanillaModalBackScreen);
     muiRemove(&gHudScreen);
 
     messageListFree(&gMessageList);

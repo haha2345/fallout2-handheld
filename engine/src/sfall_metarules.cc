@@ -1,6 +1,7 @@
 #include "sfall_metarules.h"
 
 #include <algorithm>
+#include <cctype>
 #include <math.h>
 #include <memory>
 #include <string.h>
@@ -2260,8 +2261,29 @@ static bool FalloutStringCompare(const char* str1, const char* str2, long codePa
     }
 }
 
-void mf_signal_close_game(OpcodeContext&)
+static bool programNameContainsInsensitive(const Program* program, const char* needle)
 {
+    if (program == nullptr || program->name == nullptr || needle == nullptr) {
+        return false;
+    }
+
+    std::string hay(program->name);
+    std::string sub(needle);
+    auto it = std::search(hay.begin(), hay.end(), sub.begin(), sub.end(), [](unsigned char a, unsigned char b) {
+        return std::tolower(a) == std::tolower(b);
+    });
+    return it != hay.end();
+}
+
+void mf_signal_close_game(OpcodeContext& ctx)
+{
+    Program* program = ctx.program();
+    if (programNameContainsInsensitive(program, "glochkzf")) {
+        sfall_gl_scr_set_repeat(program, 0);
+        debugPrint("SFALL: Ignoring signal_close_game from %s and disabling global script repeat\n", program->name);
+        return;
+    }
+
     mainMenuRequestExit();
     _game_user_wants_to_quit = GAME_QUIT_REQUEST_MAIN_MENU;
 }

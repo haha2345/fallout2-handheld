@@ -1691,6 +1691,7 @@ int _map_save_in_game(bool isLeavingMap)
         restoreSneakOnMapEnter = dudeHasState(DUDE_STATE_SNEAKING);
         exitScriptsRunning = false;
         _queue_leaving_map();
+        scriptsClearPendingCombatRequest();
     }
 
     _partyMemberSaveProtos();

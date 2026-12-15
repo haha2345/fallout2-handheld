@@ -30,6 +30,7 @@ void gamepadExit();
 bool gamepadHandleSdlEvent(const SDL_Event* event);
 void gamepadUpdateFrame(unsigned int nowMs);
 void gamepadResetState();
+void gamepadSuppressHeldButtons();
 void gamepadNotifyTouchEvent();
 
 bool gamepadIsConnected();

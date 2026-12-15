@@ -303,6 +303,7 @@ int scriptEventWrite(File* stream, void* data);
 int scriptEventRead(File* stream, void** dataPtr);
 int scriptEventProcess(Object* obj, void* data);
 int _scripts_clear_combat_requests(Script* script);
+void scriptsClearPendingCombatRequest();
 bool scriptsHasPendingRequests();
 int scriptsHandleRequests();
 bool scriptsHandlePendingEndgameSlideshow();

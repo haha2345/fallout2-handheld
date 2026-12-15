@@ -18,14 +18,14 @@
 
 | 路径 | 职责 |
 |---|---|
-| `../VERSION` 与 `VERSION` | 统一语义版本号（严格 `MAJOR.MINOR.PATCH`，当前 `1.2.0`） |
-| `../.github/workflows/ci.yml` | 仓库根 CI（C++ 20 项单测、序列化、Web Python、Android JVM 与工具检查） |
+| `../VERSION` 与 `VERSION` | 统一语义版本号（严格 `MAJOR.MINOR.PATCH`，当前 `1.2.1`） |
+| `../.github/workflows/ci.yml` | 仓库根 CI（C++ 21 项单测、序列化、Web Python、Android JVM 与工具检查） |
 | `../.github/workflows/android-release.yml` | Android Release 构建、签名验签、证书指纹固定与 GitHub Release 发布 |
 | `../.github/PULL_REQUEST_TEMPLATE.md` | 单仓库 PR 模板 |
 | `AGENTS.md` | Agent 的工程约束、命令入口和当前发布规则 |
 | `README.md` | 引擎说明（整仓完整指南见 `../README.md`） |
 | `CONTRIBUTING.md` | 通用构建、格式化和 DAT/FRM 工具说明 |
-| `CMakeLists.txt` | 桌面、Web、Android 与 20 项 `ce_unit_tests` 的 C++ 构建定义 |
+| `CMakeLists.txt` | 桌面、Web、Android 与 21 项 `ce_unit_tests` 的 C++ 构建定义 |
 | `CMakePresets.json` | 各平台 CMake preset |
 | `files/` | 随程序打包的 `ce.dat` 资源（含 MiSans 字体与 19 章攻略），不属于玩家游戏原文件 |
 
@@ -95,7 +95,7 @@ Android 构建资产：
 
 | 路径 | 验证内容 |
 |---|---|
-| `CMake target: ce_unit_tests`（20 项） | `save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`crash_archive_policy_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`、`message_dbcs_test`、`quest_tracker_test`、`lan_save_transfer_test` 及以下 5 项 CJK/语言测试 |
+| `CMake target: ce_unit_tests`（21 项） | `save_catalog_test`、`sound_tempo_test`、`file_tree_test`、`platform_compat_test`、`dfile_test`、`mui_screen_plan_test`、`autosave_ring_test`、`gamepad_math_test`、`combat_tactics_logic_test`、`crash_archive_policy_test`、`exploration_ux_policy_test`、`sfall_global_vars_test`、`message_dbcs_test`、`quest_tracker_test`、`lan_save_transfer_test`、`p0_regressions_test` 及以下 5 项 CJK/语言测试 |
 | `tests/quest_tracker_test.cc` | 任务日志基线静默、GVAR 跃迁通知、最多 3 条置顶排序与 `handheld_meta.ini` 序列化 |
 | `tests/cjk_charset_test.cc` | GBK/Big5/UTF-8 编解码和越界安全 |
 | `tests/cjk_font_coverage_test.cc` | 简繁 `ce.msg` 与内置攻略在 `MiSans-Medium.ttf` 中 100% 零缺字 |

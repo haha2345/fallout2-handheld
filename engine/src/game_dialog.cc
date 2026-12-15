@@ -49,6 +49,7 @@
 #include "random.h"
 #include "scripts.h"
 #include "settings.h"
+#include "sfall_arrays.h"
 #include "skill.h"
 #include "stat.h"
 #include "svga.h"
@@ -2317,6 +2318,7 @@ static void gameDialogRunWindowLoop()
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }
@@ -2378,6 +2380,7 @@ static void gameDialogRunTouchLoop()
         }
 
         renderPresent();
+        DeleteAllTempArrays();
         sharedFpsLimiter.throttle();
     }
 }

@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <unordered_map>
 
@@ -63,23 +64,99 @@ namespace {
         return s.substr(start, end - start);
     }
 
-    bool equalsIgnoreCaseAscii(const std::string& a, const char* b)
+    bool isValidUtf8Bytes(const char* s, size_t len)
+    {
+        size_t i = 0;
+        while (i < len) {
+            unsigned char c = static_cast<unsigned char>(s[i]);
+            if (c < 0x80) {
+                ++i;
+            } else if (c >= 0xC2 && c <= 0xDF) {
+                if (i + 1 >= len || (static_cast<unsigned char>(s[i + 1]) & 0xC0) != 0x80) {
+                    return false;
+                }
+                i += 2;
+            } else if (c >= 0xE0 && c <= 0xEF) {
+                if (i + 2 >= len) {
+                    return false;
+                }
+                unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+                unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+                if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) {
+                    return false;
+                }
+                if ((c == 0xE0 && c1 < 0xA0) || (c == 0xED && c1 >= 0xA0)) {
+                    return false;
+                }
+                i += 3;
+            } else if (c >= 0xF0 && c <= 0xF4) {
+                if (i + 3 >= len) {
+                    return false;
+                }
+                unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+                unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+                unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
+                if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) {
+                    return false;
+                }
+                if ((c == 0xF0 && c1 < 0x90) || (c == 0xF4 && c1 >= 0x90)) {
+                    return false;
+                }
+                i += 4;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool equalsCityNameSafe(const std::string& a, const char* b)
     {
         if (b == nullptr) {
             return false;
         }
-        size_t bLen = 0;
-        while (b[bLen] != '\0') {
-            ++bLen;
-        }
+        size_t bLen = std::strlen(b);
         if (a.size() != bLen) {
             return false;
         }
-        for (size_t i = 0; i < a.size(); i++) {
+        auto foldAscii = [](unsigned char ch) -> unsigned char {
+            return (ch >= 'A' && ch <= 'Z') ? static_cast<unsigned char>(ch + ('a' - 'A')) : ch;
+        };
+        if (isValidUtf8Bytes(a.data(), a.size()) && isValidUtf8Bytes(b, bLen)) {
+            for (size_t i = 0; i < bLen; i++) {
+                unsigned char ca = static_cast<unsigned char>(a[i]);
+                unsigned char cb = static_cast<unsigned char>(b[i]);
+                if (ca < 0x80 && cb < 0x80) {
+                    if (foldAscii(ca) != foldAscii(cb)) {
+                        return false;
+                    }
+                } else if (ca != cb) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // Raw DBCS (GB18030 / GBK / Big5): keep lead+trail byte pairs intact so
+        // trail bytes in 0x41..0x5A / 0x61..0x7A are never case-folded.
+        size_t i = 0;
+        while (i < bLen) {
             unsigned char ca = static_cast<unsigned char>(a[i]);
             unsigned char cb = static_cast<unsigned char>(b[i]);
-            if (std::tolower(ca) != std::tolower(cb)) {
+            bool aLead = (ca >= 0x81 && ca <= 0xFE && i + 1 < bLen);
+            bool bLead = (cb >= 0x81 && cb <= 0xFE && i + 1 < bLen);
+            if (aLead != bLead) {
                 return false;
+            }
+            if (aLead) {
+                if (ca != cb || static_cast<unsigned char>(a[i + 1]) != static_cast<unsigned char>(b[i + 1])) {
+                    return false;
+                }
+                i += 2;
+            } else {
+                if (foldAscii(ca) != foldAscii(cb)) {
+                    return false;
+                }
+                ++i;
             }
         }
         return true;
@@ -600,7 +677,7 @@ bool QuestTrackerState::cityNameHasPinnedQuest(const char* cityName) const
         return false;
     }
     for (const QuestItemView& item : items_) {
-        if (item.pinned && !item.completed && equalsIgnoreCaseAscii(item.locationName, cityName)) {
+        if (item.pinned && !item.completed && equalsCityNameSafe(item.locationName, cityName)) {
             return true;
         }
     }
@@ -702,7 +779,7 @@ namespace {
                 in.description = descText;
             }
             in.isCurrentCity = (currentArea >= 0 && raw.location == kMapCityMessageOffset + currentArea)
-                || (!currentCityName.empty() && !in.locationName.empty() && compat_stricmp(in.locationName.c_str(), currentCityName.c_str()) == 0);
+                || (!currentCityName.empty() && !in.locationName.empty() && equalsCityNameSafe(in.locationName, currentCityName.c_str()));
             inputs.push_back(std::move(in));
         }
         return inputs;
@@ -718,7 +795,7 @@ namespace {
         resolveCurrentCity(&currentArea, &currentCityName);
         for (QuestItemView& item : *items) {
             item.isCurrentCity = (currentArea >= 0 && item.locationMsgId == kMapCityMessageOffset + currentArea)
-                || (!currentCityName.empty() && !item.locationName.empty() && compat_stricmp(item.locationName.c_str(), currentCityName.c_str()) == 0);
+                || (!currentCityName.empty() && !item.locationName.empty() && equalsCityNameSafe(item.locationName, currentCityName.c_str()));
         }
     }
 
@@ -773,14 +850,29 @@ void questTrackerPollTransitions(bool forceImmediate)
     gLastQuestPollMs = now;
 
     std::vector<QuestItemView> prevActive = gTrackerState.getItems(QuestFilterTab::Active);
+    std::vector<QuestItemView> prevDone = gTrackerState.getItems(QuestFilterTab::Completed);
     std::vector<int> prevActiveKeys;
+    std::vector<int> prevDoneKeys;
     prevActiveKeys.reserve(prevActive.size());
+    prevDoneKeys.reserve(prevDone.size());
     for (const QuestItemView& item : prevActive) {
         prevActiveKeys.push_back(item.questKey);
+    }
+    for (const QuestItemView& item : prevDone) {
+        prevDoneKeys.push_back(item.questKey);
     }
 
     std::vector<QuestDefInput> defs = buildRuntimeQuestDefs();
     gTrackerState.pollTransitions(defs);
+
+    std::vector<QuestItemView> currDone = gTrackerState.getItems(QuestFilterTab::Completed);
+    bool questCompleted = false;
+    for (const QuestItemView& item : currDone) {
+        if (std::find(prevDoneKeys.begin(), prevDoneKeys.end(), item.questKey) == prevDoneKeys.end()) {
+            questCompleted = true;
+            break;
+        }
+    }
 
     std::vector<QuestItemView> currActive = gTrackerState.getItems(QuestFilterTab::Active);
     bool newQuestAdded = false;
@@ -790,7 +882,9 @@ void questTrackerPollTransitions(bool forceImmediate)
             break;
         }
     }
-    if (newQuestAdded) {
+    if (questCompleted) {
+        soundPlayFile("ib1p1xx1");
+    } else if (newQuestAdded) {
         soundPlayFile("pipon");
     }
 }

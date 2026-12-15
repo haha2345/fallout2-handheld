@@ -290,6 +290,14 @@ namespace {
         return nullptr;
     }
 
+    void resetModalTransitionInput()
+    {
+        gamepadSuppressHeldButtons();
+        muiFocusResetConfirm();
+        keyboardReset();
+        inputEventQueueReset();
+    }
+
 } // namespace
 
 void muiToScreen(float x, float y, int* screenX, int* screenY)
@@ -1113,6 +1121,7 @@ bool MuiContext::tappedOutside(const MuiRect& rect)
 
 void muiPush(MuiScreen* screen)
 {
+    bool isModal = screen != nullptr && screen->modal;
     muiRemove(screen);
     screen->finished = false;
     screen->openTime = SDL_GetTicks();
@@ -1123,6 +1132,9 @@ void muiPush(MuiScreen* screen)
 
     // New screen doesn't continue a touch that started below it.
     gActiveId.clear();
+    if (isModal) {
+        resetModalTransitionInput();
+    }
 }
 
 void muiRemove(MuiScreen* screen)
@@ -1130,8 +1142,12 @@ void muiRemove(MuiScreen* screen)
     muiFocusRemoveScope(screen);
     auto it = std::find(gScreens.begin(), gScreens.end(), screen);
     if (it != gScreens.end()) {
+        bool wasModal = (*it)->modal;
         gScreens.erase(it);
         gActiveId.clear();
+        if (wasModal) {
+            resetModalTransitionInput();
+        }
     }
 }
 
@@ -1251,6 +1267,7 @@ void muiRunModal(MuiScreen* screen)
         sharedFpsLimiter.throttle();
     }
     gModalLoopHandledBack = false;
+    resetModalTransitionInput();
 
     // Fades out (not touchable) before it's gone.
     if (!muiReduceMotion()) {

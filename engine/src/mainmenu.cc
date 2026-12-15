@@ -15,11 +15,13 @@
 #include "font_manager.h"
 #include "game.h"
 #include "game_sound.h"
+#include "gamepad_input.h"
 #include "geometry.h"
 #include "input.h"
 #include "kb.h"
 #include "mouse.h"
 #include "mui.h"
+#include "mui_focus.h"
 #include "palette.h"
 #include "platform_compat.h"
 #include "preferences.h"
@@ -683,6 +685,11 @@ void mainMenuWindowUnhide(bool animate)
     if (animate) {
         colorPaletteLoad("color.pal");
         paletteFadeToForMenu(_cmap);
+    }
+
+    if (muiIsEnabled()) {
+        gamepadSuppressHeldButtons();
+        muiFocusResetConfirm();
     }
 
     gMainMenuWindowHidden = false;

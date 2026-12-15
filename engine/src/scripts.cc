@@ -1274,6 +1274,12 @@ int _scripts_clear_combat_requests(Script* script)
     return 0;
 }
 
+void scriptsClearPendingCombatRequest()
+{
+    gScriptsRequests &= ~(SCRIPT_REQUEST_COMBAT | SCRIPT_REQUEST_COMBAT_LOCKED | SCRIPT_REQUEST_COMBAT_NO_DATA);
+    memset(&gScriptsRequestedCSD, 0, sizeof(gScriptsRequestedCSD));
+}
+
 static void scriptsCloseNearbyElevatorDoors()
 {
     Object* elevatorDoors = objectFindFirstAtElevation(gDude->elevation);

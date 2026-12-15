@@ -245,6 +245,7 @@ struct InventoryAction {
     Object* targetItem = nullptr;
     int x = 0;
     int y = 0;
+    bool fromLongPress = false;
     std::vector<Object*> items;
 };
 
@@ -257,7 +258,8 @@ void inventorySetBodyRotation(int rotation);
 // Dropping [item] on [target] does something (puts it into a container,
 // loads ammo into a weapon).
 bool inventoryCanDropOnto(Object* item, Object* target);
-// Consumables that the player can take by dropping them on the figure.
+// Consumables, books, and directly self-usable misc items the player can use
+// on themselves in the inventory.
 bool inventoryCanUseOnSelf(Object* item);
 
 // CE: Loot screen of the mobile UI (mui_loot.cc): looting and stealing

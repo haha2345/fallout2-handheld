@@ -11,6 +11,7 @@
 #include "memory.h"
 #include "message.h"
 #include "object.h"
+#include "party_member.h"
 #include "perk.h"
 #include "proto.h"
 #include "proto_instance.h"
@@ -486,17 +487,24 @@ static int explosionExit(Object* obj, void* data)
 // 0x4A2834
 static int explosionProcess(Object* explosive, bool animate)
 {
+    if (explosive == nullptr) {
+        return 1;
+    }
+
     int tile;
     MapElevation elevation;
 
-    Object* owner = objectGetOwner(explosive);
-    if (owner) {
-        tile = owner->tile;
-        elevation = owner->elevation;
+    Object* holder = objectGetOwner(explosive);
+    if (holder) {
+        tile = holder->tile;
+        elevation = holder->elevation;
     } else {
         tile = explosive->tile;
         elevation = explosive->elevation;
     }
+
+    bool carriedByParty = (holder != nullptr) && (holder == gDude || objectIsPartyMember(holder));
+    bool excludeParty = !animate && mapExitScriptsRunning() && !carriedByParty;
 
     int maxDamage;
     int minDamage;
@@ -513,7 +521,7 @@ static int explosionProcess(Object* explosive, bool animate)
         }
     }
 
-    if (actionExplode(tile, elevation, minDamage, maxDamage, gDude, animate) == -2) {
+    if (actionExplode(tile, elevation, minDamage, maxDamage, gDude, animate, excludeParty) == -2) {
         queueAddEvent(50, explosive, nullptr, EVENT_TYPE_EXPLOSION);
     } else {
         objectDestroy(explosive);

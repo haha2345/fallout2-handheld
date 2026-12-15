@@ -690,4 +690,12 @@ void muiFocusRemoveScope(void* scopeKey)
     }
 }
 
+void muiFocusResetConfirm()
+{
+    gConfirmOriginScope = nullptr;
+    gConfirmOriginId.clear();
+    gConfirmLongPressFired = false;
+    gPolledActionMask = 0;
+}
+
 } // namespace fallout
