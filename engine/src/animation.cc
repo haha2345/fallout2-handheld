@@ -9,6 +9,7 @@
 
 #include "animation_defs.h"
 #include "art.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat.h"
 #include "combat_ai.h"
@@ -2811,6 +2812,7 @@ static void _object_move(int index)
 
                 if (object == gDude) {
                     interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                    cheatRestoreDudeApIfEnabled();
                 }
 
                 cannotMove = (object->data.critter.combat.ap + _combat_free_move) <= 0;

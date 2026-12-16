@@ -9,21 +9,22 @@
 | 项目 | 状态 |
 |---|---|
 | 仓库 | [`haha2345/fallout2-handheld`](https://github.com/haha2345/fallout2-handheld)（统一单仓库，`engine/` 为引擎子目录） |
-| 当前版本 | `v1.2.1`（`versionName=1.2.1`, `versionCode=10102001`；版本与 Tag 遵循 `vMAJOR.MINOR.PATCH`） |
-| Release 产物 | `Fallout2-Handheld-HF162D-v1.2.1-arm64.apk` + `.sha256`（[GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases)） |
+| 当前版本 | `v1.3.0`（`versionName=1.3.0`, `versionCode=10103000`；版本与 Tag 遵循 `vMAJOR.MINOR.PATCH`） |
+| Release 产物 | `Fallout2-Handheld-HF162D-v1.3.0-arm64.apk` + `.sha256`（[GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases)） |
 | Android variant | `release`, `arm64-v8a` |
 | 证书 SHA-256 | `0e3357823d42154fefe38c08df8671cfd50c76d6e8c3079f04cd3d2f93cb226e`（`CN=Fallout 2 Handheld`） |
 | CI / 发布工作流 | 仓库根目录 `.github/workflows/ci.yml` 与 `.github/workflows/android-release.yml` |
 
 ## 已验证
 
-- CMake 全量 `21` 项 C++ 单元测试（`ce_unit_tests`，在 `v1.2.0` 20 项基础上新增 `p0_regressions_test`，含 `quest_tracker_test`、`message_dbcs_test`、`lan_save_transfer_test` 与 5 项 CJK/语言测试）在 Linux ASan/UBSan 下 `21/21` 全部通过。
+- CMake 全量 `22` 项 C++ 单元测试（`ce_unit_tests`，在 `v1.2.1` 21 项基础上新增 `cheat_controller_test`，并扩展 `mui_screen_plan_test`、`quest_tracker_test` 与 `message_dbcs_test`）在 Linux ASan/UBSan 下 `22/22` 全部通过。
 - `tests/script_serialization_test.py` 序列化回归测试（2,328 save/parse + 608 reader 用例）全部通过。
 - `os/web` Python 单元测试（21 项：18 passed, 3 skipped，覆盖音频混音、帧率限制、开发服务器与触控中断）全部通过。
 - JVM 兼容测试（`GameLanguageTestMain`、`UpdateReleaseCompatibilityTestMain`）与 Android Gradle `testDebugUnitTest`（94 passed, 1 skipped in `RealGamesTest`, 0 failed）全部通过。
-- WSLg `ASan+UBSan` HF 1.6.2D 实景自动化回归 `10/10` 全部 `exit=0` 且 0 ASan/UBSan 报错：覆盖未打补丁原版 HF 1.6.2D 沙盒（`handheld_p0_raw_barter_books`，跳过 x86 Mod 与 `glochkzf` 保护、读书、405 帧交易回收、`dialog.tab.back`）、`854×480` 与 `2560×1600` 3K 分辨率 `handheld_p0_bomb_sneak_touch_gpu`、主菜单 `handheld_p0_mainmenu_gamepad_bounce` 及 6 组既有闭环剧本；`v1.2.1` 6 屏截图归档于 `docs/screenshots/v1.2.1/`。
-- 离线验收 `python -B tools/verify_release.py --require-sha256` 14 项全 `[PASS]`：APK Signature Scheme v2（`min-sdk 24`）与证书 SHA-256 指纹一致、ARM64 ELF64 `.so`（`v1.2.1` / `10102001`）校验通过、43/43 `assets/ce.dat` 完整、内置 `MiSans-Medium.ttf`/`MiSansLatin-*.ttf`（0 NotoSans 残留）、三语 733 条对齐 `ce.msg` 与 19 章攻略零缺字、`zz_hf162d_handheld_fix.dat` 74 条目与 7 个 GBK `.ini` 覆盖层全部通过。
-- **基线真机验证（`v1.2.0` / `v1.1.1`）**：`v1.2.0` 已在 Retroid Pocket 6（`Android 13` / `1920×1080`）完成实机全功能复验；`v1.1.1` 已在 Android 15 平板完成全链路实测。
+- **Android 15（`emulator-5554`, `x86_64`, `zh-Hans-CN`）真机模拟全链路实测**：完整导入官方 `3.05 GB` Zip64 整合包（`8,971` 条目、解压 `3.4 GB`、导入完成删包提示、`B` 键直接进游戏），并在 `1080×2400 @ 420dpi`、`1440×960 @ 400dpi`、`960×720 @ 320dpi` 与 `640×480 @ 240dpi` 下实测 Pip-Boy CRT 三主题、缩放预设、控制中心金手指、存档覆盖二次确认及 4:3/3:2 紧凑双栏与 HUD 防重叠，`logcat` 零崩溃/ANR。
+- WSLg `ASan+UBSan` HF 1.6.2D 实景自动化回归覆盖 6 套 `v1.3.0` 新增剧本（`handheld_v130_16x9`、`handheld_v130_4x3_inv`、`handheld_v130_3x2_barter`、`handheld_v130_functional_e2e`、`handheld_v130_4x3_e2e`、`handheld_v130_cfg_mig`）及既有剧本均 `exit=0` 且 0 ASan/UBSan 报错；`v1.3.0` 6 屏截图归档于 `docs/screenshots/v1.3.0/`。
+- 离线验收 `python -B tools/verify_release.py --require-sha256` 14 项全 `[PASS]`：APK Signature Scheme v2（`min-sdk 24`）与证书 SHA-256 指纹一致、ARM64 ELF64 `.so`（`v1.3.0` / `10103000`）校验通过、43/43 `assets/ce.dat` 完整、内置 `MiSans-Medium.ttf`/`MiSansLatin-*.ttf`（0 NotoSans 残留）、三语 797 条对齐 `ce.msg` 与 19 章攻略零缺字、`zz_hf162d_handheld_fix.dat` 74 条目与 7 个 GBK `.ini` 覆盖层全部通过。
+- **历史真机基线（`v1.2.0` / `v1.1.1`）**：`v1.2.0` 曾于 Retroid Pocket 6（`Android 13` / `1920×1080`）完成实机全功能复验；`v1.1.1` 曾于 Android 15 平板完成全链路实测（`v1.3.0` 暂待 ARM64 实体掌机真机上手复测）。
 
 ## 尚待真实设备继续验证
 

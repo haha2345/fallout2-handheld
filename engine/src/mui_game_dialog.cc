@@ -191,6 +191,7 @@ namespace {
     public:
         bool reviewOpen = false;
         bool reviewScrollToEnd = false;
+        bool compactMode = false;
         std::string lastReply;
         int lastOptionCount = -1;
         unsigned int headVersion = 0;
@@ -257,13 +258,13 @@ namespace {
         void build(MuiContext& ui) override;
 
     private:
-        void buildLeftConsole(MuiContext& ui, const MuiRect& rect, bool tall);
+        void buildLeftConsole(MuiContext& ui, const MuiRect& rect, bool tall, bool compact);
         void buildHead(MuiContext& ui, const MuiRect& rect);
         void buildIconButtons(MuiContext& ui, const MuiRect& column);
-        void buildReply(MuiContext& ui, const MuiRect& rect, bool tall);
+        void buildReply(MuiContext& ui, const MuiRect& rect, bool tall, bool showHeaderControls);
         void buildOptions(MuiContext& ui, const MuiRect& area, bool tall);
         void buildReview(MuiContext& ui, const MuiRect& rect);
-        void buildPartyMember(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall);
+        void buildPartyMember(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall, bool compact);
         void buildPartyStats(MuiContext& ui, const MuiRect& rect, const std::vector<PartyStat>& stats, int columns, float rowHeight);
         bool buildPartyHand(MuiContext& ui, const MuiRect& rect, const std::string& id, Object* item, bool weapon, bool enabled, const std::u32string& emptyText, const std::vector<std::vector<InventoryTextPart>>& details, bool row);
         void buildPartySettings(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall);
@@ -315,6 +316,8 @@ namespace {
         }
 
         bool tall = muiIsTallContent(ui);
+        bool compact = !tall && muiIsCompactContent(ui);
+        compactMode = compact;
         PartyControlView partyView;
         bool showParty = partyOpen && gameDialogGetPartyControlView(&partyView);
 
@@ -327,10 +330,10 @@ namespace {
             buildHead(ui, { left.x, left.y, left.w, headHeight });
             MuiRect below = { left.x, left.y + headHeight + gap, left.w, left.h - headHeight - gap };
             if (showParty) {
-                buildPartyMember(ui, below, partyView, true);
+                buildPartyMember(ui, below, partyView, true, false);
                 buildPartySettings(ui, right, partyView, true);
             } else {
-                buildReply(ui, below, true);
+                buildReply(ui, below, true, true);
                 if (reviewOpen) {
                     buildReview(ui, right);
                 } else {
@@ -339,25 +342,29 @@ namespace {
             }
         } else {
             // 5.5" 16:9 widescreen radio chassis: 38% left metal viewport + 62% right dual CRT.
-            float leftWidth = std::floor(content.w * 0.38f);
+            // Compact 4:3/3:2 mode clamps left width and adapts party/console layout.
+            float leftWidth = compact
+                ? std::clamp(std::floor(content.w * 0.36f), ui.dp(146.0f), ui.dp(196.0f))
+                : std::floor(content.w * 0.38f);
             MuiRect left = { content.x, content.y, leftWidth, content.h };
             MuiRect right = { left.right() + gap, content.y, content.right() - left.right() - gap, content.h };
 
             if (showParty) {
-                float headHeight = std::min(left.w * 200.0f / 388.0f, left.h * 0.46f);
+                float headHeight = std::min(left.w * 200.0f / 388.0f, left.h * (compact ? 0.34f : 0.46f));
                 buildHead(ui, { left.x, left.y, left.w, headHeight });
                 MuiRect below = { left.x, left.y + headHeight + gap, left.w, left.h - headHeight - gap };
-                buildPartyMember(ui, below, partyView, false);
+                buildPartyMember(ui, below, partyView, false, compact);
                 buildPartySettings(ui, right, partyView, false);
             } else {
-                buildLeftConsole(ui, left, false);
+                buildLeftConsole(ui, left, false, compact);
                 if (reviewOpen) {
                     buildReview(ui, right);
                 } else {
+                    bool fontInReplyHeader = compact && gameDialogSpeakerIsPartyMember() && settings.handheld.dialog_quick_bar;
                     float replyHeight = std::floor((right.h - gap) * 0.44f);
                     MuiRect topCrt = { right.x, right.y, right.w, replyHeight };
                     MuiRect botCrt = { right.x, topCrt.bottom() + gap, right.w, right.bottom() - (topCrt.bottom() + gap) };
-                    buildReply(ui, topCrt, false);
+                    buildReply(ui, topCrt, false, fontInReplyHeader);
                     buildOptions(ui, botCrt, false);
                 }
             }
@@ -366,65 +373,73 @@ namespace {
         buildIconButtons(ui, iconColumn);
     }
 
-    void TalkScreen::buildLeftConsole(MuiContext& ui, const MuiRect& rect, bool tall)
+    void TalkScreen::buildLeftConsole(MuiContext& ui, const MuiRect& rect, bool tall, bool compact)
     {
-        if (settings.handheld.industrial_skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, true, false);
         } else {
             ui.panel(rect);
         }
 
-        float pad = ui.dp(8.0f);
-        float innerGap = ui.dp(6.0f);
+        float pad = ui.dp(compact ? 6.0f : 8.0f);
+        float innerGap = ui.dp(compact ? 5.0f : 6.0f);
         MuiRect inner = rect.inset(pad);
 
-        // Talking head viewport at top, keeping 388:200 aspect ratio.
-        float maxHeadH = std::min(inner.w * 200.0f / 388.0f, inner.h * 0.50f);
+        bool canBarter = gameDialogSpeakerCanBarter();
+        bool isParty = gameDialogSpeakerIsPartyMember();
+        float minBtnH = muiMinTouchPx(ui, 36.0f);
+        float statusH = ui.dp(26.0f);
+        float minConsoleBottom = statusH + innerGap * 2.0f + minBtnH * 2.0f + innerGap;
+
+        // Talking head viewport at top, keeping 388:200 aspect ratio while
+        // guaranteeing >= 36dp button rows below on compact 4:3/3:2 screens.
+        float maxHeadCap = compact ? std::max(ui.dp(56.0f), inner.h - minConsoleBottom) : inner.h * 0.50f;
+        float maxHeadH = std::min(inner.w * 200.0f / 388.0f, maxHeadCap);
         MuiRect headBox = { inner.x, inner.y, inner.w, maxHeadH };
         buildHead(ui, headBox);
 
         float y = headBox.bottom() + innerGap;
 
         // Speaker name + Voice playback status LED bar.
-        float statusH = ui.dp(26.0f);
         MuiRect statusRect = { inner.x, y, inner.w, statusH };
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(statusRect, ui.pixelsPerDp, false);
         } else {
-            muiFillRoundRect(statusRect, ui.dp(4.0f), muiRgb(0x0B120D));
+            muiFillRoundRect(statusRect, ui.dp(4.0f), pal.crtBg);
         }
 
         bool voicePlaying = (gLipsData.flags & LipsFlags::Playing) != LipsFlags::None;
         float ledR = ui.dp(4.0f);
         float ledX = statusRect.x + ui.dp(10.0f) + ledR;
         float ledY = statusRect.centerY();
-        muiFillCircle(ledX, ledY, ledR * 1.25f, kSkinSteelDark);
+        muiFillCircle(ledX, ledY, ledR * 1.25f, pal.bezelInner);
         if (voicePlaying) {
-            muiFillCircle(ledX, ledY, ledR * 1.7f, kSkinCrtGreen.withAlpha(65));
-            muiFillCircle(ledX, ledY, ledR, kSkinCrtGreen);
-            muiFillCircle(ledX - ledR * 0.25f, ledY - ledR * 0.25f, ledR * 0.35f, kSkinCrtGreenBright);
+            muiFillCircle(ledX, ledY, ledR * 1.7f, pal.phosphorPrimary.withAlpha(65));
+            muiFillCircle(ledX, ledY, ledR, pal.phosphorPrimary);
+            muiFillCircle(ledX - ledR * 0.25f, ledY - ledR * 0.25f, ledR * 0.35f, pal.phosphorBright);
         } else {
-            muiFillCircle(ledX, ledY, ledR, kSkinLedOff);
+            muiFillCircle(ledX, ledY, ledR, pal.ledOff);
         }
 
         if (gGameDialogSpeaker != nullptr) {
             std::u32string speaker = muiDecodeGameText(objectGetName(gGameDialogSpeaker));
             MuiRect nameRect = { ledX + ledR + ui.dp(8.0f), statusRect.y, statusRect.right() - (ledX + ledR + ui.dp(14.0f)), statusRect.h };
-            float nameSize = muiFitTextSize(speaker, nameRect.w, ui.dp(14.0f), ui.dp(10.0f));
+            float nameSize = muiFitTextSize(speaker, nameRect.w, ui.dp(14.0f), muiMinCjkTextPx(ui, 10.5f));
             muiPushClip(nameRect);
-            muiDrawTextAligned(speaker, nameRect, nameSize, settings.handheld.industrial_skin ? kSkinAmber : muiTheme().accent, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(speaker, nameRect, nameSize, retro ? pal.warningAccent : muiTheme().accent, MuiAlign::Start, MuiAlign::Center);
             muiPopClip();
         }
         y = statusRect.bottom() + innerGap;
 
         // Console push-buttons at the bottom of the left metal window.
-        bool canBarter = gameDialogSpeakerCanBarter();
-        bool isParty = gameDialogSpeakerIsPartyMember();
         float availH = inner.bottom() - y;
-        float rowH = std::clamp((availH - innerGap) * 0.5f, ui.dp(32.0f), ui.dp(44.0f));
+        float minRowH = compact ? minBtnH : ui.dp(32.0f);
+        float rowH = std::clamp((availH - innerGap) * 0.5f, minRowH, ui.dp(44.0f));
         float topRowY = inner.bottom() - rowH * 2.0f - innerGap;
         if (topRowY < y) {
-            rowH = std::max((availH - innerGap) * 0.5f, ui.dp(26.0f));
+            rowH = std::max((availH - innerGap) * 0.5f, compact ? minBtnH : ui.dp(26.0f));
             topRowY = y;
         }
 
@@ -432,8 +447,8 @@ namespace {
             bool pressed = false;
             bool tapped = ui.touchable(id, r, &pressed);
             bool focused = ui.isFocused(id);
-            float txtSize = ui.dp(tall ? 13.0f : 12.0f);
-            if (settings.handheld.industrial_skin) {
+            float txtSize = std::max(ui.dp(tall ? 13.0f : 12.0f), muiMinCjkTextPx(ui, 10.5f));
+            if (retro) {
                 if (redDome) {
                     muiSkinDrawRedButton(r, ui.pixelsPerDp, label, txtSize, pressed || active, false, false);
                 } else {
@@ -486,11 +501,12 @@ namespace {
             }
         }
 
-        // Row 2: [🔊] Replay Voice (+ Dialog Font Tier chip + Party Control toggle if speaker is party member)
+        // Row 2: [🔊] Replay Voice (+ Dialog Font Tier chip + Party Control toggle if speaker is party member).
+        // In compact mode when both isParty && showFontChip, Font moves to Reply CRT header so Row 2 stays <= 2 buttons.
         float row2Y = topRowY + rowH + innerGap;
         bool hasVoice = canReplayDialogVoice();
         std::u32string replayLabel = U"♪ " + partyText(kTextReplayVoice, "Replay Voice");
-        bool showFontChip = settings.handheld.dialog_quick_bar;
+        bool showFontChip = settings.handheld.dialog_quick_bar && !(compact && isParty);
         static const int kTierIds[3] = { 1531, 1532, 1533 };
         static const char* const kTierFallbacks[3] = { "Standard", "Large", "Extra Large" };
         int curTier = std::clamp(settings.handheld.dialog_font_tier, 0, 2);
@@ -575,11 +591,11 @@ namespace {
 
         SDL_Texture* texture = muiIndexedTexture("talk.head", head.data(), width, height, ++headVersion);
         MuiRect headRect = muiFitRect(rect, static_cast<float>(width), static_cast<float>(height));
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawCrtPanel(headRect, ui.pixelsPerDp, false);
             muiDrawTexture(texture, headRect.inset(ui.dp(2.0f)));
         } else {
-            muiFillRoundRect(headRect, ui.dp(6.0f), kBackground);
+            muiFillRoundRect(headRect, ui.dp(6.0f), muiSkinPalette().screenBg);
             muiDrawTexture(texture, headRect);
             muiStrokeRoundRect(headRect.inset(-ui.dp(1.0f)), ui.dp(6.0f), ui.dp(theme.borderWidth), theme.panelBorder);
         }
@@ -613,11 +629,12 @@ namespace {
         }
     }
 
-    void TalkScreen::buildReply(MuiContext& ui, const MuiRect& rect, bool tall)
+    void TalkScreen::buildReply(MuiContext& ui, const MuiRect& rect, bool tall, bool showHeaderControls)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
-        if (skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, false, false);
             muiSkinDrawCrtPanel(rect.inset(ui.dp(4.0f)), ui.pixelsPerDp, true);
         } else {
@@ -625,17 +642,18 @@ namespace {
         }
 
         float scale = dialogTextScaleFactor();
-        float size = ui.dp((tall ? 19.0f : 18.5f) * scale);
+        float minTextPx = muiMinCjkTextPx(ui, 13.5f);
+        float size = std::max(ui.dp((tall ? 19.0f : 18.5f) * scale), minTextPx);
         float lineHeight = std::max(muiLineHeight(size), size * 1.42f);
         MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(12.0f)) : rect.inset(ui.dp(14.0f), ui.dp(10.0f));
 
         // Speaker name + compact voice replay & quick font tier controls in tall mode
-        // (wide mode shows them in the left console).
+        // (or compact party-speaker mode where left console keeps 2 buttons/row).
         bool showTallFont = settings.handheld.dialog_quick_bar;
-        bool showTallReplay = canReplayDialogVoice();
-        if (tall && (gGameDialogSpeaker != nullptr || showTallFont || showTallReplay)) {
+        bool showTallReplay = tall && canReplayDialogVoice();
+        if (showHeaderControls && (gGameDialogSpeaker != nullptr || showTallFont || showTallReplay)) {
             float nameSize = ui.dp(16.0f);
-            float headerH = std::max(muiLineHeight(nameSize), ui.dp(28.0f));
+            float headerH = std::max(muiLineHeight(nameSize), tall ? ui.dp(28.0f) : muiMinTouchPx(ui, 36.0f));
             float ctrlGap = ui.dp(6.0f);
             float rightX = content.right();
 
@@ -645,7 +663,7 @@ namespace {
                 int curTier = std::clamp(settings.handheld.dialog_font_tier, 0, 2);
                 std::u32string fontLabel = partyText(1557, "Font") + U": " + partyText(kTierIds[curTier], kTierFallbacks[curTier]);
                 float chipSize = ui.dp(11.5f);
-                float chipW = std::min(content.w * 0.34f, muiTextWidth(fontLabel, chipSize) + ui.dp(16.0f));
+                float chipW = std::min(content.w * (tall ? 0.34f : 0.45f), muiTextWidth(fontLabel, chipSize) + ui.dp(16.0f));
                 MuiRect fontRect = { rightX - chipW, content.y, chipW, headerH };
                 if (ui.button("talk.tall.font", fontRect, fontLabel, curTier > 0 ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
                     muiSkinPlayButtonSound(false);
@@ -670,9 +688,9 @@ namespace {
             if (gGameDialogSpeaker != nullptr && rightX > content.x + ui.dp(24.0f)) {
                 std::u32string speaker = muiDecodeGameText(objectGetName(gGameDialogSpeaker));
                 MuiRect nameRect = { content.x, content.y, rightX - content.x, headerH };
-                float fitName = muiFitTextSize(speaker, nameRect.w, nameSize, ui.dp(11.0f));
+                float fitName = muiFitTextSize(speaker, nameRect.w, nameSize, muiMinCjkTextPx(ui, 11.0f));
                 muiPushClip(nameRect);
-                muiDrawTextAligned(speaker, nameRect, fitName, skin ? kSkinAmber : theme.accent, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(speaker, nameRect, fitName, retro ? pal.warningAccent : theme.accent, MuiAlign::Start, MuiAlign::Center);
                 muiPopClip();
             }
 
@@ -700,7 +718,7 @@ namespace {
         }
         lastReplyStickMs = ui.now;
 
-        MuiColor textColor = skin ? kSkinCrtGreen : theme.text;
+        MuiColor textColor = retro ? pal.phosphorPrimary : theme.text;
         muiPushClip(content);
         float y = content.y - offset;
         for (const std::u32string& line : lines) {
@@ -715,28 +733,29 @@ namespace {
     void TalkScreen::buildOptions(MuiContext& ui, const MuiRect& area, bool tall)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
 
         MuiRect panelRect = area;
-        if (skin) {
+        if (retro) {
             muiSkinDrawMetalPanel(panelRect, ui.pixelsPerDp, false, false);
             muiSkinDrawCrtPanel(panelRect.inset(ui.dp(4.0f)), ui.pixelsPerDp, true);
         } else {
             ui.panel(panelRect);
         }
 
-        MuiRect rect = panelRect.inset(ui.dp(skin ? 10.0f : 8.0f));
+        MuiRect rect = panelRect.inset(ui.dp(retro ? 10.0f : 8.0f));
         if (tall) {
             rect.w -= ui.dp(8.0f);
         }
 
         float scale = dialogTextScaleFactor();
-        float size = ui.dp((tall ? 17.5f : 17.0f) * scale);
+        float size = std::max(ui.dp((tall ? 17.5f : 17.0f) * scale), muiMinCjkTextPx(ui, 13.5f));
         float dotAreaW = ui.dp(42.0f);
         float paddingX = ui.dp(10.0f);
         float paddingY = ui.dp(tall ? 11.0f : 9.0f);
         float gap = ui.dp(tall ? 7.0f : 6.0f);
-        float minHeight = ui.dp(tall ? 50.0f : 44.0f);
+        float minHeight = muiMinTouchPx(ui, tall ? 50.0f : 44.0f);
         float radius = ui.dp(4.0f);
         float lineHeight = std::max(muiLineHeight(size), size * 1.40f);
         float textWidth = std::max(rect.w - dotAreaW - paddingX * 2.0f, ui.dp(60.0f));
@@ -783,9 +802,9 @@ namespace {
 
             bool visited = settings.handheld.visited_dialog_dim && visitedOptionHashes.count(hashes[index]) > 0;
 
-            if (skin) {
-                MuiColor rowFill = pressed ? muiRgb(0x163218, 220) : (focused ? muiRgb(0x102814, 210) : muiRgb(0x09170B, 175));
-                MuiColor rowBorder = pressed || focused ? kSkinFocusGold : muiRgb(0x1E4B22, 165);
+            if (retro) {
+                MuiColor rowFill = pressed ? pal.phosphorDim.withAlpha(110) : (focused ? pal.focusWash : pal.crtBg.withAlpha(190));
+                MuiColor rowBorder = pressed || focused ? pal.focusBracket : pal.bezelInner;
                 muiFillRoundRect(optionRect, radius, rowFill);
                 muiStrokeRoundRect(optionRect, radius, ui.dp(pressed || focused ? 1.5f : 1.0f), rowBorder);
             } else {
@@ -797,19 +816,19 @@ namespace {
             float dotR = ui.dp(4.0f);
             float dotX = optionRect.x + ui.dp(12.0f);
             float firstLineCenterY = optionRect.y + (optionRect.h - texts[index].size() * lineHeight) / 2.0f + lineHeight * 0.5f;
-            MuiColor dotColor = visited ? muiRgb(0x5E1915) : (pressed || focused ? muiRgb(0xFF7B70) : kSkinLedRed);
-            muiFillCircle(dotX, firstLineCenterY, dotR * 1.2f, kSkinSteelDark);
+            MuiColor dotColor = visited ? pal.dangerFill : (pressed || focused ? pal.dangerFg : pal.dangerBorder);
+            muiFillCircle(dotX, firstLineCenterY, dotR * 1.2f, pal.bezelInner);
             muiFillCircle(dotX, firstLineCenterY, dotR, dotColor);
 
             std::u32string numLabel = index < 9
                 ? U"[" + muiDecodeUtf8(std::to_string(index + 1).c_str()) + U"]"
                 : U"•";
-            MuiColor numColor = visited ? kSkinCrtGreenDim : (pressed || focused ? kSkinAmber : kSkinCrtGreenBright);
+            MuiColor numColor = visited ? pal.phosphorDim : (pressed || focused ? pal.warningAccent : pal.phosphorBright);
             muiDrawTextAligned(numLabel, { dotX + dotR + ui.dp(4.0f), firstLineCenterY - lineHeight * 0.5f, ui.dp(26.0f), lineHeight }, ui.dp(13.0f), numColor, MuiAlign::Start, MuiAlign::Center);
 
-            MuiColor color = skin ? kSkinCrtGreen : theme.text;
+            MuiColor color = retro ? pal.phosphorPrimary : theme.text;
             if (visited) {
-                color = kSkinCrtGreenDim;
+                color = pal.phosphorDim;
             } else {
                 switch (gameDialogGetOptionReaction(index)) {
                 case 0:
@@ -819,8 +838,8 @@ namespace {
                     color = kReactionBad;
                     break;
                 default:
-                    if (skin && (pressed || focused)) {
-                        color = kSkinCrtGreenBright;
+                    if (retro && (pressed || focused)) {
+                        color = pal.phosphorBright;
                     }
                     break;
                 }
@@ -853,17 +872,17 @@ namespace {
     // details (beside each other where rows don't fit, 7" tablets); phones:
     // the stats in a column at the left of the line, the hands over each
     // other at its right.
-    void TalkScreen::buildPartyMember(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall)
+    void TalkScreen::buildPartyMember(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall, bool compact)
     {
         const MuiTheme& theme = muiTheme();
         ui.panel(rect);
-        MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(12.0f)) : rect.inset(ui.dp(10.0f), ui.dp(8.0f));
+        MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(12.0f)) : rect.inset(ui.dp(compact ? 8.0f : 10.0f), ui.dp(compact ? 6.0f : 8.0f));
         std::vector<PartyStat> stats = partyStats(view);
 
         float nameSize = ui.dp(tall ? 16.0f : 14.0f);
         float nameHeight = std::max(muiLineHeight(nameSize), ui.dp(tall ? 24.0f : 18.0f));
         std::u32string name = muiDecodeGameText(objectGetName(gGameDialogSpeaker));
-        float lineGap = ui.dp(10.0f);
+        float lineGap = ui.dp(compact ? 6.0f : 10.0f);
         float line = ui.dp(1.0f);
 
         MuiRect weapon;
@@ -902,6 +921,23 @@ namespace {
                 weapon = { hands.x, hands.y, half, hands.h };
                 armor = { hands.x + half + halfGap, hands.y, hands.right() - hands.x - half - halfGap, hands.h };
             }
+        } else if (compact) {
+            // Compact 4:3/3:2 mode: stack stats above weapon & armor across full left column width
+            // instead of splitting into two 71dp horizontal strips.
+            muiDrawTextAligned(name, { content.x, content.y, content.w, nameHeight }, muiFitTextSize(name, content.w, nameSize, muiMinCjkTextPx(ui, 10.5f)), theme.accent, MuiAlign::Start, MuiAlign::Center);
+            float y = content.y + nameHeight + ui.dp(2.0f);
+            float availH = std::max(content.bottom() - y, ui.dp(40.0f));
+            float statsH = std::floor((availH - lineGap * 2.0f - line) * 0.44f);
+            float rowHeight = std::clamp(statsH / std::max<size_t>(stats.size(), 1), ui.dp(16.0f), ui.dp(22.0f));
+            buildPartyStats(ui, { content.x, y, content.w, statsH }, stats, 1, rowHeight);
+
+            float lineY = y + statsH + lineGap;
+            muiFillRect({ content.x, lineY, content.w, line }, theme.panelBorder);
+            float handTop = lineY + line + lineGap;
+            float handGap = ui.dp(4.0f);
+            float handHeight = std::max((content.bottom() - handTop - handGap) / 2.0f, ui.dp(36.0f));
+            weapon = { content.x, handTop, content.w, handHeight };
+            armor = { content.x, handTop + handHeight + handGap, content.w, std::max(content.bottom() - (handTop + handHeight + handGap), ui.dp(36.0f)) };
         } else {
             float statsWidth = std::floor((content.w - lineGap * 2.0f - line) / 2.0f);
             muiDrawTextAligned(name, { content.x, content.y, statsWidth, nameHeight }, muiFitTextSize(name, statsWidth, nameSize, ui.dp(10.0f)), theme.accent, MuiAlign::Start, MuiAlign::Center);
@@ -946,7 +982,7 @@ namespace {
         int rows = (static_cast<int>(stats.size()) + columns - 1) / columns;
         float labelSize = std::min(ui.dp(columns > 1 ? 14.0f : 15.0f), rowHeight * (columns > 1 ? 0.6f : 0.74f));
         float valueSize = columns > 1 ? std::min(ui.dp(15.0f), labelSize + ui.dp(1.0f)) : labelSize;
-        float columnGap = ui.dp(28.0f);
+        float columnGap = columns > 1 ? std::min(ui.dp(28.0f), rect.w * 0.08f) : 0.0f;
         float columnWidth = (rect.w - columnGap * (columns - 1)) / columns;
 
         float offset = ui.scroll("talk.party.stats", rect, rows * rowHeight);
@@ -1249,20 +1285,21 @@ namespace {
     void TalkScreen::buildReview(MuiContext& ui, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
-        if (skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, false, true, partyText(kTextDialogHistory, "Dialog History"));
         } else {
             ui.panel(rect);
         }
 
-        float topInset = skin ? ui.dp(28.0f) : ui.dp(10.0f);
+        float topInset = retro ? ui.dp(28.0f) : ui.dp(10.0f);
         MuiRect crtRect = { rect.x + ui.dp(6.0f), rect.y + topInset, rect.w - ui.dp(12.0f), std::max(rect.h - topInset - ui.dp(6.0f), ui.dp(20.0f)) };
-        if (skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(crtRect, ui.pixelsPerDp, true);
         }
 
-        float size = ui.dp(16.0f * dialogTextScaleFactor());
+        float size = std::max(ui.dp(16.0f * dialogTextScaleFactor()), muiMinCjkTextPx(ui, 13.0f));
         float lineHeight = std::max(muiLineHeight(size), size * 1.35f);
         float paragraphGap = ui.dp(8.0f);
         MuiRect content = crtRect.inset(ui.dp(12.0f), ui.dp(10.0f));
@@ -1285,21 +1322,21 @@ namespace {
 
             bool first = true;
             for (const std::u32string& text : muiWrapText(speaker + U": " + muiDecodeGameText(reply), content.w, size)) {
-                lines.push_back({ text, skin ? kSkinCrtGreen : theme.text, first && !lines.empty() ? paragraphGap : 0.0f });
+                lines.push_back({ text, retro ? pal.phosphorPrimary : theme.text, first && !lines.empty() ? paragraphGap : 0.0f });
                 first = false;
             }
 
             if (option != nullptr) {
                 first = true;
                 for (const std::u32string& text : muiWrapText(dude + U": " + muiDecodeGameText(option), content.w, size)) {
-                    lines.push_back({ text, skin ? kSkinAmber : theme.accent, first ? paragraphGap / 2.0f : 0.0f });
+                    lines.push_back({ text, retro ? pal.warningAccent : theme.accent, first ? paragraphGap / 2.0f : 0.0f });
                     first = false;
                 }
             }
         }
 
         if (lines.empty()) {
-            muiDrawTextAligned(partyText(kTextNoHistory, "No history yet"), content, size, skin ? kSkinCrtGreenDim : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(partyText(kTextNoHistory, "No history yet"), content, size, retro ? pal.phosphorDim : theme.textDim, MuiAlign::Center, MuiAlign::Center);
             reviewScrollToEnd = false;
             return;
         }
@@ -1333,7 +1370,12 @@ namespace {
 void muiDialogLayout(MuiContext& ui, MuiRect* content, MuiRect* tabs)
 {
     MuiRect safe = ui.safeRect().inset(ui.dp(screen_plan::kScreenMarginDp));
-    float width = ui.dp(kTabColumnWidthDp);
+    MuiScreenPlan plan = muiCurrentScreenPlan();
+    float baseSafeWidthDp = ui.safeRect().w / std::max(ui.basePixelsPerDp, 0.25f);
+    float tabWidthDp = (plan.compact && baseSafeWidthDp < 480.0f)
+        ? screen_plan::kCompactTabColumnWidthDp
+        : kTabColumnWidthDp;
+    float width = ui.dp(tabWidthDp);
     *tabs = { safe.right() - width, safe.y, width, safe.h };
     *content = { safe.x, safe.y, tabs->x - ui.dp(screen_plan::kScreenTabsGapDp) - safe.x, safe.h };
 }
@@ -1381,11 +1423,29 @@ bool muiIsTallContent(MuiContext& ui)
     return muiCurrentScreenPlan().tablet;
 }
 
+bool muiIsCompactContent(MuiContext& ui)
+{
+    return muiCurrentScreenPlan().compact;
+}
+
+float muiMinTouchPx(const MuiContext& ui, float wantedDp)
+{
+    float density = std::max(hudGetScreenDensity(), 0.25f);
+    return std::max(ui.dp(wantedDp), std::ceil(wantedDp * density));
+}
+
+float muiMinCjkTextPx(const MuiContext& ui, float wantedDp)
+{
+    float density = std::max(hudGetScreenDensity(), 0.25f);
+    return std::max(ui.dp(wantedDp), wantedDp * density);
+}
+
 MuiScreenFrame muiScreenFrame(MuiContext& ui, MuiColor background, bool overTitle)
 {
     MuiScreenFrame frame = muiScreenFrameLayout(ui);
+    const MuiThemePalette& pal = muiSkinPalette();
     if (!frame.windowed) {
-        muiFillRect(ui.screenRect(), background);
+        muiFillRect(ui.screenRect(), muiSkinIsRetroTheme() ? pal.screenBg : background);
         return frame;
     }
 
@@ -1410,7 +1470,7 @@ MuiScreenFrame muiScreenFrame(MuiContext& ui, MuiColor background, bool overTitl
     }
     ui.dim(!gWindowContinued);
     const MuiTheme& theme = muiTheme();
-    if (settings.handheld.industrial_skin) {
+    if (muiSkinIsRetroTheme()) {
         muiSkinDrawMetalPanel(frame.window, ui.pixelsPerDp, true, false);
     } else {
         MuiColor fill = background.withAlpha(kWindowAlpha);
@@ -1434,15 +1494,26 @@ MuiRect muiTabsBeside(MuiContext& ui, const MuiRect& rect)
 
 int muiDialogTabs(MuiContext& ui, const MuiRect& column, MuiDialogTab active, bool barterAvailable, bool partyAvailable)
 {
-    float size = column.w;
+    int count = (active == MuiDialogTab::Barter ? 1 : 0) + 2 + (barterAvailable ? 1 : 0) + (partyAvailable ? 1 : 0);
+    float minSz = muiMinTouchPx(ui, 36.0f);
+    float size = std::min(column.w, column.h);
     float gap = ui.dp(8.0f);
+    if (count > 1 && count * size + (count - 1) * gap > column.h) {
+        gap = std::clamp((column.h - count * size) / (count - 1), ui.dp(2.0f), ui.dp(8.0f));
+        if (count * size + (count - 1) * gap > column.h) {
+            float maxFit = std::max(ui.dp(24.0f), std::floor((column.h - (count - 1) * gap) / count));
+            size = std::min(size, std::max(std::min(minSz, maxFit), maxFit));
+        }
+    }
+    float colX = column.x + (column.w - size) * 0.5f;
     float y = column.y;
     int result = -1;
 
     if (active == MuiDialogTab::Barter) {
-        MuiRect backRect = { column.x, y, size, size };
+        MuiRect backRect = { colX, y, size, size };
         y += size + gap;
         const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
         bool pressed = false;
         bool tapped = ui.touchable("dialog.tab.back", backRect, &pressed);
         bool focused = ui.isFocused("dialog.tab.back");
@@ -1450,9 +1521,9 @@ int muiDialogTabs(MuiContext& ui, const MuiRect& column, MuiDialogTab active, bo
         MuiRect lblRect = { backRect.x + ui.dp(3.0f), backRect.y + backRect.h * 0.58f, backRect.w - ui.dp(6.0f), backRect.h * 0.36f };
         float fit = muiFitTextSize(label, lblRect.w, ui.dp(10.0f), ui.dp(7.5f));
 
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawIndustrialButton(backRect, ui.pixelsPerDp, U"", 0.0f, MuiButtonStyle::AccentBorder, pressed, focused);
-            MuiColor fg = pressed ? kSkinCrtGreenBright : kSkinCrtGreen;
+            MuiColor fg = pressed ? pal.phosphorBright : pal.phosphorPrimary;
             muiDrawIcon(MuiIcon::Back, backRect.centerX(), backRect.y + backRect.h * 0.38f, backRect.w * 0.36f, fg);
             muiDrawTextAligned(label, lblRect, fit, fg, MuiAlign::Center, MuiAlign::Center);
             if (focused) {
@@ -1490,7 +1561,7 @@ int muiDialogTabs(MuiContext& ui, const MuiRect& column, MuiDialogTab active, bo
             continue;
         }
 
-        MuiRect rect = { column.x, y, size, size };
+        MuiRect rect = { colX, y, size, size };
         y += size + gap;
 
         if (muiTabButton(ui, tab.id, rect, tab.icon, tab.tab == active)) {
@@ -1557,9 +1628,19 @@ MuiGameScreenTab muiGameScreenTabs(MuiContext& ui, const MuiRect& column, const 
         { MuiGameScreenTab::Map, "map", MuiIcon::Map },
     };
 
-    float size = column.w;
+    int count = screens ? 5 : 1;
+    float minSz = muiMinTouchPx(ui, 36.0f);
+    float size = std::min(column.w, column.h);
     float gap = ui.dp(8.0f);
-    MuiRect rect = { column.x, column.y, size, size };
+    if (count > 1 && count * size + (count - 1) * gap > column.h) {
+        gap = std::clamp((column.h - count * size) / (count - 1), ui.dp(2.0f), ui.dp(8.0f));
+        if (count * size + (count - 1) * gap > column.h) {
+            float maxFit = std::max(ui.dp(24.0f), std::floor((column.h - (count - 1) * gap) / count));
+            size = std::min(size, std::max(std::min(minSz, maxFit), maxFit));
+        }
+    }
+    float colX = column.x + (column.w - size) * 0.5f;
+    MuiRect rect = { colX, column.y, size, size };
     MuiGameScreenTab result = MuiGameScreenTab::None;
 
     for (const Tab& tab : tabs) {
@@ -1675,13 +1756,14 @@ void muiDrawUnavailableOverlay(MuiContext& ui, const MuiRect& button, float radi
 bool muiTabButton(MuiContext& ui, const std::string& id, const MuiRect& rect, MuiIcon icon, bool active, bool sound)
 {
     const MuiTheme& theme = muiTheme();
+    const MuiThemePalette& pal = muiSkinPalette();
 
     bool pressed;
     bool tapped = ui.touchable(id, rect, &pressed);
     bool focused = ui.isFocused(id);
-    if (settings.handheld.industrial_skin) {
+    if (muiSkinIsRetroTheme()) {
         muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, U"", 0.0f, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, pressed, focused);
-        MuiColor iconColor = active && !pressed ? kSkinAmber : (pressed ? kSkinCrtGreenBright : kSkinCrtGreen);
+        MuiColor iconColor = active && !pressed ? pal.selectedFg : (pressed ? pal.phosphorBright : pal.phosphorPrimary);
         muiDrawIcon(icon, rect.centerX(), rect.centerY(), rect.w * 0.46f, iconColor);
         if (focused) {
             ui.drawFocusBrackets(rect);

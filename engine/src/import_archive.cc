@@ -341,31 +341,61 @@ namespace {
         *directoryOffset = le32(record + 16);
 
         // Zip64: its end record, found through the locator before this one.
-        if (*count == 0xFFFF || *directorySize == 0xFFFFFFFF || *directoryOffset == 0xFFFFFFFF) {
-            uint8_t locator[20];
-            if (recordOffset < 20 || !readAt(_fd, recordOffset - 20, locator, sizeof(locator)) || le32(locator) != 0x07064B50) {
-                return fail(ImportArchiveError::kCorrupt, "zip64 end locator missing");
-            }
-            if (le32(locator + 16) > 1) {
+        // Note: 2-4 GiB archives produced by Python zipfile / 7z also write a
+        // Zip64 EOCD + Locator before the 32-bit EOCD even when 32-bit fields
+        // have not overflowed to 0xFFFF / 0xFFFFFFFF; check the locator in
+        // both cases so recordOffset points to the Zip64 EOCD end boundary.
+        bool needsZip64 = (*count == 0xFFFF || *directorySize == 0xFFFFFFFF || *directoryOffset == 0xFFFFFFFF);
+        uint8_t locator[20];
+        bool hasLocator = recordOffset >= 20
+            && readAt(_fd, recordOffset - 20, locator, sizeof(locator))
+            && le32(locator) == 0x07064B50;
+        if (needsZip64 && !hasLocator) {
+            return fail(ImportArchiveError::kCorrupt, "zip64 end locator missing");
+        }
+        if (hasLocator) {
+            uint32_t totalDisks = le32(locator + 16);
+            if (needsZip64 && totalDisks > 1) {
                 return fail(ImportArchiveError::kMultiVolume, "zip64 archive of several disks");
             }
+            uint64_t locatorOffset = recordOffset - 20;
             uint64_t zip64Offset = le64(locator + 8);
             uint8_t zip64[56];
+            uint64_t zip64RecordOffset = 0;
+            auto tryZip64At = [&](uint64_t candidateOffset) -> bool {
+                if (locatorOffset < sizeof(zip64) || candidateOffset > locatorOffset - sizeof(zip64)) {
+                    return false;
+                }
+                if (!readAt(_fd, candidateOffset, zip64, sizeof(zip64)) || le32(zip64) != 0x06064B50) {
+                    return false;
+                }
+                uint64_t zip64RecordSize = le64(zip64 + 4);
+                uint64_t maxRecordBytes = locatorOffset - candidateOffset;
+                if (zip64RecordSize < 44 || zip64RecordSize > maxRecordBytes - 12) {
+                    return false;
+                }
+                zip64RecordOffset = candidateOffset;
+                return true;
+            };
             // After a program before the archive the offset is off by its
             // size: the record is right before the locator.
-            if (!readAt(_fd, zip64Offset, zip64, sizeof(zip64)) || le32(zip64) != 0x06064B50) {
-                if (recordOffset < 20 + 56 || !readAt(_fd, recordOffset - 20 - 56, zip64, sizeof(zip64)) || le32(zip64) != 0x06064B50) {
+            bool foundZip64 = tryZip64At(zip64Offset)
+                || (locatorOffset >= sizeof(zip64) && tryZip64At(locatorOffset - sizeof(zip64)));
+            if (!foundZip64) {
+                if (needsZip64) {
                     return fail(ImportArchiveError::kCorrupt, "zip64 end record missing");
                 }
-                recordOffset = recordOffset - 20 - 56;
             } else {
-                recordOffset = zip64Offset;
+                if (totalDisks > 1) {
+                    return fail(ImportArchiveError::kMultiVolume, "zip64 archive of several disks");
+                }
+                recordOffset = zip64RecordOffset;
+                disk = static_cast<uint16_t>(std::min<uint32_t>(le32(zip64 + 16), 0xFFFF));
+                directoryDisk = static_cast<uint16_t>(std::min<uint32_t>(le32(zip64 + 20), 0xFFFF));
+                *count = le64(zip64 + 32);
+                *directorySize = le64(zip64 + 40);
+                *directoryOffset = le64(zip64 + 48);
             }
-            disk = static_cast<uint16_t>(std::min<uint32_t>(le32(zip64 + 16), 0xFFFF));
-            directoryDisk = static_cast<uint16_t>(std::min<uint32_t>(le32(zip64 + 20), 0xFFFF));
-            *count = le64(zip64 + 32);
-            *directorySize = le64(zip64 + 40);
-            *directoryOffset = le64(zip64 + 48);
         }
 
         if (disk != 0 || directoryDisk != 0) {

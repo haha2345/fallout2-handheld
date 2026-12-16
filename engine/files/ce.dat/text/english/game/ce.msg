@@ -767,3 +767,67 @@
 {1672}{}{Switch Mode}
 {1673}{}{Preset Applied}
 {1674}{}{Party (%d)}
+{1675}{}{UI Visual Theme}
+{1676}{}{Classic}
+{1677}{}{1998 Industrial}
+{1678}{}{Pip-Boy CRT}
+{1679}{}{Applies live across HUD, radial wheel, and all menus}
+{1680}{}{UI Scale Preset}
+{1681}{}{Compact (85%)}
+{1682}{}{Standard (100%)}
+{1683}{}{Large (115%)}
+{1684}{}{Balances density and touch size for 3.5"-4.5" screens}
+{1685}{}{Gear}
+{1686}{}{Info}
+{1687}{}{Bag}
+{1688}{}{Trader}
+{1689}{}{Details}
+{1690}{}{Overwrite save}
+{1691}{}{Move & Save}
+{1692}{}{Overwrite this save?}
+{1693}{}{The existing save will be permanently replaced.}
+{1694}{}{Existing save}
+{1695}{}{New save (current)}
+{1696}{}{Confirm overwrite}
+{1697}{}{Manual slots full - overwrite a manual save or delete one}
+{1698}{}{Replaces quick save and moves it to a permanent slot}
+{1699}{}{Now (ready to write)}
+{1700}{}{Lv.%d}
+{1701}{}{-> New Manual Slot}
+{1702}{}{Corrupt or unsupported save (will be cleared)}
+{1710}{}{Enable Built-in Cheats}
+{1711}{}{Off by default for purists; opens inside Control Center only}
+{1712}{}{Built-in Cheats}
+{1713}{}{Open Built-in Cheats}
+{1714}{}{Available in-game only}
+{1715}{}{Combat}
+{1716}{}{Stats}
+{1717}{}{Supply}
+{1718}{}{Sustain}
+{1719}{}{Full Heal & Uncripple}
+{1720}{}{Restore HP to max and heal crippled limbs}
+{1721}{}{Cure Poison & Radiation}
+{1722}{}{Clear poison, radiation, and radiation debuffs}
+{1723}{}{+1,000 Caps}
+{1724}{}{+10,000 Caps}
+{1725}{}{+5,000 XP}
+{1726}{}{+10 Skill Points}
+{1727}{}{Medical Supply Pack}
+{1728}{}{Stimpaks, RadAway, Rad-X, Antidote & Trauma Kits}
+{1729}{}{Explorer Tech Pack}
+{1730}{}{Stealth Boy, Motion Sensor, Shades & Energy Cells}
+{1731}{}{Endgame Power Pack}
+{1732}{}{Advanced Power Armor, Solar Scorcher & Mega Power Fist}
+{1733}{}{Infinite Carry Weight}
+{1734}{}{No encumbrance penalty; config-only (SAVE.DAT stays vanilla)}
+{1735}{}{Infinite Combat AP}
+{1736}{}{Refills AP during player turn (auto-paused during Auto-Combat)}
+{1737}{}{God Mode (No Damage)}
+{1738}{}{Blocks player HP loss, cripple, and lethal hits at runtime}
+{1739}{}{Always Hit (95% VATS)}
+{1740}{}{Forces 95% hit chance against hostile targets}
+{1741}{}{Reset All Sustain Toggles}
+{1742}{}{All sustain toggles disabled}
+{1743}{}{Close dialog, barter, loot, or inventory before editing}
+{1744}{}{Cheat applied}
+{1745}{}{Failed to add item pack (missing proto or world not ready)}

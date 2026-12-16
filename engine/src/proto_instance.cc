@@ -10,6 +10,7 @@
 #include "animation.h"
 #include "animation_defs.h"
 #include "art.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat.h"
 #include "critter.h"
@@ -1531,6 +1532,7 @@ int checkSceneryUseActionPointCost(Object* obj, Object* target)
 
         if (obj == gDude) {
             interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+            cheatRestoreDudeApIfEnabled();
         }
 
         return 0;

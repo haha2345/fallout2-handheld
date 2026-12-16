@@ -70,6 +70,14 @@
     <string name="saves_exported">Готово, экспортировано сохранений: %d.</string>
     <string name="import_removed_from">Удалятся из: %s</string>
     <string name="import_back_to_game">Вернуться в игру</string>
+    <string name="import_done_title">Импорт завершён</string>
+    <string name="import_done_summary">Игра готова к запуску (установлено %1$s).\nРасположение: %2$s</string>
+    <string name="import_done_delete_archive">Можно освободить место: архив «%1$s»%2$s уже полностью распакован в приложение. Исходный файл (.zip/.7z/.rar) в «Загрузках» можно спокойно удалить.</string>
+    <string name="import_done_folder_note">Исходная папка «%s» скопирована в приложение и больше не нужна для запуска игры.</string>
+    <string name="import_done_folder_fallback">выбранная папка</string>
+    <string name="import_done_keep_app">Важно: НЕ удаляйте приложение Fallout 2 Handheld — распакованные файлы игры и сохранения хранятся внутри него и пропадут при удалении.</string>
+    <string name="import_done_play">Запустить игру</string>
+    <string name="import_done_games_list">Список игр</string>
     <!-- Список игр (GamesActivity). -->
     <string name="games_add">Добавить игру</string>
     <string name="games_delete">Удалить</string>

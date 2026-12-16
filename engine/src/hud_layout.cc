@@ -80,12 +80,46 @@ float hudGetScreenDensity()
     }
 
 #ifdef __ANDROID__
-    // Android reports `DisplayMetrics.densityDpi` here, dp = densityDpi / 160.
-    float ddpi = 0.0f;
-    if (SDL_GetDisplayDPI(0, &ddpi, nullptr, nullptr) == 0 && ddpi > 0.0f) {
-        return ddpi / 160.0f;
+    float density = 0.0f;
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (env != nullptr && activity != nullptr) {
+        jclass activityClass = env->GetObjectClass(activity);
+        if (activityClass != nullptr) {
+            jmethodID method = env->GetStaticMethodID(activityClass, "getDisplayDensity", "()F");
+            if (method != nullptr) {
+                jfloat val = env->CallStaticFloatMethod(activityClass, method);
+                if (!env->ExceptionCheck() && val > 0.0f) {
+                    density = static_cast<float>(val);
+                }
+            }
+            env->DeleteLocalRef(activityClass);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(activity);
+    } else if (activity != nullptr && env != nullptr) {
+        env->DeleteLocalRef(activity);
     }
-    return 2.0f;
+
+    if (density <= 0.0f) {
+        // Fallback: Android reports `DisplayMetrics.densityDpi` here, dp = densityDpi / 160.
+        float ddpi = 0.0f;
+        if (SDL_GetDisplayDPI(0, &ddpi, nullptr, nullptr) == 0 && ddpi > 0.0f) {
+            density = ddpi / 160.0f;
+        } else {
+            density = 2.0f;
+        }
+    }
+
+    int outW = 0;
+    int outH = 0;
+    if (gSdlRenderer != nullptr && SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH) == 0 && outW > 0 && outH > 0) {
+        int shortPx = std::min(outW, outH);
+        density = std::min(density, std::max(1.0f, static_cast<float>(shortPx) / 320.0f));
+    }
+    return density;
 #elif defined(__EMSCRIPTEN__)
     return webScreenDensity();
 #else

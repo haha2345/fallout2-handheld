@@ -9,11 +9,13 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.format.Formatter;
 import android.util.Log;
+import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.File;
@@ -50,6 +52,10 @@ public class ImportActivity extends Activity {
     private TextView title;
     private TextView message;
     private TextView details;
+    private ScrollView scroll;
+    private View outer;
+    private View panel;
+    private View buttons;
     private ImportProgressView progress;
     private TextView progressText;
     private Button primary;
@@ -81,6 +87,10 @@ public class ImportActivity extends Activity {
     private boolean picking;
     // The chosen folder's or archive's name: the new game's name.
     private volatile String sourceName;
+    // Source metadata kept for the post-import completion notice.
+    private volatile boolean importedFromArchive;
+    private volatile String importedSourceFileName;
+    private volatile long importedArchiveBytes = -1L;
     // After an export: what was being done (replacing all saves), else back
     // to the game.
     private Runnable afterExport;
@@ -105,8 +115,11 @@ public class ImportActivity extends Activity {
             throw new IllegalStateException("games' folders: " + e.getMessage(), e);
         }
         setContentView(R.layout.activity_import);
-        SafeArea.apply(getWindow(), findViewById(R.id.import_root), false, null);
-
+        View root = findViewById(R.id.import_root);
+        outer = findViewById(R.id.import_outer);
+        panel = findViewById(R.id.import_panel);
+        scroll = findViewById(R.id.import_scroll);
+        buttons = findViewById(R.id.import_buttons);
         title = findViewById(R.id.import_title);
         message = findViewById(R.id.import_message);
         details = findViewById(R.id.import_details);
@@ -115,6 +128,13 @@ public class ImportActivity extends Activity {
         primary = findViewById(R.id.import_primary);
         secondary = findViewById(R.id.import_secondary);
         backToGame = findViewById(R.id.import_back);
+        SafeArea.apply(getWindow(), root, false, () -> adaptPanelForViewport(root));
+        adaptPanelForViewport(root);
+        root.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                v.post(() -> adaptPanelForViewport(root));
+            }
+        });
         backToGame.setOnClickListener(v -> {
             closeOpenSource();
             startGame();
@@ -170,6 +190,7 @@ public class ImportActivity extends Activity {
         LinearLayout.LayoutParams params = (LinearLayout.LayoutParams) secondary.getLayoutParams();
         params.setMarginEnd(primaryText != null ? Math.round(10 * getResources().getDisplayMetrics().density) : 0);
         secondary.setLayoutParams(params);
+        adaptPanelForViewport(findViewById(R.id.import_root));
     }
 
     private void showWelcome() {
@@ -240,8 +261,12 @@ public class ImportActivity extends Activity {
         progress.setIndeterminate(true);
 
         new Thread(() -> {
-            String name = folder ? null : displayName(uri);
-            sourceName = folder ? treeName(uri) : withoutExtension(name);
+            String name = folder ? treeName(uri) : displayName(uri);
+            long archiveBytes = folder ? -1L : displaySize(uri);
+            importedFromArchive = !folder;
+            importedSourceFileName = name;
+            importedArchiveBytes = archiveBytes;
+            sourceName = folder ? name : withoutExtension(name);
             long[] lastUpdate = { 0 };
             GameImport.Source source = null;
             GameImport.Found found;
@@ -508,11 +533,141 @@ public class ImportActivity extends Activity {
                 } catch (IOException e) {
                     Log.w(TAG, "game not listed", e);
                 }
-                postUi(this::playNow);
+                postUi(() -> showImportComplete(found, plan));
                 return;
             }
-            postUi(this::startGame);
+            postUi(() -> showImportComplete(found, plan));
         }).start();
+    }
+
+    private void showImportComplete(GameImport.Found found, GameFiles.Plan plan) {
+        busy = false;
+        progress.setIndeterminate(false);
+        onBack = this::startGame;
+
+        long installedBytes = plan != null && plan.bytesToWrite > 0 ? plan.bytesToWrite : (found != null ? found.size : 0L);
+        String location = shownPath(gameFolder());
+        String summary = getString(R.string.import_done_summary, size(installedBytes), location);
+        String sourceNote;
+        if (importedFromArchive) {
+            String archiveName = (importedSourceFileName != null && !importedSourceFileName.isEmpty())
+                ? importedSourceFileName
+                : ".zip / .7z / .rar";
+            String sizeSuffix = importedArchiveBytes > 0 ? " (" + size(importedArchiveBytes) + ")" : "";
+            sourceNote = getString(R.string.import_done_delete_archive, archiveName, sizeSuffix);
+        } else {
+            String folderLabel = (importedSourceFileName != null && !importedSourceFileName.isEmpty())
+                ? importedSourceFileName
+                : (found != null && !found.root.isEmpty() ? folderName(found.root) : getString(R.string.import_done_folder_fallback));
+            sourceNote = getString(R.string.import_done_folder_note, folderLabel);
+        }
+
+        show(summary + "\n\n" + sourceNote,
+            getString(R.string.import_done_keep_app),
+            getString(R.string.import_done_play), v -> {
+                if (fromList) {
+                    playNow();
+                } else {
+                    startGame();
+                }
+            },
+            fromList ? getString(R.string.import_done_games_list) : null,
+            fromList ? v -> startGame() : null);
+        title.setText(R.string.import_done_title);
+        adaptPanelForViewport(findViewById(R.id.import_root));
+    }
+
+    private void adaptPanelForViewport(View root) {
+        if (root == null || panel == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int availWidth = root.getWidth() > 0
+            ? root.getWidth() - root.getPaddingLeft() - root.getPaddingRight()
+            : getResources().getDisplayMetrics().widthPixels;
+        int availHeight = root.getHeight() > 0
+            ? root.getHeight() - root.getPaddingTop() - root.getPaddingBottom()
+            : getResources().getDisplayMetrics().heightPixels;
+
+        boolean compactHeight = availHeight < Math.round(440 * density);
+        int outerPad = Math.round((compactHeight ? 8 : 16) * density);
+        int panelPad = Math.round((compactHeight ? 12 : 20) * density);
+        int buttonGapTop = Math.round((compactHeight ? 8 : 20) * density);
+        int buttonHeight = Math.round((compactHeight ? 40 : 48) * density);
+
+        if (outer != null && (outer.getPaddingLeft() != outerPad || outer.getPaddingTop() != outerPad)) {
+            outer.setPadding(outerPad, outerPad, outerPad, outerPad);
+        }
+        if (panel.getPaddingLeft() != panelPad || panel.getPaddingTop() != panelPad) {
+            panel.setPadding(panelPad, panelPad, panelPad, panelPad);
+        }
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, compactHeight ? 18.0f : 22.0f);
+        message.setTextSize(TypedValue.COMPLEX_UNIT_SP, compactHeight ? 13.5f : 15.0f);
+        details.setTextSize(TypedValue.COMPLEX_UNIT_SP, compactHeight ? 12.5f : 14.0f);
+        if (buttons != null) {
+            LinearLayout.LayoutParams btnRowParams = (LinearLayout.LayoutParams) buttons.getLayoutParams();
+            if (btnRowParams.topMargin != buttonGapTop) {
+                btnRowParams.topMargin = buttonGapTop;
+                buttons.setLayoutParams(btnRowParams);
+            }
+        }
+        for (Button btn : new Button[] { primary, secondary }) {
+            if (btn != null && btn.getLayoutParams().height != buttonHeight) {
+                btn.getLayoutParams().height = buttonHeight;
+                btn.requestLayout();
+            }
+        }
+
+        int maxPanelW = Math.round(560 * density);
+        int targetWidth = Math.max(Math.round(240 * density), Math.min(maxPanelW, availWidth - outerPad * 2));
+        int maxPanelH = Math.max(1, availHeight - outerPad * 2);
+        int innerW = Math.max(1, targetWidth - panelPad * 2);
+
+        int chromeH = panelPad * 2;
+        int wSpec = View.MeasureSpec.makeMeasureSpec(innerW, View.MeasureSpec.EXACTLY);
+        int hSpec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
+        for (View child : new View[] { title, progress, progressText, buttons }) {
+            if (child != null && child.getVisibility() != View.GONE) {
+                child.measure(wSpec, hSpec);
+                ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) child.getLayoutParams();
+                chromeH += child.getMeasuredHeight() + lp.topMargin + lp.bottomMargin;
+            }
+        }
+
+        int scrollContentH = 0;
+        if (scroll != null && scroll.getChildCount() > 0) {
+            View scrollChild = scroll.getChildAt(0);
+            scrollChild.measure(wSpec, hSpec);
+            scrollContentH = scrollChild.getMeasuredHeight();
+        }
+
+        boolean needsScroll = chromeH + scrollContentH > maxPanelH;
+        int targetPanelH = needsScroll ? maxPanelH : ViewGroup.LayoutParams.WRAP_CONTENT;
+        int targetScrollH = needsScroll ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
+
+        ViewGroup.LayoutParams panelParams = panel.getLayoutParams();
+        if (panelParams != null && (panelParams.width != targetWidth || panelParams.height != targetPanelH)) {
+            panelParams.width = targetWidth;
+            panelParams.height = targetPanelH;
+            panel.setLayoutParams(panelParams);
+        }
+        if (scroll != null) {
+            LinearLayout.LayoutParams scrollParams = (LinearLayout.LayoutParams) scroll.getLayoutParams();
+            if (scrollParams.height != targetScrollH || scrollParams.weight != 1.0f) {
+                scrollParams.height = targetScrollH;
+                scrollParams.weight = 1.0f;
+                scroll.setLayoutParams(scrollParams);
+            }
+        }
+    }
+
+    private static String shownPath(File folder) {
+        if (folder == null) {
+            return "";
+        }
+        String path = folder.getPath();
+        int android = path.indexOf("/Android/");
+        return android != -1 ? path.substring(android + 1) : path;
     }
 
     // The list's game imported or its files replaced: it starts now.
@@ -648,6 +803,17 @@ public class ImportActivity extends Activity {
         } catch (RuntimeException ignored) {
         }
         return null;
+    }
+
+    private long displaySize(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0)) {
+                long value = cursor.getLong(0);
+                return value > 0 ? value : -1L;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return -1L;
     }
 
     // Where the removed files are: "data/sound (2165), appearance (12)" -

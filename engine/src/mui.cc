@@ -31,8 +31,8 @@ namespace fallout {
 
 namespace {
 
-    // Terminal-like placeholder theme, see `MuiTheme`.
-    const MuiTheme kTheme = {
+    // Theme presets selected dynamically via `muiCurrentTheme()`.
+    const MuiTheme kClassicModernTheme = {
         muiRgb(0x000000, 150), // dim
         muiRgb(0x0B120D, 240), // panel
         muiRgb(0x3C6E45), // panelBorder
@@ -45,6 +45,32 @@ namespace {
         muiRgb(0xCFFFD0), // buttonText
         muiRgb(0x3F9A4C), // buttonPrimary
         muiRgb(0x041006), // buttonPrimaryText
+        8.0f, // radius
+        20.0f, // padding
+        12.0f, // gap
+        52.0f, // buttonHeight
+        1.5f, // borderWidth
+        21.0f, // titleSize
+        17.0f, // bodySize
+        18.0f, // buttonTextSize
+        10.0f, // touchSlop
+    };
+
+    const MuiTheme kIndustrialWastelandTheme = kClassicModernTheme;
+
+    const MuiTheme kPipBoyRetroGreenTheme = {
+        muiRgb(0x000000, 175), // dim
+        muiRgb(0x041106, 246), // panel
+        muiRgb(0x1E6B2E), // panelBorder
+        muiRgb(0x9EFFB4), // text
+        muiRgb(0x3B9E52), // textDim
+        muiRgb(0x28F05A), // accent
+        muiRgb(0x071C0B, 245), // button
+        muiRgb(0x134A1E), // buttonPressed
+        muiRgb(0x247D37), // buttonBorder
+        muiRgb(0x9EFFB4), // buttonText
+        muiRgb(0x28F05A), // buttonPrimary (inverted phosphor pill)
+        muiRgb(0x020803), // buttonPrimaryText
         8.0f, // radius
         20.0f, // padding
         12.0f, // gap
@@ -254,7 +280,7 @@ namespace {
                 break;
             }
 
-            float slop = kTheme.touchSlop * gPixelsPerDp;
+            float slop = muiTheme().touchSlop * gPixelsPerDp;
             if (std::fabs(gPointer.x - gPointer.startX) > slop || std::fabs(gPointer.y - gPointer.startY) > slop) {
                 gPointer.moved = true;
             }
@@ -375,7 +401,15 @@ MuiScreenPlan muiCurrentScreenPlan()
 
 const MuiTheme& muiTheme()
 {
-    return kTheme;
+    switch (muiCurrentTheme()) {
+    case HandheldTheme::ClassicModern:
+        return kClassicModernTheme;
+    case HandheldTheme::PipBoyRetroGreen:
+        return kPipBoyRetroGreenTheme;
+    case HandheldTheme::IndustrialWasteland:
+    default:
+        return kIndustrialWastelandTheme;
+    }
 }
 
 float MuiContext::appear() const
@@ -474,7 +508,7 @@ void MuiContext::dim(bool fadeIn)
     // The scroll marks of what goes under the dim.
     drawScrollMarks();
 
-    MuiColor color = kTheme.dim;
+    MuiColor color = muiTheme().dim;
     if (fadeIn) {
         color.a = static_cast<Uint8>(color.a * appear());
     }
@@ -484,11 +518,12 @@ void MuiContext::dim(bool fadeIn)
 void MuiContext::panel(const MuiRect& rect)
 {
     region(rect);
-    if (settings.handheld.industrial_skin) {
+    const MuiTheme& theme = muiTheme();
+    if (muiSkinIsRetroTheme()) {
         muiSkinDrawMetalPanel(rect, pixelsPerDp);
     } else {
-        muiFillRoundRect(rect, dp(kTheme.radius), kTheme.panel);
-        muiStrokeRoundRect(rect, dp(kTheme.radius), dp(kTheme.borderWidth), kTheme.panelBorder);
+        muiFillRoundRect(rect, dp(theme.radius), theme.panel);
+        muiStrokeRoundRect(rect, dp(theme.radius), dp(theme.borderWidth), theme.panelBorder);
     }
 }
 
@@ -584,7 +619,7 @@ bool MuiContext::touchable(const std::string& id, const MuiRect& rect, bool* pre
     }
 
     // Finger may wander a bit outside while pressing.
-    float slop = dp(kTheme.touchSlop);
+    float slop = dp(muiTheme().touchSlop);
     bool inside = hitRect.inset(-slop).contains(gPointer.x, gPointer.y);
 
     if (pressed != nullptr) {
@@ -611,32 +646,34 @@ void MuiContext::mark(const std::string& id, const MuiRect& rect)
 
 bool MuiContext::button(const std::string& id, const MuiRect& rect, const std::u32string& label, MuiButtonStyle style)
 {
+    const MuiTheme& theme = muiTheme();
     bool pressed;
     bool clicked = touchable(id, rect, &pressed);
     bool focused = isFocused(id);
 
     // Long labels (other languages, narrow buttons) get smaller.
-    float size = muiFitTextSize(label, rect.w - dp(kTheme.padding), dp(kTheme.buttonTextSize), dp(10.0f));
-    if (settings.handheld.industrial_skin) {
+    float size = muiFitTextSize(label, rect.w - dp(theme.padding), dp(theme.buttonTextSize), dp(10.0f));
+    if (muiSkinIsRetroTheme()) {
         muiSkinDrawIndustrialButton(rect, pixelsPerDp, label, size, style, pressed, focused);
         if (focused) {
             gFrameFocusBracketDrawn = true;
         }
     } else {
+        const MuiThemePalette& pal = muiSkinPalette();
         bool primary = style == MuiButtonStyle::Primary;
-        MuiColor fill = pressed ? kTheme.buttonPressed : (primary ? kTheme.buttonPrimary : kTheme.button);
-        MuiColor textColor = primary && !pressed ? kTheme.buttonPrimaryText : kTheme.buttonText;
-        MuiColor border = pressed || style == MuiButtonStyle::AccentBorder ? kTheme.accent : kTheme.buttonBorder;
+        MuiColor fill = pressed ? theme.buttonPressed : (primary ? theme.buttonPrimary : theme.button);
+        MuiColor textColor = primary && !pressed ? theme.buttonPrimaryText : theme.buttonText;
+        MuiColor border = pressed || style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonBorder;
         if (style == MuiButtonStyle::AccentBorder) {
-            textColor = kTheme.accent;
+            textColor = theme.accent;
         }
         if (style == MuiButtonStyle::Danger) {
-            fill = muiRgb(pressed ? 0x47211D : 0x1B100E);
-            textColor = border = muiRgb(0xFF8E72);
+            fill = pressed ? pal.dangerPressedFill : pal.dangerFill;
+            textColor = border = pal.dangerFg;
         }
 
-        muiFillRoundRect(rect, dp(kTheme.radius), fill);
-        muiStrokeRoundRect(rect, dp(kTheme.radius), dp(kTheme.borderWidth), border);
+        muiFillRoundRect(rect, dp(theme.radius), fill);
+        muiStrokeRoundRect(rect, dp(theme.radius), dp(theme.borderWidth), border);
         muiDrawTextAligned(label, rect, size, textColor, MuiAlign::Center, MuiAlign::Center);
     }
 
@@ -674,7 +711,7 @@ float MuiContext::scrollAlong(const std::string& id, const MuiRect& rect, float 
             state.lastTime = now;
         }
 
-        float slop = dp(kTheme.touchSlop);
+        float slop = dp(muiTheme().touchSlop);
         // Along the scroll and across it.
         float dy = horizontal ? gPointer.x - gPointer.startX : gPointer.y - gPointer.startY;
         float dx = horizontal ? gPointer.y - gPointer.startY : gPointer.x - gPointer.startX;
@@ -785,8 +822,9 @@ void MuiContext::drawScrollMarks()
         MuiRect thumb = mark.horizontal
             ? MuiRect { track.x + position, track.y, thumbLength, thickness }
             : MuiRect { track.x, track.y + position, thickness, thumbLength };
-        muiFillRoundRect(track, thickness / 2.0f, kTheme.buttonBorder.withAlpha(60));
-        muiFillRoundRect(thumb, thickness / 2.0f, kTheme.accent.withAlpha(170));
+        const MuiTheme& theme = muiTheme();
+        muiFillRoundRect(track, thickness / 2.0f, theme.buttonBorder.withAlpha(60));
+        muiFillRoundRect(thumb, thickness / 2.0f, theme.accent.withAlpha(170));
     }
     gScrollMarks.clear();
 }
@@ -974,17 +1012,18 @@ float MuiContext::slider(const std::string& id, const MuiRect& rect, float value
         *dragging = held;
     }
 
+    const MuiTheme& theme = muiTheme();
     float ratio = maxValue > minValue ? std::clamp((value - minValue) / (maxValue - minValue), 0.0f, 1.0f) : 0.0f;
     float trackHeight = dp(6.0f);
     MuiRect track = { rect.x, rect.centerY() - trackHeight / 2.0f, rect.w, trackHeight };
-    muiFillRoundRect(track, trackHeight / 2.0f, kTheme.button);
-    muiStrokeRoundRect(track, trackHeight / 2.0f, dp(1.0f), kTheme.buttonBorder);
-    muiFillRoundRect({ track.x, track.y, track.w * ratio, track.h }, trackHeight / 2.0f, kTheme.buttonPrimary);
+    muiFillRoundRect(track, trackHeight / 2.0f, theme.button);
+    muiStrokeRoundRect(track, trackHeight / 2.0f, dp(1.0f), theme.buttonBorder);
+    muiFillRoundRect({ track.x, track.y, track.w * ratio, track.h }, trackHeight / 2.0f, theme.buttonPrimary);
 
     float thumbRadius = dp(pressed ? 13.0f : 11.0f);
     float thumbX = rect.x + rect.w * ratio;
-    muiFillCircle(thumbX, rect.centerY(), thumbRadius, kTheme.buttonPrimary);
-    muiStrokeCircle(thumbX, rect.centerY(), thumbRadius, dp(1.5f), kTheme.accent);
+    muiFillCircle(thumbX, rect.centerY(), thumbRadius, theme.buttonPrimary);
+    muiStrokeCircle(thumbX, rect.centerY(), thumbRadius, dp(1.5f), theme.accent);
 
     return value;
 }
@@ -998,18 +1037,19 @@ bool MuiContext::toggle(const std::string& id, const MuiRect& rect, bool* value)
     }
 
     // Track with the knob at the side of the value.
+    const MuiTheme& theme = muiTheme();
     float height = std::min(rect.h, dp(24.0f));
     float width = std::min(rect.w, height * 1.9f);
     MuiRect track = { rect.right() - width, rect.centerY() - height / 2.0f, width, height };
-    if (settings.handheld.industrial_skin) {
+    if (muiSkinIsRetroTheme()) {
         muiSkinDrawToggleSwitch(track, pixelsPerDp, *value, pressed);
     } else {
-        muiFillRoundRect(track, height / 2.0f, *value ? kTheme.buttonPrimary : kTheme.button);
-        muiStrokeRoundRect(track, height / 2.0f, dp(1.0f), pressed ? kTheme.accent : kTheme.buttonBorder);
+        muiFillRoundRect(track, height / 2.0f, *value ? theme.buttonPrimary : theme.button);
+        muiStrokeRoundRect(track, height / 2.0f, dp(1.0f), pressed ? theme.accent : theme.buttonBorder);
 
         float radius = height / 2.0f - dp(3.0f);
         float knobX = *value ? track.right() - height / 2.0f : track.x + height / 2.0f;
-        muiFillCircle(knobX, track.centerY(), radius, *value ? kTheme.buttonPrimaryText : kTheme.accent);
+        muiFillCircle(knobX, track.centerY(), radius, *value ? theme.buttonPrimaryText : theme.accent);
     }
 
     if (isFocused(id)) {
@@ -1075,12 +1115,13 @@ bool MuiContext::segmented(const std::string& id, const MuiRect& rect, const std
         return false;
     }
 
-    MuiTabRow row = muiLayoutTabRow(rect, labels, 0.0f, dp(12.0f), dp(kTheme.buttonTextSize) * 0.9f, dp(10.0f));
+    const MuiTheme& theme = muiTheme();
+    MuiTabRow row = muiLayoutTabRow(rect, labels, 0.0f, dp(12.0f), dp(theme.buttonTextSize) * 0.9f, dp(10.0f));
     float size = row.textSize;
 
     bool changed = false;
-    float radius = dp(kTheme.radius);
-    muiFillRoundRect(rect, radius, kTheme.button);
+    float radius = dp(theme.radius);
+    muiFillRoundRect(rect, radius, theme.button);
 
     for (size_t index = 0; index < labels.size(); index++) {
         const MuiRect& cell = row.cells[index];
@@ -1093,14 +1134,14 @@ bool MuiContext::segmented(const std::string& id, const MuiRect& rect, const std
 
         bool on = *selected == static_cast<int>(index);
         if (on || pressed) {
-            muiFillRoundRect(cell.inset(dp(2.0f)), radius - dp(2.0f), pressed && !on ? kTheme.buttonPressed : kTheme.buttonPrimary);
+            muiFillRoundRect(cell.inset(dp(2.0f)), radius - dp(2.0f), pressed && !on ? theme.buttonPressed : theme.buttonPrimary);
         }
 
-        MuiColor color = on ? kTheme.buttonPrimaryText : kTheme.buttonText;
+        MuiColor color = on ? theme.buttonPrimaryText : theme.buttonText;
         muiDrawTextAligned(labels[index], cell, size, color, MuiAlign::Center, MuiAlign::Center);
     }
 
-    muiStrokeRoundRect(rect, radius, dp(1.0f), kTheme.buttonBorder);
+    muiStrokeRoundRect(rect, radius, dp(1.0f), theme.buttonBorder);
     return changed;
 }
 

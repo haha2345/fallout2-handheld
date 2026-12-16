@@ -9,6 +9,7 @@
 #include "art.h"
 #include "art_defs.h"
 #include "character_editor.h"
+#include "cheat_controller.h"
 #include "combat.h"
 #include "content_config.h"
 #include "critter.h"
@@ -525,6 +526,10 @@ int critterGetStat(Object* critter, Stat stat)
             if (value > maximum) {
                 value = maximum;
             }
+        }
+
+        if (critter == gDude && stat == STAT_CARRY_WEIGHT && cheatInfiniteCarryActive()) {
+            return std::max(value, kCheatInfiniteCarryWeight);
         }
     } else {
         switch (stat) {

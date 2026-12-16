@@ -2254,7 +2254,11 @@ static int lsgWriteGameFiles()
     std::string slotSaveDat = lsgMobileSaveDatPath(_slot_cursor);
     size_t slotSep = slotSaveDat.find_last_of("/\\");
     if (slotSep != std::string::npos) {
-        questTrackerSaveSlotMeta(slotSaveDat.substr(0, slotSep));
+        std::string slotDir = slotSaveDat.substr(0, slotSep);
+        if (!questTrackerSaveSlotMeta(slotDir)) {
+            debugPrint("LOADSAVE (CE): Warning, failed to write handheld_meta.ini for slot %d (%s)\n", _slot_cursor + 1, slotDir.c_str());
+            actionLog("WARNING: failed to write handheld_meta.ini for slot %d", _slot_cursor + 1);
+        }
     }
 
     // Keep the original SAVE.DAT thumbnail for compatibility. The mobile
@@ -2869,6 +2873,29 @@ int lsgMakeQuickSavePermanent(int slot)
 #endif
     lsgInvalidateSlotCache();
     return target;
+}
+
+int lsgMobileOverwriteQuickAsManual(int quickSlot, int manualSlot, const char* description)
+{
+    if (quickSlot < 0 || quickSlot >= saveLoadTotalSlots
+        || manualSlot < 0 || manualSlot >= saveLoadTotalSlots
+        || quickSlot == manualSlot
+        || !gSaveCatalog.isQuick(quickSlot)
+        || gSaveCatalog.isQuick(manualSlot)) {
+        return -1;
+    }
+
+    if (lsgMobileSaveGame(manualSlot, description != nullptr ? description : "") != 0) {
+        // Writing to manualSlot failed (or was rolled back); quickSlot remains untouched.
+        return -1;
+    }
+
+    if (!lsgMobileDeleteSlot(quickSlot)) {
+        debugPrint("LOADSAVE (CE): Warning, promoted save to slot %d but could not delete quick slot %d\n", manualSlot + 1, quickSlot + 1);
+        actionLog("WARNING: promoted save to slot %d but failed to delete quick slot %d", manualSlot + 1, quickSlot + 1);
+    }
+
+    return manualSlot;
 }
 
 int lsgQuickSaveCount()

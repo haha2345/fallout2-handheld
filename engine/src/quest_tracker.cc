@@ -18,6 +18,7 @@
 #include "pipboy.h"
 #include "platform_compat.h"
 #include "save_storage.h"
+#include "stat.h"
 #include "svga.h"
 #include "worldmap.h"
 #endif
@@ -381,7 +382,7 @@ void QuestTrackerState::pollTransitions(const std::vector<QuestDefInput>& defs)
         pinnedKeys_.end());
 }
 
-std::string QuestTrackerState::serializeMetaIni() const
+std::string QuestTrackerState::serializeMetaIni(int playerLevel) const
 {
     std::ostringstream out;
     out << "[quest_tracker]\n";
@@ -397,7 +398,54 @@ std::string QuestTrackerState::serializeMetaIni() const
     for (const QuestItemView& item : items_) {
         out << item.questKey << "=" << item.acceptedSeq << "," << item.completedSeq << "," << (item.completed ? 1 : 0) << "\n";
     }
+    if (playerLevel > 0) {
+        out << "\n[handheld_save]\n";
+        out << "player_level=" << playerLevel << "\n";
+    }
     return out.str();
+}
+
+int QuestTrackerState::parsePlayerLevelFromMetaIni(const std::string& iniText)
+{
+    if (iniText.empty()) {
+        return -1;
+    }
+
+    std::string section;
+    size_t pos = 0;
+    while (pos < iniText.size()) {
+        size_t nl = iniText.find('\n', pos);
+        std::string line = nl == std::string::npos ? iniText.substr(pos) : iniText.substr(pos, nl - pos);
+        pos = nl == std::string::npos ? iniText.size() : nl + 1;
+
+        line = trimCopy(line);
+        if (line.empty() || line[0] == ';' || line[0] == '#') {
+            continue;
+        }
+        if (line.front() == '[' && line.back() == ']') {
+            section = trimCopy(line.substr(1, line.size() - 2));
+            continue;
+        }
+
+        if (section != "handheld_save") {
+            continue;
+        }
+
+        size_t eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+        std::string key = trimCopy(line.substr(0, eq));
+        std::string val = trimCopy(line.substr(eq + 1));
+        if (key == "player_level") {
+            int level = -1;
+            if (parseIntStrict(val, &level) && level > 0) {
+                return level;
+            }
+            return -1;
+        }
+    }
+    return -1;
 }
 
 bool QuestTrackerState::deserializeMetaIni(const std::string& iniText)
@@ -889,30 +937,44 @@ void questTrackerPollTransitions(bool forceImmediate)
     }
 }
 
+namespace {
+
+    bool readSlotMetaFile(const std::string& slotDirPath, std::string* outContent)
+    {
+        if (slotDirPath.empty() || outContent == nullptr) {
+            return false;
+        }
+        std::string metaPath = slotDirPath + "/" + kQuestMetaFileName;
+        FILE* f = std::fopen(metaPath.c_str(), "rb");
+        if (f == nullptr) {
+            return false;
+        }
+        if (std::fseek(f, 0, SEEK_END) != 0) {
+            std::fclose(f);
+            return false;
+        }
+        long sz = std::ftell(f);
+        if (sz <= 0 || sz > 1024 * 1024) {
+            std::fclose(f);
+            return false;
+        }
+        std::rewind(f);
+        std::string content(static_cast<size_t>(sz), '\0');
+        size_t readBytes = std::fread(&content[0], 1, static_cast<size_t>(sz), f);
+        std::fclose(f);
+        content.resize(readBytes);
+        *outContent = std::move(content);
+        return true;
+    }
+
+} // namespace
+
 bool questTrackerLoadSlotMeta(const std::string& slotDirPath)
 {
-    if (slotDirPath.empty()) {
+    std::string content;
+    if (!readSlotMetaFile(slotDirPath, &content)) {
         return false;
     }
-    std::string metaPath = slotDirPath + "/" + kQuestMetaFileName;
-    FILE* f = std::fopen(metaPath.c_str(), "rb");
-    if (f == nullptr) {
-        return false;
-    }
-    if (std::fseek(f, 0, SEEK_END) != 0) {
-        std::fclose(f);
-        return false;
-    }
-    long sz = std::ftell(f);
-    if (sz <= 0 || sz > 1024 * 1024) {
-        std::fclose(f);
-        return false;
-    }
-    std::rewind(f);
-    std::string content(static_cast<size_t>(sz), '\0');
-    size_t readBytes = std::fread(&content[0], 1, static_cast<size_t>(sz), f);
-    std::fclose(f);
-    content.resize(readBytes);
     return gTrackerState.deserializeMetaIni(content);
 }
 
@@ -922,12 +984,24 @@ bool questTrackerSaveSlotMeta(const std::string& slotDirPath)
         return false;
     }
     std::string metaPath = slotDirPath + "/" + kQuestMetaFileName;
-    return saveStorage::writeFile(metaPath, gTrackerState.serializeMetaIni());
+    int playerLevel = (gGameLoaded && gDude != nullptr) ? pcGetStat(PC_STAT_LEVEL) : -1;
+    return saveStorage::writeFile(metaPath, gTrackerState.serializeMetaIni(playerLevel));
+}
+
+int questTrackerReadSlotPlayerLevel(int slotIndex)
+{
+    std::string slotDir = resolveSlotDirFromIndex(slotIndex);
+    std::string content;
+    if (!readSlotMetaFile(slotDir, &content)) {
+        return -1;
+    }
+    return QuestTrackerState::parsePlayerLevelFromMetaIni(content);
 }
 
 std::string questTrackerSerializeMetaIni()
 {
-    return gTrackerState.serializeMetaIni();
+    int playerLevel = (gGameLoaded && gDude != nullptr) ? pcGetStat(PC_STAT_LEVEL) : -1;
+    return gTrackerState.serializeMetaIni(playerLevel);
 }
 
 bool questTrackerDeserializeMetaIni(const std::string& iniText)

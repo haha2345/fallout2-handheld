@@ -20,6 +20,7 @@
 #include "art.h"
 #include "autosave_ring.h"
 #include "character_editor.h"
+#include "cheat_controller.h"
 #include "combat.h"
 #include "combat_ai.h"
 #include "combat_tactics.h"
@@ -43,6 +44,7 @@
 #include "game_movie.h"
 #include "game_sound.h"
 #include "hero_appearance.h"
+#include "hud_layout.h"
 #include "input.h"
 #include "interface.h"
 #include "interpreter.h"
@@ -55,6 +57,7 @@
 #include "mouse.h"
 #include "movie.h"
 #include "mui.h"
+#include "mui_cheats.h"
 #include "mui_draw.h"
 #include "mui_floating_text.h"
 #include "mui_icons.h"
@@ -2584,6 +2587,12 @@ static Rect gDevAutotestPanBefore;
 static int gDevAutotestPanExpectMoved = -1;
 static int gDevAutotestPanBeganWaiting = -1;
 
+// Mid-drag inventory [Gear] equip-slot vertical stability check.
+static int gV130MidDragCheckFrame = -1;
+static float gV130MidDragArmorY = 0.0f;
+static float gV130MidDragLeftY = 0.0f;
+static bool gV130MidDragChecked = false;
+
 // `MUI_TAP_OUTSIDE_WINDOW` tapped the world next to a window.
 static bool gDevAutotestTappedOutside = false;
 
@@ -4940,6 +4949,164 @@ static const DevAutotestStep kDevAutotestHandheldP0MainmenuGamepadBounceSteps[] 
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 10, 4, 0, 2, "mmb07_verify_stayed" },
 };
 
+static const DevAutotestStep kDevAutotestHandheldV13016x9Steps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "v130_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 0, 0, 5, "v130_01_setup_theme" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 15, "v130_02_open_menu" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130_02b_wait_menu", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_02c_tap_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 3, "v130_03_wait_mode_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130_04_tap_mode_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130_05_wait_display_tab", "prefs.handheld_tab.2" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_06_tap_display_tab", "prefs.handheld_tab.2" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 1, 0, 4, "v130_07_capture_cc" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130_08_tap_controls_tab", "prefs.handheld_tab.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 2, 0, 20, "v130_09_scroll_controls_1" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 2, 0, 20, "v130_10_scroll_controls_2" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 2, 0, 20, "v130_10b_scroll_controls_3" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130_11_wait_open_cheats", "prefs.rows.1713" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 3, 0, 4, "v130_12_capture_cc_cheats_row" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_13_tap_open_cheats", "prefs.rows.1713" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 8, "v130_14_wait_cheats_modal", "cheats.back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 4, 0, 4, "v130_15_capture_cheats" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_16_close_cheats", "cheats.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "v130_17_wait_prefs_back", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130_18_close_prefs", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "v130_19_wait_menu_save", "menu.save" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130_19b_open_save", "menu.save" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "v130_20_wait_slot1", "loadsave.slots.1" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130_21_select_slot1", "loadsave.slots.1" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "v130_22_wait_save_action", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_23_tap_save_action", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 8, "v130_24_wait_overwrite", "overwrite.confirm" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 5, 0, 4, "v130_25_capture_overwrite" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v130_26_cancel_overwrite", "overwrite.cancel" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "v130_27_wait_loadsave_back", "loadsave.back" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130_28_close_loadsave", "loadsave.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 5, "v130_28b_wait_menu_continue", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130_28c_close_menu", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 6, 0, 14, "v130_29_open_radial" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 11, 7, 0, 4, "v130_30_capture_radial" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 10, "v130_31_close_radial" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV1304x3InvSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "v130i_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 12, 0, 0, 5, "v130i_01_setup" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Inventory), 0, 0, 20, "v130i_02_open_inv" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 8, "v130i_03_wait_gear", "inventory.pane.gear" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 12, 1, 0, 4, "v130i_04_capture_inv_gear" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130i_05_tap_info", "inventory.pane.info" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 12, 2, 0, 4, "v130i_06_capture_inv_info" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130i_07_close_inv", "inventory.back" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV1303x2BarterSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "v130b_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 13, 0, 0, 5, "v130b_01_setup" },
+    { DEV_AUTOTEST_ACTION_CENTER_CRITTER, 0, 0, 0, 10, "v130b_02_center_trader" },
+    { DEV_AUTOTEST_ACTION_TOUCH_TAP_CRITTER, 0, 0, 0, 25, "v130b_03_talk_trader" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 900, 0, 0, 20, "v130b_04_talking" },
+    { DEV_AUTOTEST_ACTION_DIALOG_BARTER, 0, 0, 0, 30, "v130b_05_open_barter" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 8, "v130b_06_wait_barter", "barter.compact.bag" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 13, 1, 0, 4, "v130b_07_capture_barter_bag" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130b_08_tap_trader_tab", "barter.compact.trader" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 13, 2, 0, 4, "v130b_09_capture_barter_trader" },
+    { DEV_AUTOTEST_ACTION_BARTER_TALK, 0, 0, 0, 20, "v130b_10_back_talk" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "v130b_11_close_dialog" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV130FunctionalE2eSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 20, "v130e_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 0, 0, 3, "v130e_01_cheats_off_and_setup" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 10, "v130e_02_open_menu" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_03_wait_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_04_tap_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 2, "v130e_05_wait_mode_hh", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_06_tap_mode_hh", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_07_wait_tab0", "prefs.handheld_tab.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 1, 0, 3, "v130e_08_verify_prefs_geom" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130e_09_tap_tab0", "prefs.handheld_tab.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 2, 0, 18, "v130e_10_scroll_1" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 2, 0, 18, "v130e_11_scroll_2" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 2, 0, 18, "v130e_12_scroll_3" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 2, 0, 18, "v130e_13_scroll_4" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_14_wait_open_cheats", "prefs.rows.1713" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_15_open_cheats", "prefs.rows.1713" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130e_16_wait_cheats", "cheats.rows.heal" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 3, 0, 2, "v130e_17_verify_cheats_geom" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 5, "v130e_18_tap_heal", "cheats.rows.heal" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 5, "v130e_19_tap_cure", "cheats.rows.cure" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_20_close_cheats", "cheats.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_21_wait_prefs_back", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_22_close_prefs", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_23_wait_menu_cont", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130e_24_close_menu", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 4, 0, 4, "v130e_25_verify_cheats_and_save_purity" },
+    // Save overwrite CANCEL path
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 10, "v130e_26_open_menu_cancel" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_27_wait_save_btn", "menu.save" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130e_28_open_save", "menu.save" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 3, "v130e_29_wait_slot2", "loadsave.slots.2" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130e_30_select_slot2", "loadsave.slots.2" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_31_wait_ls_action", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 5, 0, 2, "v130e_32_verify_ls_geom" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_33_tap_overwrite", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130e_34_wait_confirm_dlg", "overwrite.confirm" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 6, 0, 2, "v130e_35_verify_overwrite_geom" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_36_tap_cancel", "overwrite.cancel" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_37_wait_ls_back", "loadsave.back" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_38_close_ls", "loadsave.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_39_wait_menu_cont2", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130e_40_close_menu2", "menu.continue" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 7, 0, 4, "v130e_41_verify_cancel_preserved_and_prep_confirm" },
+    // Save overwrite CONFIRM path with Chinese description
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 10, "v130e_42_open_menu_confirm" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_43_wait_save_btn2", "menu.save" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130e_44_open_save2", "menu.save" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 3, "v130e_45_wait_slot2_b", "loadsave.slots.2" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130e_46_select_slot2_b", "loadsave.slots.2" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_47_wait_desc", "loadsave.description" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130e_48_open_desc_editor", "loadsave.description" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_49_wait_desc_done", "loadsave.description.done" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 8, 0, 25, "v130e_50_clear_old_desc" },
+    { DEV_AUTOTEST_ACTION_TYPE_TEXT, 0, 0, 0, 4, "v130e_51_type_zh_desc", "AfterOverwrite\xe4\xb8\xad\xe6\x96\x87" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130e_52_done_desc", "loadsave.description.done" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 2, "v130e_53_wait_ls_action2", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "v130e_54_tap_overwrite2", "loadsave.action" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130e_55_wait_confirm2", "overwrite.confirm" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "v130e_56_tap_confirm", "overwrite.confirm" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 14, 9, 0, 4, "v130e_57_verify_confirm_zh_and_quick" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV1304x3E2eSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 20, "v130_43_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 0, 0, 4, "v130_43_01_setup" },
+    // 1) Compact Inventory High-DPI geometry + mid-drag zero jitter check
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Inventory), 0, 0, 15, "v130_43_02_open_inv" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 4, "v130_43_03_wait_inv", "inventory.pane.gear" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 1, 0, 2, "v130_43_04_verify_inv_geom" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 2, 0, 8, "v130_43_05_start_drag_stimpak" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 3, 0, 12, "v130_43_06_verify_mid_drag_no_jitter" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130_43_07_close_inv", "inventory.back" },
+    // 2) Compact Character [Details] drawer + Y key toggle-off + close button check
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Character), 0, 0, 15, "v130_43_08_open_char" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 4, "v130_43_09_wait_char", "character.details" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 4, 0, 3, "v130_43_10_verify_char_geom_and_press_y" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130_43_11_wait_drawer", "character.card.close" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 5, 0, 3, "v130_43_12_verify_drawer_open_and_press_y" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 6, 0, 3, "v130_43_13_verify_drawer_closed_by_y" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130_43_14_tap_details_btn", "character.details" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v130_43_15_wait_drawer_btn", "character.card.close" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 6, "v130_43_16_tap_drawer_close", "character.card.close" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 15, 7, 0, 3, "v130_43_17_verify_drawer_closed_by_btn" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v130_43_18_close_char", "character.nav.back" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV130CfgMigSteps[] = {
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 16, 0, 0, 1, "v130_cfg_mig_00" },
+};
+
 // The map's view moves while the dude takes out his weapon (the game waits
 // for the animation), not while a script holds the game's UI.
 static const DevAutotestStep kDevAutotestWeaponPanSteps[] = {
@@ -5281,6 +5448,12 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("handheld_combat_undo_b", kDevAutotestHandheldCombatUndoBSteps),
     devAutotestScenario("handheld_p0_raw_barter_books", kDevAutotestHandheldP0RawBarterBooksSteps),
     devAutotestScenario("handheld_p0_bomb_sneak_touch_gpu", kDevAutotestHandheldP0BombSneakTouchGpuSteps),
+    devAutotestScenario("handheld_v130_16x9", kDevAutotestHandheldV13016x9Steps),
+    devAutotestScenario("handheld_v130_4x3_inv", kDevAutotestHandheldV1304x3InvSteps),
+    devAutotestScenario("handheld_v130_3x2_barter", kDevAutotestHandheldV1303x2BarterSteps),
+    devAutotestScenario("handheld_v130_functional_e2e", kDevAutotestHandheldV130FunctionalE2eSteps),
+    devAutotestScenario("handheld_v130_4x3_e2e", kDevAutotestHandheldV1304x3E2eSteps),
+    devAutotestScenario("handheld_v130_cfg_mig", kDevAutotestHandheldV130CfgMigSteps),
     devAutotestScenario("dispositions", kDevAutotestDispositionsSteps),
     devAutotestScenario("sonoraparty", kDevAutotestSonoraPartySteps),
     devAutotestScenario("dogmeatcontrol", kDevAutotestDogmeatControlSteps),
@@ -11004,6 +11177,496 @@ void devAutotestTick()
                     }
                     devAutotestLog("  handheld_p0_mainmenu_gamepad_bounce PASS\n");
                 }
+            } else if (mode == 11) {
+                // handheld_v130_16x9
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_v130_16x9 gDude null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.handheld_theme = 2; // PipBoyRetroGreen
+                    settings.handheld.cheats_enabled = true;
+                    settings.handheld.hud_minimap = true;
+                } else if (phase == 1) {
+                    devAutotestCaptureNextFrame("01_pipboy_crt_control_center_v130");
+                } else if (phase == 2) {
+                    float dummyX = 0.0f;
+                    float dummyY = 0.0f;
+                    MuiRect rowsRect;
+                    if (!muiGetWidgetCenter("prefs.rows.1713", &dummyX, &dummyY) && muiGetWidgetRect("prefs.rows", &rowsRect)) {
+                        float cx = rowsRect.centerX() * screenGetWidth();
+                        float startY = (rowsRect.y + rowsRect.h * 0.80f) * screenGetHeight();
+                        float endY = (rowsRect.y + rowsRect.h * 0.15f) * screenGetHeight();
+                        devAutotestStartTouch(cx, startY, cx, endY, 0, 15);
+                    }
+                } else if (phase == 3) {
+                    devAutotestCaptureNextFrame("01b_control_center_cheats_row");
+                } else if (phase == 4) {
+                    devAutotestCaptureNextFrame("02_builtin_cheats_panel_v130");
+                } else if (phase == 5) {
+                    float cx = 0.0f, cy = 0.0f;
+                    if (!muiGetWidgetCenter("overwrite.cancel", &cx, &cy) || !muiGetWidgetCenter("overwrite.confirm", &cx, &cy)) {
+                        devAutotestLog("FAIL: handheld_v130_16x9 OverwriteConfirmScreen buttons missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("03_save_overwrite_confirm_v130");
+                } else if (phase == 6) {
+                    touchHudOpenSystemRadial();
+                } else if (phase == 7) {
+                    devAutotestCaptureNextFrame("04_pipboy_crt_hud_and_radial_v130");
+                    devAutotestLog("  handheld_v130_16x9 PASS\n");
+                }
+            } else if (mode == 12) {
+                // handheld_v130_4x3_inv
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_v130_4x3_inv gDude null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.handheld_theme = 2;
+                } else if (phase == 1) {
+                    float cx = 0.0f, cy = 0.0f;
+                    if (!muiGetWidgetCenter("inventory.pane.gear", &cx, &cy) || !muiGetWidgetCenter("inventory.pane.info", &cx, &cy)) {
+                        devAutotestLog("FAIL: handheld_v130_4x3_inv compact [Gear|Info] toggle missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("05_compact_4x3_inventory_v130");
+                } else if (phase == 2) {
+                    devAutotestCaptureNextFrame("05b_compact_4x3_inventory_info");
+                    devAutotestLog("  handheld_v130_4x3_inv PASS\n");
+                }
+            } else if (mode == 13) {
+                // handheld_v130_3x2_barter
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_v130_3x2_barter gDude null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.handheld_theme = 2;
+                } else if (phase == 1) {
+                    auto assertWidgetMinPx = [&](const char* widgetId, float minDp) {
+                        MuiRect r;
+                        if (!muiGetWidgetRect(widgetId, &r)) {
+                            devAutotestLog("FAIL: %s missing widget '%s'\n", step->name, widgetId);
+                            exit(EXIT_FAILURE);
+                        }
+                        if (r.x < -0.002f || r.y < -0.002f || (r.x + r.w) > 1.002f || (r.y + r.h) > 1.002f) {
+                            devAutotestLog("FAIL: %s widget '%s' out of bounds (%.3f,%.3f %.3fx%.3f)\n",
+                                step->name, widgetId, r.x, r.y, r.w, r.h);
+                            exit(EXIT_FAILURE);
+                        }
+                        int outW = 0, outH = 0;
+                        SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH);
+                        float density = std::max(hudGetScreenDensity(), 0.25f);
+                        float pxH = r.h * static_cast<float>(outH);
+                        float reqPx = std::floor(minDp * density) - 0.5f;
+                        if (pxH < reqPx) {
+                            devAutotestLog("FAIL: %s widget '%s' pxH=%.1f < required %.1f (density=%.2f)\n",
+                                step->name, widgetId, pxH, reqPx, density);
+                            exit(EXIT_FAILURE);
+                        }
+                    };
+                    assertWidgetMinPx("barter.compact.bag", 35.5f);
+                    assertWidgetMinPx("barter.compact.trader", 35.5f);
+                    assertWidgetMinPx("barter.offer_junk", 35.5f);
+                    assertWidgetMinPx("barter.balance_caps", 35.5f);
+                    assertWidgetMinPx("barter.offer.button", 35.5f);
+                    assertWidgetMinPx("dialog.tab.back", 35.5f);
+                    devAutotestCaptureNextFrame("06_compact_3x2_barter_v130");
+                } else if (phase == 2) {
+                    devAutotestCaptureNextFrame("06b_compact_3x2_barter_trader");
+                    devAutotestLog("  handheld_v130_3x2_barter PASS\n");
+                }
+            } else if (mode == 14) {
+                // handheld_v130_functional_e2e (1920x1080 @ density=2.5)
+                auto assertWidgetMinPx = [&](const char* widgetId, float minDp) {
+                    MuiRect r;
+                    if (!muiGetWidgetRect(widgetId, &r)) {
+                        devAutotestLog("FAIL: %s missing widget '%s'\n", step->name, widgetId);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (r.x < -0.002f || r.y < -0.002f || (r.x + r.w) > 1.002f || (r.y + r.h) > 1.002f) {
+                        devAutotestLog("FAIL: %s widget '%s' out of bounds (%.3f,%.3f %.3fx%.3f)\n",
+                            step->name, widgetId, r.x, r.y, r.w, r.h);
+                        exit(EXIT_FAILURE);
+                    }
+                    int outW = 0, outH = 0;
+                    SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH);
+                    float density = std::max(hudGetScreenDensity(), 0.25f);
+                    float pxH = r.h * static_cast<float>(outH);
+                    float reqPx = std::floor(minDp * density) - 0.5f;
+                    if (pxH < reqPx) {
+                        devAutotestLog("FAIL: %s widget '%s' pxH=%.1f < required %.1f (density=%.2f)\n",
+                            step->name, widgetId, pxH, reqPx, density);
+                        exit(EXIT_FAILURE);
+                    }
+                };
+                static int sBaseCarry = 0;
+                static int sCapsBeforeOverwrite = 0;
+                static int sDamageMaxHp = 0;
+                if (phase == 0) {
+                    if (gDude == nullptr) {
+                        devAutotestLog("FAIL: handheld_v130_functional_e2e gDude null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // 1) Master toggle OFF blocks mutation
+                    settings.handheld.cheats_enabled = false;
+                    int capsGuard = itemGetTotalCaps(gDude);
+                    cheatControllerEnqueue({ CheatCommandType::AddCaps, 1000, 0 });
+                    cheatControllerFlushPending();
+                    if (itemGetTotalCaps(gDude) != capsGuard) {
+                        devAutotestLog("FAIL: AddCaps mutated caps while cheats_enabled=false\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // 2) Turn cheats ON and injure/cripple/poison/irradiate gDude for UI Heal & Cure test
+                    settings.handheld.handheld_theme = 2;
+                    settings.handheld.cheats_enabled = true;
+                    cheatResetAllSustainToggles();
+                    sBaseCarry = critterGetStat(gDude, STAT_CARRY_WEIGHT);
+                    sDamageMaxHp = critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS);
+                    critterAdjustHitPoints(gDude, -std::min(10, std::max(1, sDamageMaxHp - 1)));
+                    gDude->data.critter.combat.results |= DAM_CRIP_LEG_LEFT;
+                    critterAdjustPoison(gDude, 12);
+                    critterAdjustRadiation(gDude, 25);
+                    if (critterGetHitPoints(gDude) >= sDamageMaxHp || critterGetPoison(gDude) <= 0 || critterGetRadiation(gDude) <= 0) {
+                        devAutotestLog("FAIL: failed to stage HP/poison/rad before heal test\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 1) {
+                    assertWidgetMinPx("prefs.mode.handheld", 35.5f);
+                    assertWidgetMinPx("prefs.handheld_tab.0", 35.5f);
+                    assertWidgetMinPx("prefs.handheld_tab.2", 35.5f);
+                    assertWidgetMinPx("prefs.back", 35.5f);
+                } else if (phase == 2) {
+                    float dummyX = 0.0f, dummyY = 0.0f;
+                    MuiRect rowsRect;
+                    if (!muiGetWidgetCenter("prefs.rows.1713", &dummyX, &dummyY) && muiGetWidgetRect("prefs.rows", &rowsRect)) {
+                        float cx = rowsRect.centerX() * screenGetWidth();
+                        float startY = (rowsRect.y + rowsRect.h * 0.80f) * screenGetHeight();
+                        float endY = (rowsRect.y + rowsRect.h * 0.15f) * screenGetHeight();
+                        devAutotestStartTouch(cx, startY, cx, endY, 0, 14);
+                    }
+                } else if (phase == 3) {
+                    assertWidgetMinPx("cheats.tab.0", 35.5f);
+                    assertWidgetMinPx("cheats.tab.1", 35.5f);
+                    assertWidgetMinPx("cheats.tab.2", 35.5f);
+                    assertWidgetMinPx("cheats.tab.3", 35.5f);
+                    assertWidgetMinPx("cheats.rows.heal", 35.5f);
+                    assertWidgetMinPx("cheats.rows.cure", 35.5f);
+                    assertWidgetMinPx("cheats.back", 35.5f);
+                } else if (phase == 4) {
+                    // Verify UI Heal & Cure took effect cleanly
+                    if (critterGetHitPoints(gDude) != sDamageMaxHp
+                        || (gDude->data.critter.combat.results & DAM_CRIP_LEG_LEFT) != 0
+                        || critterGetPoison(gDude) != 0
+                        || critterGetRadiation(gDude) != 0) {
+                        devAutotestLog("FAIL: Cheats UI Heal/Cure incomplete (hp=%d/%d, res=%d, poi=%d, rad=%d)\n",
+                            critterGetHitPoints(gDude), sDamageMaxHp, gDude->data.critter.combat.results,
+                            critterGetPoison(gDude), critterGetRadiation(gDude));
+                        exit(EXIT_FAILURE);
+                    }
+                    // Verify Caps, XP, SP, SPECIAL bounds [1,10], Item Packs
+                    int caps0 = itemGetTotalCaps(gDude);
+                    int xp0 = pcGetStat(PC_STAT_EXPERIENCE);
+                    int strBase0 = critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH);
+                    int stim0 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(40));
+                    int stealth0 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(54));
+                    int apa0 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(348));
+
+                    cheatControllerEnqueue({ CheatCommandType::AddCaps, 1000, 0 });
+                    cheatControllerEnqueue({ CheatCommandType::AddCaps, 10000, 0 });
+                    cheatControllerEnqueue({ CheatCommandType::AddExperience, 5000, 0 });
+                    cheatControllerFlushPending();
+                    int spAfterXp = pcGetStat(PC_STAT_UNSPENT_SKILL_POINTS);
+                    cheatControllerEnqueue({ CheatCommandType::AddSkillPoints, 10, 0 });
+                    cheatControllerEnqueue({ CheatCommandType::AdjustSpecial, STAT_STRENGTH, -20 });
+                    cheatControllerFlushPending();
+                    if (critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH) != 1) {
+                        devAutotestLog("FAIL: SPECIAL lower clamp expected 1, got %d\n", critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH));
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatControllerEnqueue({ CheatCommandType::AdjustSpecial, STAT_STRENGTH, 20 });
+                    cheatControllerFlushPending();
+                    if (critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH) != 10) {
+                        devAutotestLog("FAIL: SPECIAL upper clamp expected 10, got %d\n", critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH));
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatControllerEnqueue({ CheatCommandType::AdjustSpecial, STAT_STRENGTH, strBase0 - 10 });
+                    cheatControllerEnqueue({ CheatCommandType::SpawnItemPack, static_cast<int>(CheatItemPack::Medical), 0 });
+                    cheatControllerEnqueue({ CheatCommandType::SpawnItemPack, static_cast<int>(CheatItemPack::Tech), 0 });
+                    cheatControllerEnqueue({ CheatCommandType::SpawnItemPack, static_cast<int>(CheatItemPack::Power), 0 });
+                    cheatControllerFlushPending();
+
+                    int caps1 = itemGetTotalCaps(gDude);
+                    int xp1 = pcGetStat(PC_STAT_EXPERIENCE);
+                    int sp1 = pcGetStat(PC_STAT_UNSPENT_SKILL_POINTS);
+                    int stim1 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(40));
+                    int stealth1 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(54));
+                    int apa1 = objectGetCarriedQuantityByProtoId(gDude, ProtoId(348));
+                    if (caps1 != caps0 + 11000
+                        || xp1 != xp0 + 5000
+                        || sp1 != spAfterXp + 10
+                        || stim1 <= stim0
+                        || stealth1 <= stealth0
+                        || apa1 <= apa0) {
+                        devAutotestLog("FAIL: Cheats Supply/Stats verification failed (caps=%d->%d, xp=%d->%d, sp=%d->%d, stim=%d->%d, stealth=%d->%d, apa=%d->%d)\n",
+                            caps0, caps1, xp0, xp1, spAfterXp, sp1, stim0, stim1, stealth0, stealth1, apa0, apa1);
+                        exit(EXIT_FAILURE);
+                    }
+
+                    // Enable all 4 sustain toggles -> verify -> save slot 0 -> reset -> reload -> verify purity
+                    for (int t = 0; t < static_cast<int>(CheatSustainToggle::Count); t++) {
+                        cheatControllerEnqueue({ CheatCommandType::SetSustainToggle, t, 1 });
+                    }
+                    cheatControllerFlushPending();
+                    if (critterGetStat(gDude, STAT_CARRY_WEIGHT) != kCheatInfiniteCarryWeight
+                        || !cheatInfiniteApActive() || !cheatGodModeActive() || !cheatAlwaysHitActive()) {
+                        devAutotestLog("FAIL: Sustain toggles did not activate\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    int hpBeforeDmg = critterGetHitPoints(gDude);
+                    critterAdjustHitPoints(gDude, -15);
+                    if (critterGetHitPoints(gDude) != hpBeforeDmg) {
+                        devAutotestLog("FAIL: God mode failed to block critterAdjustHitPoints\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (lsgSaveGameToSlot(0, "PurityTest") != 0) {
+                        devAutotestLog("FAIL: lsgSaveGameToSlot(0) failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatControllerEnqueue({ CheatCommandType::ResetAllSustain, 0, 0 });
+                    cheatControllerFlushPending();
+                    if (lsgLoadGameFromSlot(0) != 0) {
+                        devAutotestLog("FAIL: lsgLoadGameFromSlot(0) failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (critterGetStat(gDude, STAT_CARRY_WEIGHT) >= 1000 || critterGetStat(gDude, STAT_CARRY_WEIGHT) != sBaseCarry) {
+                        devAutotestLog("FAIL: SAVE.DAT polluted by carry cheat (carry=%d vs base=%d)\n",
+                            critterGetStat(gDude, STAT_CARRY_WEIGHT), sBaseCarry);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (critterFlagCheck(gDude, CRITTER_INVULNERABLE)) {
+                        devAutotestLog("FAIL: SAVE.DAT polluted by CRITTER_INVULNERABLE\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // Stage slot 1 for Overwrite Cancel/Confirm test
+                    if (lsgSaveGameToSlot(1, "BeforeOverwrite") != 0) {
+                        devAutotestLog("FAIL: lsgSaveGameToSlot(1) failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    sCapsBeforeOverwrite = itemGetTotalCaps(gDude);
+                    cheatControllerEnqueue({ CheatCommandType::AddCaps, 1000, 0 });
+                    cheatControllerFlushPending();
+                } else if (phase == 5) {
+                    assertWidgetMinPx("loadsave.save_tab", 35.5f);
+                    assertWidgetMinPx("loadsave.load_tab", 35.5f);
+                    assertWidgetMinPx("loadsave.action", 35.5f);
+                    assertWidgetMinPx("loadsave.back", 35.5f);
+                } else if (phase == 6) {
+                    assertWidgetMinPx("overwrite.cancel", 35.5f);
+                    assertWidgetMinPx("overwrite.confirm", 35.5f);
+                } else if (phase == 7) {
+                    // Reload slot 1 -> verify Cancel preserved old caps and description
+                    if (lsgLoadGameFromSlot(1) != 0) {
+                        devAutotestLog("FAIL: lsgLoadGameFromSlot(1) after cancel failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    MobileSaveSlotInfo info;
+                    lsgMobileRefreshSlots();
+                    if (!lsgMobileGetSlotInfo(1, &info) || info.state != MobileSaveSlotState::Occupied
+                        || strcmp(info.description, "BeforeOverwrite") != 0
+                        || itemGetTotalCaps(gDude) != sCapsBeforeOverwrite) {
+                        devAutotestLog("FAIL: Cancel overwrite did not preserve slot 1 (desc='%s', caps=%d/%d)\n",
+                            info.description, itemGetTotalCaps(gDude), sCapsBeforeOverwrite);
+                        exit(EXIT_FAILURE);
+                    }
+                    // Add +1000 caps for Confirm Overwrite test
+                    cheatControllerEnqueue({ CheatCommandType::AddCaps, 1000, 0 });
+                    cheatControllerFlushPending();
+                } else if (phase == 8) {
+                    for (int k = 0; k < 16; k++) {
+                        enqueueInputEvent(KEY_BACKSPACE);
+                    }
+                } else if (phase == 9) {
+                    // Verify Confirm overwrite saved +1000 caps & Chinese description
+                    lsgMobileRefreshSlots();
+                    MobileSaveSlotInfo info;
+                    if (!lsgMobileGetSlotInfo(1, &info) || info.state != MobileSaveSlotState::Occupied) {
+                        devAutotestLog("FAIL: slot 1 missing after confirm overwrite\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    std::u32string decodedDesc = muiDecodeGameText(info.description);
+                    std::u32string expectedDesc = muiDecodeUtf8("AfterOverwrite\xe4\xb8\xad\xe6\x96\x87");
+                    if (decodedDesc != expectedDesc) {
+                        devAutotestLog("FAIL: Chinese overwrite description mismatch ('%s')\n", info.description);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (lsgLoadGameFromSlot(1) != 0 || itemGetTotalCaps(gDude) != sCapsBeforeOverwrite + 1000) {
+                        devAutotestLog("FAIL: Confirm overwrite did not persist new caps (%d vs %d)\n",
+                            itemGetTotalCaps(gDude), sCapsBeforeOverwrite + 1000);
+                        exit(EXIT_FAILURE);
+                    }
+                    // Verify Quick-slot promotion (lsgMobileOverwriteQuickAsManual)
+                    if (lsgQuickSaveCount() == 0) {
+                        lsgSetQuickSaveCount(10, false);
+                    }
+                    int quickSlot = -1;
+                    for (int s = 0; s < lsgGetTotalSlotCount(); s++) {
+                        if (lsgMobileIsQuickSlot(s)) {
+                            quickSlot = s;
+                            break;
+                        }
+                    }
+                    int freeManual = lsgFindFreeManualSlot();
+                    if (quickSlot < 0 || freeManual < 0 || lsgSaveGameToSlot(quickSlot, "QuickTemp") != 0) {
+                        devAutotestLog("FAIL: failed to stage quick slot %d -> free manual %d\n", quickSlot, freeManual);
+                        exit(EXIT_FAILURE);
+                    }
+                    int promoted = lsgMobileOverwriteQuickAsManual(quickSlot, freeManual, "QuickPromoted");
+                    lsgMobileRefreshSlots();
+                    MobileSaveSlotInfo qInfo, mInfo;
+                    lsgMobileGetSlotInfo(quickSlot, &qInfo);
+                    lsgMobileGetSlotInfo(freeManual, &mInfo);
+                    if (promoted != freeManual || qInfo.state != MobileSaveSlotState::Empty
+                        || mInfo.state != MobileSaveSlotState::Occupied || strcmp(mInfo.description, "QuickPromoted") != 0) {
+                        devAutotestLog("FAIL: lsgMobileOverwriteQuickAsManual failed (promoted=%d, qState=%d, mState=%d, desc='%s')\n",
+                            promoted, static_cast<int>(qInfo.state), static_cast<int>(mInfo.state), mInfo.description);
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  handheld_v130_functional_e2e PASS\n");
+                }
+            } else if (mode == 15) {
+                // handheld_v130_4x3_e2e (640x480 @ density=1.5)
+                auto assertWidgetMinPx = [&](const char* widgetId, float minDp) {
+                    MuiRect r;
+                    if (!muiGetWidgetRect(widgetId, &r)) {
+                        devAutotestLog("FAIL: %s missing widget '%s'\n", step->name, widgetId);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (r.x < -0.002f || r.y < -0.002f || (r.x + r.w) > 1.002f || (r.y + r.h) > 1.002f) {
+                        devAutotestLog("FAIL: %s widget '%s' out of bounds (%.3f,%.3f %.3fx%.3f)\n",
+                            step->name, widgetId, r.x, r.y, r.w, r.h);
+                        exit(EXIT_FAILURE);
+                    }
+                    int outW = 0, outH = 0;
+                    SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH);
+                    float density = std::max(hudGetScreenDensity(), 0.25f);
+                    float pxH = r.h * static_cast<float>(outH);
+                    float reqPx = std::floor(minDp * density) - 0.5f;
+                    if (pxH < reqPx) {
+                        devAutotestLog("FAIL: %s widget '%s' pxH=%.1f < required %.1f (density=%.2f)\n",
+                            step->name, widgetId, pxH, reqPx, density);
+                        exit(EXIT_FAILURE);
+                    }
+                };
+                static int sPadIdx = -1;
+                static SDL_GameController* sPadCtrl = nullptr;
+                static SDL_JoystickID sPadId = -1;
+                static MuiRect sArmorBefore = {};
+                static MuiRect sLeftBefore = {};
+                auto tapPadBtn = [&](SDL_GameControllerButton btn) {
+                    Uint32 now = SDL_GetTicks();
+                    SDL_Event ev;
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONDOWN;
+                    ev.common.timestamp = now;
+                    ev.cbutton.which = sPadId;
+                    ev.cbutton.button = static_cast<Uint8>(btn);
+                    ev.cbutton.state = SDL_PRESSED;
+                    SDL_PushEvent(&ev);
+                    SDL_zero(ev);
+                    ev.type = SDL_CONTROLLERBUTTONUP;
+                    ev.common.timestamp = now + 5;
+                    ev.cbutton.which = sPadId;
+                    ev.cbutton.button = static_cast<Uint8>(btn);
+                    ev.cbutton.state = SDL_RELEASED;
+                    SDL_PushEvent(&ev);
+                };
+                if (phase == 0) {
+                    settings.handheld.handheld_theme = 2;
+                    if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
+                        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+                    }
+                    sPadIdx = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 16, 0);
+                    if (sPadIdx >= 0) {
+                        sPadCtrl = SDL_GameControllerOpen(sPadIdx);
+                        if (sPadCtrl != nullptr) {
+                            sPadId = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(sPadCtrl));
+                        }
+                    }
+                } else if (phase == 1) {
+                    assertWidgetMinPx("inventory.pane.gear", 35.5f);
+                    assertWidgetMinPx("inventory.pane.info", 35.5f);
+                    assertWidgetMinPx("inventory.rotate", 35.5f);
+                    assertWidgetMinPx("inv.loadout.1", 35.5f);
+                    assertWidgetMinPx("inventory.back", 35.5f);
+                    if (!muiGetWidgetRect("inventory.slot.armor", &sArmorBefore)
+                        || !muiGetWidgetRect("inventory.slot.left", &sLeftBefore)) {
+                        devAutotestLog("FAIL: missing inventory equip slot rects\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 2) {
+                    float sx = 0.0f, sy = 0.0f;
+                    if (!muiGetWidgetCenter("inventory.pid.40", &sx, &sy)) {
+                        devAutotestLog("FAIL: missing inventory.pid.40 for drag jitter test\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    float x0 = sx * screenGetWidth();
+                    float y0 = sy * screenGetHeight();
+                    gV130MidDragArmorY = sArmorBefore.y;
+                    gV130MidDragLeftY = sLeftBefore.y;
+                    gV130MidDragChecked = false;
+                    gV130MidDragCheckFrame = 14;
+                    devAutotestStartTouch(x0, y0, x0 + 180.0f, y0 + 20.0f, 4, 24);
+                } else if (phase == 3) {
+                    if (!gV130MidDragChecked) {
+                        devAutotestLog("FAIL: inventory [Gear] mid-drag stability check did not run\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    MuiRect armorAfter, leftAfter;
+                    if (!muiGetWidgetRect("inventory.slot.armor", &armorAfter)
+                        || !muiGetWidgetRect("inventory.slot.left", &leftAfter)) {
+                        devAutotestLog("FAIL: inventory slots disappeared after drag\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (std::fabs(armorAfter.y - sArmorBefore.y) > 0.002f
+                        || std::fabs(leftAfter.y - sLeftBefore.y) > 0.002f) {
+                        devAutotestLog("FAIL: inventory [Gear] slots shifted after drag (armor %.4f->%.4f, left %.4f->%.4f)\n",
+                            sArmorBefore.y, armorAfter.y, sLeftBefore.y, leftAfter.y);
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 4) {
+                    assertWidgetMinPx("character.details", 35.5f);
+                    assertWidgetMinPx("character.nav.back", 35.5f);
+                    tapPadBtn(SDL_CONTROLLER_BUTTON_Y);
+                } else if (phase == 5) {
+                    assertWidgetMinPx("character.card.close", 35.5f);
+                    tapPadBtn(SDL_CONTROLLER_BUTTON_Y);
+                } else if (phase == 6) {
+                    float cx = 0.0f, cy = 0.0f;
+                    if (muiGetWidgetCenter("character.card.close", &cx, &cy)) {
+                        devAutotestLog("FAIL: Character [Details] drawer did not close on Gamepad Y\n");
+                        exit(EXIT_FAILURE);
+                    }
+                } else if (phase == 7) {
+                    float cx = 0.0f, cy = 0.0f;
+                    if (muiGetWidgetCenter("character.card.close", &cx, &cy)) {
+                        devAutotestLog("FAIL: Character [Details] drawer did not close on button\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (sPadCtrl != nullptr) {
+                        SDL_GameControllerClose(sPadCtrl);
+                        sPadCtrl = nullptr;
+                    }
+                    if (sPadIdx >= 0) {
+                        SDL_JoystickDetachVirtual(sPadIdx);
+                        sPadIdx = -1;
+                    }
+                    devAutotestLog("  handheld_v130_4x3_e2e PASS\n");
+                }
+            } else if (mode == 16) {
+                devAutotestLog("MIG_THEME=%d\n", settings.handheld.handheld_theme);
+                settingsSave();
             }
             break;
         }
@@ -11044,6 +11707,23 @@ void devAutotestPump()
 {
     if (!gDevAutotestEnabled || gDevAutotestTouchFrame == -1) {
         return;
+    }
+
+    if (gV130MidDragCheckFrame >= 0 && gDevAutotestTouchFrame == gV130MidDragCheckFrame) {
+        gV130MidDragCheckFrame = -1;
+        MuiRect armorDuring, leftDuring;
+        if (!muiGetWidgetRect("inventory.slot.armor", &armorDuring)
+            || !muiGetWidgetRect("inventory.slot.left", &leftDuring)) {
+            devAutotestLog("FAIL: inventory slots disappeared mid-drag (frame %d)\n", gDevAutotestTouchFrame);
+            exit(EXIT_FAILURE);
+        }
+        if (std::fabs(armorDuring.y - gV130MidDragArmorY) > 0.002f
+            || std::fabs(leftDuring.y - gV130MidDragLeftY) > 0.002f) {
+            devAutotestLog("FAIL: inventory [Gear] slots jittered mid-drag (armor %.4f->%.4f, left %.4f->%.4f)\n",
+                gV130MidDragArmorY, armorDuring.y, gV130MidDragLeftY, leftDuring.y);
+            exit(EXIT_FAILURE);
+        }
+        gV130MidDragChecked = true;
     }
 
     if (devAutotestTouchTick()) {

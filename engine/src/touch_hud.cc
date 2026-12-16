@@ -201,13 +201,6 @@ namespace {
         { InterfaceFrameId::DeathBlossomKick, { 145, "PIERCING" } },
     };
 
-    // HUD colors on top of the mobile UI theme.
-    const MuiColor kPanelColor = muiRgb(0x0B120D, 200);
-    const MuiColor kHpRed = muiRgb(0xFF4A3A);
-    const MuiColor kWarning = muiRgb(0xFFB000);
-    // Active hand's slot.
-    const MuiColor kActiveHand = muiRgb(0x1C3A22);
-
     enum class ButtonLook {
         Normal,
         Active,
@@ -547,7 +540,7 @@ namespace {
         MuiRect hint = { safe.centerX() - width / 2.0f, safe.y + ui.dp(38.0f), width, height };
         bool pressed = false;
         bool tapped = ui.touchable("hud.target_hint", hint, &pressed);
-        muiFillRoundRect(hint, ui.dp(6.0f), pressed ? theme.buttonPressed : kPanelColor);
+        muiFillRoundRect(hint, ui.dp(6.0f), pressed ? theme.buttonPressed : muiSkinPalette().crtBg.withAlpha(205));
         muiStrokeRoundRect(hint, ui.dp(6.0f), ui.dp(1.2f), theme.accent);
         muiDrawIcon(MuiIcon::Target, hint.x + padding + iconSize / 2.0f, hint.centerY(), iconSize, theme.accent);
         muiDrawTextAligned(name, { hint.x + padding + iconSize + ui.dp(8.0f), hint.y, width, hint.h }, size, theme.text, MuiAlign::Start, MuiAlign::Center);
@@ -559,24 +552,25 @@ namespace {
     void drawIconLabelButton(MuiContext& ui, const MuiRect& rect, MuiIcon icon, const std::u32string& label, MuiButtonStyle style, bool pressed)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool skin = muiSkinIsRetroTheme();
         MuiColor textColor = theme.buttonText;
 
         if (skin) {
             muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, U"", 0.0f, style, pressed, false);
             if (style == MuiButtonStyle::Danger) {
-                textColor = muiRgb(0xFFB4AC);
+                textColor = pal.dangerFg;
             } else if (style == MuiButtonStyle::Primary) {
-                textColor = kSkinAmber;
+                textColor = pal.warningAccent;
             } else if (style == MuiButtonStyle::AccentBorder) {
-                textColor = kSkinCrtGreenBright;
+                textColor = pal.phosphorBright;
             } else {
-                textColor = muiRgb(0xDCE3CE);
+                textColor = pal.textPrimary;
             }
         } else {
-            MuiColor fill = pressed ? theme.buttonPressed : (style == MuiButtonStyle::Danger ? muiRgb(0x3B1815) : (style == MuiButtonStyle::Primary ? theme.buttonPrimary : theme.button));
-            MuiColor border = style == MuiButtonStyle::Danger ? kSkinDangerRed : (pressed || style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonBorder);
-            textColor = style == MuiButtonStyle::Danger ? muiRgb(0xFFB4AC) : (style == MuiButtonStyle::Primary && !pressed ? theme.buttonPrimaryText : theme.accent);
+            MuiColor fill = pressed ? theme.buttonPressed : (style == MuiButtonStyle::Danger ? pal.dangerFill : (style == MuiButtonStyle::Primary ? theme.buttonPrimary : theme.button));
+            MuiColor border = style == MuiButtonStyle::Danger ? pal.dangerBorder : (pressed || style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonBorder);
+            textColor = style == MuiButtonStyle::Danger ? pal.dangerFg : (style == MuiButtonStyle::Primary && !pressed ? theme.buttonPrimaryText : theme.accent);
             muiFillRoundRect(rect, ui.dp(theme.radius), fill);
             muiStrokeRoundRect(rect, ui.dp(theme.radius), ui.dp(1.5f), border);
         }
@@ -693,13 +687,14 @@ namespace {
             || (id == HudElementId::EndCombat && settings.enhancements.combat_end_buttons_by_situation && gCombatEndOutlook == CombatEndOutlook::EndsThisRound);
         bool confirmArmed = isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive() && gEndTurnConfirm.isArmed(ui.now);
 
+        const MuiThemePalette& pal = muiSkinPalette();
         if (id == HudElementId::EndTurn || id == HudElementId::EndCombat) {
             std::u32string label = muiDecodeGameText(text(id == HudElementId::EndTurn ? HudText { 1364, "End Turn" } : HudText { 1365, "End Combat" }));
             bool activePress = pressed && look != ButtonLook::Disabled;
             muiSkinDrawRedButton(rect, ui.pixelsPerDp, label, ui.dp(11.5f), activePress || confirmArmed, true, focused || confirmArmed);
             if (confirmArmed) {
                 float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ui.now) * 0.015f);
-                muiStrokeRoundRect(rect.inset(-ui.dp(1.5f)), ui.dp(5.0f), ui.dp(2.0f), kSkinAmber.withAlpha(static_cast<Uint8>(140 + 115 * pulse)));
+                muiStrokeRoundRect(rect.inset(-ui.dp(1.5f)), ui.dp(5.0f), ui.dp(2.0f), pal.focusBracket.withAlpha(static_cast<Uint8>(140 + 115 * pulse)));
             }
             if (look == ButtonLook::Disabled) {
                 muiFillRect(rect, muiRgb(0x000000, 120));
@@ -716,10 +711,10 @@ namespace {
 
             MuiColor iconColor = look == ButtonLook::Disabled
                 ? theme.textDim
-                : (activePress ? kSkinAmber
-                               : (look == ButtonLook::Active ? kSkinCrtGreenBright : muiRgb(0xD8DFC8)));
+                : (activePress ? pal.warningAccent
+                               : (look == ButtonLook::Active ? pal.phosphorBright : pal.textPrimary));
             if (id == HudElementId::RadialSystem || id == HudElementId::RadialTactical) {
-                iconColor = activePress ? muiRgb(0xFFF6D0) : kSkinAmber;
+                iconColor = activePress ? pal.focusBracket : pal.warningAccent;
             }
 
             float iconSize = std::min(rect.h * 0.52f, ui.dp(20.0f));
@@ -728,7 +723,7 @@ namespace {
 
             if (look == ButtonLook::Active) {
                 float dotR = ui.dp(2.6f);
-                muiFillCircle(rect.right() - ui.dp(6.0f), rect.y + ui.dp(6.0f), dotR, kSkinCrtGreen);
+                muiFillCircle(rect.right() - ui.dp(6.0f), rect.y + ui.dp(6.0f), dotR, pal.phosphorPrimary);
             }
         }
 
@@ -807,32 +802,33 @@ namespace {
             return;
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         ui.mark(elementWidgetId(HudElementId::StatusCapsule), rect);
-        muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, false, false);
+        muiSkinDrawSurfacePanel(rect, ui.pixelsPerDp, MuiSurfaceVariant::Card, false);
 
         int hp = std::max(critterGetHitPoints(gDude), 0);
         int maxHp = std::max(critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS), 1);
         int ac = critterGetStat(gDude, STAT_ARMOR_CLASS);
         bool lowHp = hp < static_cast<int>(maxHp * 0.25f);
 
-        MuiRect inner = rect.inset(ui.dp(6.0f), ui.dp(5.0f));
-        float labelW = ui.dp(17.0f);
-        float gap = ui.dp(3.0f);
-        float acSectionW = ui.dp(52.0f);
-        float hpSectionW = std::max(inner.w - acSectionW - ui.dp(6.0f), ui.dp(56.0f));
+        MuiRect inner = rect.inset(ui.dp(6.0f), ui.dp(4.0f));
+        float labelW = std::min(ui.dp(17.0f), inner.w * 0.13f);
+        float gap = ui.dp(2.5f);
+        float acSectionW = std::min(ui.dp(52.0f), inner.w * 0.37f);
+        float hpSectionW = std::max(inner.w - acSectionW - ui.dp(6.0f), ui.dp(50.0f));
 
         float labelSize = ui.dp(10.0f);
         // HP label + LED number
-        muiDrawTextAligned(U"HP", { inner.x, inner.y, labelW, inner.h }, labelSize, kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(U"HP", { inner.x, inner.y, labelW, inner.h }, labelSize, pal.textMuted, MuiAlign::Start, MuiAlign::Center);
         MuiRect hpLed = { inner.x + labelW + gap, inner.y, std::max(hpSectionW - labelW - gap, ui.dp(30.0f)), inner.h };
         std::string hpStr = std::to_string(hp) + "/" + std::to_string(maxHp);
         muiSkinDrawLedNumber(hpLed, ui.pixelsPerDp, hpStr, lowHp);
 
         // Divider + AC label + LED number
         float divX = inner.x + hpSectionW + ui.dp(2.0f);
-        muiDrawLine(divX, inner.y + ui.dp(2.0f), divX, inner.bottom() - ui.dp(2.0f), ui.dp(1.0f), kSkinSteelDark);
+        muiDrawLine(divX, inner.y + ui.dp(2.0f), divX, inner.bottom() - ui.dp(2.0f), ui.dp(1.0f), pal.divider);
         float acX = divX + ui.dp(4.0f);
-        muiDrawTextAligned(U"AC", { acX, inner.y, labelW, inner.h }, labelSize, kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(U"AC", { acX, inner.y, labelW, inner.h }, labelSize, pal.textMuted, MuiAlign::Start, MuiAlign::Center);
         MuiRect acLed = { acX + labelW + gap, inner.y, std::max(inner.right() - (acX + labelW + gap), ui.dp(22.0f)), inner.h };
         muiSkinDrawLedNumber(acLed, ui.pixelsPerDp, std::to_string(std::max(ac, 0)), false);
 
@@ -845,11 +841,11 @@ namespace {
 
         unsigned char* palette = directDrawGetPalette();
         for (const InterfaceIndicator& indicator : gIndicators) {
-            Color pal = indicator.color;
+            Color palIdx = indicator.color;
             MuiColor col = {
-                static_cast<Uint8>(palette[pal * 3] << 2),
-                static_cast<Uint8>(palette[pal * 3 + 1] << 2),
-                static_cast<Uint8>(palette[pal * 3 + 2] << 2),
+                static_cast<Uint8>(palette[palIdx * 3] << 2),
+                static_cast<Uint8>(palette[palIdx * 3 + 1] << 2),
+                static_cast<Uint8>(palette[palIdx * 3 + 2] << 2),
                 255,
             };
             pills.push_back({ muiDecodeGameText(indicator.text), col });
@@ -857,13 +853,13 @@ namespace {
 
         if (pills.empty()) {
             if (dudeHasState(DUDE_STATE_SNEAKING)) {
-                pills.push_back({ muiDecodeGameText(text({ 109, "Sneak" })), kSkinCrtGreen });
+                pills.push_back({ muiDecodeGameText(text({ 109, "Sneak" })), pal.phosphorPrimary });
             }
             if (critterGetPoison(gDude) > 0) {
                 pills.push_back({ muiDecodeGameText(text({ 1359, "Poisoned" })), muiRgb(0xA45BFF) });
             }
             if (critterGetRadiation(gDude) >= RADATION_INDICATOR_THRESHOLD) {
-                pills.push_back({ muiDecodeGameText(text({ 1360, "Radiated" })), kSkinDangerRed });
+                pills.push_back({ muiDecodeGameText(text({ 1360, "Radiated" })), pal.dangerBorder });
             }
         }
 
@@ -879,7 +875,7 @@ namespace {
                     break;
                 }
                 MuiRect chip = { px, py, pw, pillH };
-                muiFillRoundRect(chip, ui.dp(2.5f), kSkinCrtBg.withAlpha(230));
+                muiFillRoundRect(chip, ui.dp(2.5f), pal.crtBg.withAlpha(230));
                 muiStrokeRoundRect(chip, ui.dp(2.5f), ui.dp(1.0f), pill.color.withAlpha(210));
                 muiDrawTextAligned(pill.text, chip, pillSize, pill.color, MuiAlign::Center, MuiAlign::Center);
                 px += pw + pillGap;
@@ -895,6 +891,7 @@ namespace {
             return;
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         bool showApNumber = isInCombat() && gActionPoints >= 0;
         int bulbCount = std::clamp(gMaxActionPoints, 1, 16);
 
@@ -902,13 +899,13 @@ namespace {
         float gap = ui.dp(4.0f);
         MuiRect ledRect = { rect.right() - ui.dp(30.0f), rect.y + ui.dp(1.0f), ui.dp(29.0f), rect.h - ui.dp(2.0f) };
         MuiRect apLabelRect = { rect.right() - rightBoxW, rect.y, ui.dp(18.0f), rect.h };
-        muiDrawTextAligned(U"AP", apLabelRect, ui.dp(10.0f), kSkinBronze, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(U"AP", apLabelRect, ui.dp(10.0f), pal.textMuted, MuiAlign::Start, MuiAlign::Center);
         muiSkinDrawLedNumber(ledRect, ui.pixelsPerDp, showApNumber ? std::to_string(gActionPoints) : "--", gActionPoints == -1);
 
         // Glowing circular green AP LED domes inside a dark CRT trough.
         MuiRect trough = { rect.x, rect.y + ui.dp(2.0f), std::max(rect.w - rightBoxW - gap, ui.dp(40.0f)), rect.h - ui.dp(4.0f) };
-        muiFillRoundRect(trough, ui.dp(3.0f), kSkinCrtBg);
-        muiStrokeRoundRect(trough, ui.dp(3.0f), ui.dp(1.0f), kSkinSteelDark);
+        muiFillRoundRect(trough, ui.dp(3.0f), pal.crtBg);
+        muiStrokeRoundRect(trough, ui.dp(3.0f), ui.dp(1.0f), pal.divider);
 
         float pad = ui.dp(4.0f);
         float avail = std::max(trough.w - pad * 2.0f, 4.0f);
@@ -925,19 +922,19 @@ namespace {
         float r = diameter * 0.5f;
 
         for (int index = 0; index < bulbCount; index++) {
-            MuiColor bulb = kSkinLedOff;
+            MuiColor bulb = pal.ledOff;
             bool lit = false;
             if (gActionPoints == -1) {
-                bulb = kSkinLedRed;
+                bulb = pal.dangerBorder;
                 lit = true;
             } else if (index < gActionPoints) {
-                bulb = kSkinCrtGreen;
+                bulb = pal.phosphorPrimary;
                 lit = true;
             } else if (index < gActionPoints + gBonusActionPoints) {
-                bulb = kSkinAmber;
+                bulb = pal.warningAccent;
                 lit = true;
             }
-            muiFillCircle(cx, cy, r * 1.15f, kSkinSteelDark);
+            muiFillCircle(cx, cy, r * 1.15f, pal.crtShadow);
             muiFillCircle(cx, cy, r, bulb);
             if (lit) {
                 muiFillCircle(cx - r * 0.25f, cy - r * 0.25f, r * 0.35f, muiRgb(0xFFFFFF, 160));
@@ -956,7 +953,6 @@ namespace {
     // the ammo like the other buttons' names.
     void buildHand(MuiContext& ui, const MuiRect& rect, Hand hand)
     {
-        const MuiTheme& theme = muiTheme();
         InterfaceHandInfo info;
         if (!interfaceGetHandInfo(hand, &info)) {
             return;
@@ -983,26 +979,29 @@ namespace {
         }
         updateTooltip(ui, widget, rect, pressed, longPressed, tooltip);
 
+        const MuiThemePalette& pal = muiSkinPalette();
         bool focused = muiFocusIsFocused(widget);
         if (active) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
-            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.5f), pressed ? kSkinFocusGold : kSkinAmber);
+            MuiColor activeBorder = pressed ? pal.focusBracket : (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen ? pal.phosphorPrimary : pal.warningAccent);
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.5f), activeBorder);
         } else {
-            muiFillRoundRect(rect, ui.dp(2.5f), pressed ? muiRgb(0x2E312B) : muiRgb(0x1E201C, 235));
-            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), kSkinSteelLight.withAlpha(140));
+            muiFillRoundRect(rect, ui.dp(2.5f), pressed ? pal.selectedFill : pal.panelBg.withAlpha(235));
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), pal.bezelOuter.withAlpha(140));
         }
 
         Uint8 alpha = active && !info.disabled ? 255 : 135;
         MuiRect inner = rect.inset(ui.dp(4.0f), ui.dp(3.0f));
 
         // Compact single-line name at bottom.
-        float nameSize = ui.dp(9.5f);
+        bool compactSlot = rect.h <= ui.dp(46.0f);
+        float nameSize = ui.dp(compactSlot ? 8.5f : 9.5f);
         float nameLine = muiLineHeight(nameSize);
-        float badgeH = active ? ui.dp(12.0f) : 0.0f;
-        float rowHeight = std::max(inner.h - nameLine - ui.dp(1.0f), ui.dp(16.0f));
+        float badgeH = active ? ui.dp(compactSlot ? 10.5f : 12.0f) : 0.0f;
+        float rowHeight = std::max(inner.h - nameLine - ui.dp(1.0f), ui.dp(14.0f));
 
         // Ammo LED counter on the right when weapon uses ammo.
-        float ammoWidth = ammo ? ui.dp(34.0f) : 0.0f;
+        float ammoWidth = ammo ? std::min(ui.dp(compactSlot ? 30.0f : 34.0f), inner.w * 0.42f) : 0.0f;
         float gap = ammo ? ui.dp(3.0f) : 0.0f;
         float artWidth = std::max(inner.w - ammoWidth - gap, ui.dp(20.0f));
         MuiRect art = { inner.x, inner.y, artWidth, rowHeight };
@@ -1016,7 +1015,7 @@ namespace {
             }
         } else {
             float iconSize = std::min(art.h * 0.85f, ui.dp(22.0f));
-            muiDrawIcon(hand == HAND_LEFT ? MuiIcon::Fist : MuiIcon::Kick, art.centerX(), art.centerY(), iconSize, (active ? kSkinCrtGreenBright : kSkinBronze).withAlpha(alpha));
+            muiDrawIcon(hand == HAND_LEFT ? MuiIcon::Fist : MuiIcon::Kick, art.centerX(), art.centerY(), iconSize, (active ? pal.phosphorBright : pal.textMuted).withAlpha(alpha));
         }
 
         if (ammo) {
@@ -1024,11 +1023,11 @@ namespace {
             std::u32string size = U"/" + numberText(info.ammoCapacity);
             float countSize = ui.dp(12.0f);
             float sizeSize = ui.dp(8.5f);
-            MuiColor countColor = info.ammoQuantity == 0 ? kSkinDangerRed : kSkinCrtGreenBright;
+            MuiColor countColor = info.ammoQuantity == 0 ? pal.dangerBorder : pal.phosphorBright;
             MuiRect ammoCol = { art.right() + gap, inner.y + badgeH * 0.4f, ammoWidth, std::max(rowHeight - badgeH * 0.4f, ui.dp(12.0f)) };
             float countH = muiLineHeight(countSize);
             muiDrawTextAligned(count, { ammoCol.x, ammoCol.centerY() - countH * 0.7f, ammoCol.w, countH }, countSize, countColor.withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
-            muiDrawTextAligned(size, { ammoCol.x, ammoCol.centerY() + ui.dp(1.5f), ammoCol.w, muiLineHeight(sizeSize) }, sizeSize, kSkinCrtGreenDim.withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(size, { ammoCol.x, ammoCol.centerY() + ui.dp(1.5f), ammoCol.w, muiLineHeight(sizeSize) }, sizeSize, pal.phosphorDim.withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
         }
 
         // Mode + AP corner badge on the active hand slot.
@@ -1055,17 +1054,17 @@ namespace {
                 float bSize = ui.dp(8.5f);
                 float bw = std::min(muiTextWidth(modeText, bSize) + ui.dp(6.0f), inner.w * 0.78f);
                 MuiRect badge = { inner.right() - bw, inner.y, bw, ui.dp(11.5f) };
-                muiFillRoundRect(badge, ui.dp(2.0f), kSkinSteelDark.withAlpha(225));
-                muiStrokeRoundRect(badge, ui.dp(2.0f), ui.dp(0.8f), kSkinBronze);
+                muiFillRoundRect(badge, ui.dp(2.0f), pal.crtShadow.withAlpha(225));
+                muiStrokeRoundRect(badge, ui.dp(2.0f), ui.dp(0.8f), pal.divider);
                 float fitB = muiFitTextSize(modeText, bw - ui.dp(3.0f), bSize, ui.dp(7.0f));
-                muiDrawTextAligned(modeText, badge, fitB, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+                muiDrawTextAligned(modeText, badge, fitB, pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
             }
         }
 
         // Item / attack name along bottom edge.
         float nameY = inner.bottom() - nameLine;
         float fitN = muiFitTextSize(name, inner.w, nameSize, ui.dp(7.5f));
-        drawShadowedText(ui, name, { inner.x, nameY, inner.w, nameLine }, fitN, (active ? kSkinCrtGreenBright : muiRgb(0xB8C0AC)).withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
+        drawShadowedText(ui, name, { inner.x, nameY, inner.w, nameLine }, fitN, (active ? pal.phosphorBright : pal.textMuted).withAlpha(alpha), MuiAlign::Center, MuiAlign::Center);
 
         if (focused) {
             muiSkinDrawFocusBrackets(rect, ui.pixelsPerDp, ui.now);
@@ -1281,11 +1280,12 @@ namespace {
             // The name and the lightning as the HUD's icons, the AP as the
             // inventory's values. A mode whose aimed one is chosen is lit as
             // the active hand: framed, its fill.
+            const MuiThemePalette& pal = muiSkinPalette();
             bool parent = pairStarts[index] && chips[index + 1].selected;
-            MuiColor fill = pressed ? theme.buttonPressed : (chip.selected ? theme.buttonPrimary : (parent ? kActiveHand : theme.button));
-            MuiColor border = chip.selected || pressed || parent ? theme.accent : (chip.warning ? kWarning : theme.buttonBorder);
-            MuiColor color = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? kWarning : theme.accent);
-            MuiColor costColor = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? kWarning : theme.text);
+            MuiColor fill = pressed ? theme.buttonPressed : (chip.selected ? theme.buttonPrimary : (parent ? pal.selectedFill : theme.button));
+            MuiColor border = chip.selected || pressed || parent ? theme.accent : (chip.warning ? pal.warningAccent : theme.buttonBorder);
+            MuiColor color = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? pal.warningAccent : theme.accent);
+            MuiColor costColor = chip.selected && !pressed ? theme.buttonPrimaryText : (chip.warning ? pal.warningAccent : theme.text);
             float round = ui.dp(6.0f);
             float facing = ui.dp(3.0f);
             float leftRound = index > 0 && pairStarts[index - 1] ? facing : round;
@@ -1347,7 +1347,7 @@ namespace {
         // world.
         if (overflow) {
             MuiRect track = { view.x, strip.bottom() + barGap, view.w, barHeight };
-            muiFillRoundRect(track, barHeight / 2.0f, kPanelColor);
+            muiFillRoundRect(track, barHeight / 2.0f, muiSkinPalette().crtBg.withAlpha(205));
             float thumbWidth = std::max(track.w * view.w / total, ui.dp(16.0f));
             float maxOffset = total - view.w;
             float thumbX = track.x + (track.w - thumbWidth) * std::clamp(offset / maxOffset, 0.0f, 1.0f);
@@ -1390,7 +1390,7 @@ namespace {
             };
 
             MuiRect chip = { x, rect.y, widths[index], rect.h };
-            drawPanel(ui, chip, kPanelColor, color);
+            drawPanel(ui, chip, muiSkinPalette().crtBg.withAlpha(205), color);
             muiDrawTextAligned(texts[index], chip, size, color, MuiAlign::Center, MuiAlign::Center);
             x += widths[index] + gap;
         }
@@ -1420,7 +1420,7 @@ namespace {
         float size = ui.dp(14.0f);
         float padding = ui.dp(10.0f);
 
-        drawPanel(ui, rect, muiRgb(0x0B120D, 225), theme.panelBorder);
+        drawPanel(ui, rect, muiSkinPalette().crtBg.withAlpha(225), theme.panelBorder);
 
         std::vector<std::string> messages(gMessages.begin(), gMessages.end());
         MuiRect content = rect.inset(padding);
@@ -1726,13 +1726,15 @@ namespace {
 
     void buildGamepadHints(MuiContext& ui, const MuiRect& safe)
     {
+        const MuiThemePalette& pal = muiSkinPalette();
+        float safeWidthDp = safe.w / std::max(ui.pixelsPerDp, 0.1f);
         float barH = ui.dp(20.0f);
         MuiRect bar = { safe.x, safe.bottom() - barH, safe.w, barH };
         ui.mark(elementWidgetId(HudElementId::GamepadHints), bar);
         gElementRects[static_cast<int>(HudElementId::GamepadHints)] = bar;
 
-        muiFillRect(bar, muiRgb(0x070907, 215));
-        muiFillRect({ bar.x, bar.y, bar.w, ui.dp(1.0f) }, kSkinBronze.withAlpha(190));
+        muiFillRect(bar, pal.crtBg.withAlpha(220));
+        muiFillRect({ bar.x, bar.y, bar.w, ui.dp(1.0f) }, pal.divider.withAlpha(190));
 
         struct HintEntry {
             GamepadHintButton btn;
@@ -1778,14 +1780,15 @@ namespace {
             entries.push_back({ GamepadHintButton::LB, muiDecodeGameText(text({ 1305, "System Wheel" })) });
             entries.push_back({ GamepadHintButton::RB, muiDecodeGameText(text({ 1306, "Tactics Wheel" })) });
         }
-        if (entries.size() > 5) {
-            entries.resize(5);
+        size_t maxHints = safeWidthDp < 500.0f ? 4u : 5u;
+        if (entries.size() > maxHints) {
+            entries.resize(maxHints);
         }
 
         float textSize = ui.dp(10.5f);
         float keySize = ui.dp(9.5f);
-        float itemGap = ui.dp(10.0f);
-        float keyPad = ui.dp(4.0f);
+        float itemGap = ui.dp(safeWidthDp < 500.0f ? 6.0f : 10.0f);
+        float keyPad = ui.dp(safeWidthDp < 500.0f ? 3.0f : 4.0f);
         float keyGap = ui.dp(3.0f);
 
         std::vector<std::u32string> keyLabels;
@@ -1804,10 +1807,14 @@ namespace {
             totalW += w;
         }
 
-        float scaleDown = totalW > bar.w - ui.dp(16.0f) ? std::max((bar.w - ui.dp(16.0f)) / totalW, 0.78f) : 1.0f;
-        textSize *= scaleDown;
-        keySize *= scaleDown;
-        itemGap *= scaleDown;
+        float maxBarW = bar.w - ui.dp(16.0f);
+        float minTextSize = safeWidthDp < 500.0f ? ui.dp(10.5f) : ui.dp(8.2f);
+        if (totalW > maxBarW) {
+            float scaleDown = std::max(maxBarW / totalW, 0.78f);
+            textSize = std::max(minTextSize, textSize * scaleDown);
+            keySize = std::max(ui.dp(9.0f), keySize * scaleDown);
+            itemGap *= scaleDown;
+        }
 
         totalW = 0.0f;
         for (size_t i = 0; i < entries.size(); i++) {
@@ -1833,15 +1840,15 @@ namespace {
             float lw = muiTextWidth(entries[i].label, textSize);
             if (entries[i].highlight) {
                 MuiRect hiPill = { x - ui.dp(3.0f), pillY - ui.dp(1.0f), itemWidths[i] + ui.dp(6.0f), pillH + ui.dp(2.0f) };
-                muiFillRoundRect(hiPill, ui.dp(3.0f), muiRgb(0x362909, 235));
-                muiStrokeRoundRect(hiPill, ui.dp(3.0f), ui.dp(1.0f), kSkinFocusGold);
+                muiFillRoundRect(hiPill, ui.dp(3.0f), pal.selectedFill.withAlpha(235));
+                muiStrokeRoundRect(hiPill, ui.dp(3.0f), ui.dp(1.0f), pal.focusBracket);
             }
-            muiFillRoundRect(keyCap, ui.dp(2.5f), entries[i].highlight ? muiRgb(0x4A380C) : muiRgb(0x23251E));
-            muiStrokeRoundRect(keyCap, ui.dp(2.5f), ui.dp(0.9f), entries[i].highlight ? kSkinFocusGold : kSkinBronze);
-            muiDrawTextAligned(keyLabels[i], keyCap, keySize, entries[i].highlight ? kSkinFocusGold : kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            muiFillRoundRect(keyCap, ui.dp(2.5f), entries[i].highlight ? pal.selectedFill : pal.panelBg);
+            muiStrokeRoundRect(keyCap, ui.dp(2.5f), ui.dp(0.9f), entries[i].highlight ? pal.focusBracket : pal.divider);
+            muiDrawTextAligned(keyLabels[i], keyCap, keySize, entries[i].highlight ? pal.focusBracket : pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
 
             float lx = keyCap.right() + keyGap;
-            muiDrawTextAligned(entries[i].label, { lx, bar.y + ui.dp(0.5f), lw, bar.h }, textSize, entries[i].highlight ? kSkinAmber : muiRgb(0xDCE3D0), MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(entries[i].label, { lx, bar.y + ui.dp(0.5f), lw, bar.h }, textSize, entries[i].highlight ? pal.warningAccent : pal.textPrimary, MuiAlign::Start, MuiAlign::Center);
             x += itemWidths[i] + itemGap;
         }
         muiPopClip();
@@ -1964,11 +1971,20 @@ namespace {
         bool endTurn = !bySituation || gCombatEndOutlook != CombatEndOutlook::EndsThisRound;
         bool endCombat = !bySituation || gCombatEndOutlook != CombatEndOutlook::Refused;
 
+        float safeWidthDp = safe.w / std::max(ui.pixelsPerDp, 0.1f);
+        float safeHeightDp = safe.h / std::max(ui.pixelsPerDp, 0.1f);
+        bool compactHud = showTouchChrome && (safeWidthDp < 520.0f || safeHeightDp < 370.0f);
+        bool compactTop = compactHud || (showTouchChrome && safeWidthDp < 540.0f);
+
         HudLayout layout = hudLayoutLandscape();
+        if (compactHud) {
+            layout.margin = 4.0f;
+            layout.gap = 3.0f;
+        }
         for (HudGroupSpec& group : layout.groups) {
             if (group.id == HudGroupId::StatusCapsule) {
-                group.anchor = showTouchChrome ? HudAnchor::Top : HudAnchor::TopLeft;
-                group.avoidOthers = showTouchChrome;
+                group.anchor = (showTouchChrome && !compactTop) ? HudAnchor::Top : HudAnchor::TopLeft;
+                group.avoidOthers = showTouchChrome && !compactTop;
             }
 
             if (group.id == HudGroupId::Indicators || group.id == HudGroupId::GamepadHints) {
@@ -1991,6 +2007,75 @@ namespace {
                 }),
                     line.end());
             }
+
+            if (compactHud) {
+                if (group.id == HudGroupId::System || group.id == HudGroupId::Screens || group.id == HudGroupId::Log) {
+                    for (auto& line : group.lines) {
+                        for (HudElementSpec& el : line) {
+                            el.width = 36.0f;
+                            el.height = 36.0f;
+                        }
+                    }
+                } else if (group.id == HudGroupId::Tools) {
+                    std::vector<HudElementSpec> flatTools;
+                    for (const auto& line : group.lines) {
+                        for (HudElementSpec el : line) {
+                            el.width = 36.0f;
+                            el.height = 36.0f;
+                            flatTools.push_back(el);
+                        }
+                    }
+                    group.lines.clear();
+                    if (!flatTools.empty()) {
+                        float availToolsH = safeHeightDp - (4.0f + 36.0f + 4.0f) - (4.0f + 36.0f + 4.0f);
+                        float singleColH = static_cast<float>(flatTools.size()) * 36.0f
+                            + static_cast<float>(flatTools.size() > 1 ? flatTools.size() - 1 : 0) * 3.0f;
+                        group.flow = HudFlow::Columns;
+                        if (flatTools.size() > 2 && singleColH > availToolsH) {
+                            // Split into 2 columns (2x2 max) so Tools stays strictly between System and Log.
+                            std::vector<HudElementSpec> col0, col1;
+                            for (size_t idx = 0; idx < flatTools.size(); idx++) {
+                                if (idx < (flatTools.size() + 1) / 2) {
+                                    col0.push_back(flatTools[idx]);
+                                } else {
+                                    col1.push_back(flatTools[idx]);
+                                }
+                            }
+                            group.lines.push_back(std::move(col0));
+                            if (!col1.empty()) {
+                                group.lines.push_back(std::move(col1));
+                            }
+                        } else {
+                            group.lines.push_back(std::move(flatTools));
+                        }
+                    }
+                } else if (group.id == HudGroupId::StatusCapsule) {
+                    for (auto& line : group.lines) {
+                        for (HudElementSpec& el : line) {
+                            if (el.id == HudElementId::StatusCapsule) {
+                                el.width = 144.0f;
+                                el.height = 28.0f;
+                            }
+                        }
+                    }
+                } else if (group.id == HudGroupId::Weapon) {
+                    float handW = safeWidthDp < 460.0f ? 74.0f : 78.0f;
+                    float handH = safeWidthDp < 460.0f ? 42.0f : 44.0f;
+                    group.padding = 4.0f;
+                    for (auto& line : group.lines) {
+                        for (HudElementSpec& el : line) {
+                            if (el.id == HudElementId::Modes) {
+                                el.height = 34.0f;
+                            } else if (el.id == HudElementId::Status) {
+                                el.height = 16.0f;
+                            } else if (el.id == HudElementId::HandLeft || el.id == HudElementId::HandRight) {
+                                el.width = handW;
+                                el.height = handH;
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (!partyOrders && muiIsActionListOpen("hud.orders")) {
             muiCloseActionList();
@@ -2002,27 +2087,36 @@ namespace {
         MuiRect weaponGroup = { safe.right() - ui.dp(220.0f), safe.bottom() - hintReserve - ui.dp(90.0f), ui.dp(210.0f), ui.dp(86.0f) };
         MuiRect weaponPanelRect = weaponGroup;
         MuiRect systemGroup = { safe.x + ui.dp(6.0f), safe.y + ui.dp(6.0f), ui.dp(132.0f), ui.dp(42.0f) };
+        MuiRect toolsGroup{};
+        MuiRect statusCapsuleRect{};
+        MuiRect combatRect{};
 
         for (const HudPlacedGroup& group : groups) {
+            MuiRect r = {
+                static_cast<float>(group.rect.x),
+                static_cast<float>(group.rect.y),
+                static_cast<float>(group.rect.width),
+                static_cast<float>(group.rect.height),
+            };
             if (group.id == HudGroupId::Weapon) {
-                weaponGroup = {
-                    static_cast<float>(group.rect.x),
-                    static_cast<float>(group.rect.y),
-                    static_cast<float>(group.rect.width),
-                    static_cast<float>(group.rect.height),
-                };
+                weaponGroup = r;
                 weaponPanelRect = {
                     weaponGroup.x + group.panel.x,
                     weaponGroup.y + group.panel.y,
                     static_cast<float>(group.panel.width),
                     static_cast<float>(group.panel.height),
                 };
-                break;
+            } else if (group.id == HudGroupId::System) {
+                systemGroup = r;
+            } else if (group.id == HudGroupId::Tools && !group.elements.empty()) {
+                toolsGroup = r;
+            } else if (group.id == HudGroupId::Log && !group.elements.empty()) {
+                logButton = r;
             }
         }
 
         const bool baseInteractive = ui.isInteractive;
-        for (const HudPlacedGroup& group : groups) {
+        for (HudPlacedGroup& group : groups) {
             if (group.elements.empty()) {
                 continue;
             }
@@ -2034,21 +2128,82 @@ namespace {
                 static_cast<float>(group.rect.height),
             };
 
-            if (group.id == HudGroupId::Log) {
-                logButton = groupRect;
-            } else if (group.id == HudGroupId::System) {
-                systemGroup = groupRect;
+            if (group.id == HudGroupId::Tools && compactHud) {
+                float minToolsY = systemGroup.bottom() + ui.dp(4.0f);
+                float maxToolsY = std::max(minToolsY, logButton.y - ui.dp(4.0f) - groupRect.h);
+                groupRect.y = std::clamp(groupRect.y, minToolsY, maxToolsY);
+                toolsGroup = groupRect;
+            }
+
+            if (group.id == HudGroupId::StatusCapsule) {
+                if (compactTop) {
+                    groupRect.y = systemGroup.bottom() + ui.dp(4.0f);
+                    float leftX = safe.x + ui.dp(compactHud ? 4.0f : 6.0f);
+                    if (toolsGroup.w > 0.0f && groupRect.y < toolsGroup.bottom() && (groupRect.y + groupRect.h) > toolsGroup.y) {
+                        leftX = std::max(leftX, toolsGroup.right() + ui.dp(5.0f));
+                    }
+                    groupRect.x = std::min(leftX, std::max(safe.x + ui.dp(4.0f), safe.right() - groupRect.w - ui.dp(4.0f)));
+                }
+                statusCapsuleRect = groupRect;
             }
 
             if (group.id == HudGroupId::Combat) {
                 if (!gCombatButtonsVisible) {
                     continue;
                 }
-                // Float combat buttons cleanly right above the Weapon Console
-                // (or above the Modes strip if shown in touch mode).
-                float anchorTop = (!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y;
-                groupRect.x = weaponPanelRect.right() - groupRect.w;
-                groupRect.y = anchorTop - ui.dp(5.0f) - groupRect.h;
+                if (safeHeightDp < 380.0f) {
+                    float leftBound = (showTouchChrome && toolsGroup.w > 0.0f) ? (toolsGroup.right() + ui.dp(6.0f)) : (safe.x + ui.dp(6.0f));
+                    float anchorRight = weaponGroup.x - ui.dp(6.0f);
+                    float bottomAnchor = showTouchChrome ? (logButton.y - ui.dp(6.0f)) : weaponPanelRect.bottom();
+                    if (anchorRight - leftBound >= groupRect.w) {
+                        groupRect.x = anchorRight - groupRect.w;
+                        groupRect.y = bottomAnchor - groupRect.h;
+                    } else {
+                        // Compact 2-row Combat dock to the left of Weapon, keeping >= 36dp button targets.
+                        int padPx = static_cast<int>(std::lround(ui.dp(4.0f)));
+                        int gapPx = static_cast<int>(std::lround(ui.dp(4.0f)));
+                        int btnH = static_cast<int>(std::lround(ui.dp(36.0f)));
+                        int textBtnW = static_cast<int>(std::lround(ui.dp(88.0f)));
+                        bool hasTactical = false;
+                        bool hasEndTurn = false;
+                        bool hasEndCombat = false;
+                        for (const HudPlacedElement& el : group.elements) {
+                            if (el.id == HudElementId::TacticalView) hasTactical = true;
+                            if (el.id == HudElementId::EndTurn) hasEndTurn = true;
+                            if (el.id == HudElementId::EndCombat) hasEndCombat = true;
+                        }
+                        int row1W = (hasTactical ? btnH : 0) + ((hasTactical && hasEndTurn) ? gapPx : 0) + (hasEndTurn ? textBtnW : 0);
+                        int row2W = hasEndCombat ? textBtnW : 0;
+                        int maxRowW = std::max({ row1W, row2W, btnH });
+                        int rows = ((hasTactical || hasEndTurn) && hasEndCombat) ? 2 : 1;
+                        int panelW = padPx * 2 + maxRowW;
+                        int panelH = padPx * 2 + rows * btnH + (rows > 1 ? gapPx : 0);
+
+                        for (HudPlacedElement& el : group.elements) {
+                            if (el.id == HudElementId::TacticalView) {
+                                int rx = padPx + maxRowW - row1W;
+                                el.rect = { rx, padPx, btnH, btnH };
+                            } else if (el.id == HudElementId::EndTurn) {
+                                el.rect = { padPx + maxRowW - textBtnW, padPx, textBtnW, btnH };
+                            } else if (el.id == HudElementId::EndCombat) {
+                                int ry = (hasTactical || hasEndTurn) ? (padPx + btnH + gapPx) : padPx;
+                                el.rect = { padPx + maxRowW - textBtnW, ry, textBtnW, btnH };
+                            }
+                        }
+                        group.panel = { 0, 0, panelW, panelH };
+                        groupRect.w = static_cast<float>(panelW);
+                        groupRect.h = static_cast<float>(panelH);
+                        groupRect.x = std::max(leftBound, anchorRight - groupRect.w);
+                        groupRect.y = bottomAnchor - groupRect.h;
+                    }
+                } else {
+                    // Float combat buttons cleanly right above the Weapon Console
+                    // (or above the Modes strip if shown in touch mode).
+                    float anchorTop = (!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y;
+                    groupRect.x = weaponPanelRect.right() - groupRect.w;
+                    groupRect.y = anchorTop - ui.dp(5.0f) - groupRect.h;
+                }
+                combatRect = groupRect;
             }
 
             bool isTouchChromeGroup = (group.id == HudGroupId::System || group.id == HudGroupId::Screens || group.id == HudGroupId::Tools || group.id == HudGroupId::Log);
@@ -2067,7 +2222,7 @@ namespace {
                     static_cast<float>(group.panel.width),
                     static_cast<float>(group.panel.height),
                 };
-                muiSkinDrawMetalPanel(panel, ui.pixelsPerDp, true, false);
+                muiSkinDrawSurfacePanel(panel, ui.pixelsPerDp, MuiSurfaceVariant::Card, false);
             }
 
             for (const HudPlacedElement& element : group.elements) {
@@ -2113,18 +2268,25 @@ namespace {
         // Notifications of the log (mui_notify.h) and the log sit cleanly
         // above the bottom hint bar between left side and weapon console.
         float gap = ui.dp(6.0f);
-        float left = showTouchChrome ? (logButton.right() + gap) : (safe.x + ui.dp(8.0f));
+        bool compactBottom = showTouchChrome && safeWidthDp < 500.0f;
+        float left = showTouchChrome
+            ? (compactBottom ? std::max(safe.x + gap, toolsGroup.w > 0.0f ? (toolsGroup.right() + gap) : safe.x + gap) : (logButton.right() + gap))
+            : (safe.x + ui.dp(8.0f));
         float right = std::min(weaponGroup.x - gap, left + screen.w * 0.55f);
-        float bottom = safe.bottom() - hintReserve - ui.dp(6.0f);
+        float bottom = compactBottom ? (logButton.y - gap) : (safe.bottom() - hintReserve - ui.dp(6.0f));
+        if (compactBottom && combatRect.w > 0.0f && combatRect.x < right) {
+            bottom = std::min(bottom, combatRect.y - gap);
+        }
 
         if (gLogOpen) {
-            float top = systemGroup.bottom() + gap;
+            float top = std::max(systemGroup.bottom() + gap, statusCapsuleRect.h > 0.0f ? (statusCapsuleRect.bottom() + gap) : 0.0f);
             buildLog(ui, { left, top, std::max(right - left, ui.dp(120.0f)), std::max(bottom - top, ui.dp(80.0f)) });
             muiNotifyHudArea({}, true);
         } else {
             float toastHeight = ui.dp(4.0f * 26.0f);
-            float toastBottom = cancelTargeting ? (safe.bottom() - ui.dp(56.0f)) : bottom;
-            muiNotifyHudArea({ left, toastBottom - toastHeight, std::min(right - left, screen.w * 0.45f), toastHeight }, false);
+            float toastBottom = cancelTargeting ? std::min(bottom, safe.bottom() - ui.dp(56.0f)) : bottom;
+            float toastW = std::max(std::min(right - left, screen.w * 0.45f), ui.dp(120.0f));
+            muiNotifyHudArea({ left, toastBottom - toastHeight, toastW, toastHeight }, false);
         }
 
         if (gamepadActive) {

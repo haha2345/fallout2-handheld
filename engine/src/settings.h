@@ -433,7 +433,7 @@ struct HandheldSettings {
     bool auto_reload_prompt = true;
     bool visited_dialog_dim = true;
     bool autosave_ring = true;
-    bool industrial_skin = true;
+    int handheld_theme = 1; // 0 = Classic Modern, 1 = 1998 Industrial, 2 = Pip-Boy Retro Green
     int default_map_zoom_percent = 185;
     bool touch_walk_confirm = false;
     bool end_turn_confirm = true;
@@ -467,6 +467,12 @@ struct HandheldSettings {
     std::string loadout_presets; // 3 slots: "armor0,left0,right0|armor1,left1,right1|armor2,left2,right2"
     int active_loadout = 0; // 0..2
     bool lan_save_transfer = true;
+    // Built-in cheats (purist default false; persisted only in config, never in SAVE.DAT).
+    bool cheats_enabled = false;
+    bool cheat_infinite_carry = false;
+    bool cheat_infinite_ap = false;
+    bool cheat_god_mode = false;
+    bool cheat_always_hit = false;
 };
 
 struct MapperSettings {

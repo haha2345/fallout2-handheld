@@ -12,6 +12,7 @@
 #endif
 
 #include "color.h"
+#include "critter.h"
 #include "dbox.h"
 #include "dev_autotest.h"
 #include "fps_limiter.h"
@@ -23,22 +24,21 @@
 #include "lan_save_transfer.h"
 #include "loadsave.h"
 #include "map.h"
+#include "mui_skin.h"
+#include "object.h"
+#include "quest_tracker.h"
 #include "save_compatibility.h"
+#include "scripts.h"
 #include "settings.h"
+#include "stat.h"
 #include "svga.h"
 
 namespace fallout {
 
 namespace {
 
-    const MuiColor kBackground = muiRgb(0x060A07);
-    const MuiColor kPanel = muiRgb(0x0B120D);
-    const MuiColor kSelected = muiRgb(0x16301D);
-    const MuiColor kDanger = muiRgb(0xFF8E72);
-    const MuiColor kDangerFill = muiRgb(0x1B100E);
-    const MuiColor kDangerPressed = muiRgb(0x47211D);
-
     // Texts in `game\ce.msg`.
+    constexpr int kTextCancel = 146;
     constexpr int kTextSaveGame = 215;
     constexpr int kTextLoadGame = 216;
     constexpr int kTextSaveTab = 219;
@@ -55,7 +55,6 @@ namespace {
     constexpr int kTextNoSaves = 239;
     constexpr int kTextLoading = 240;
     constexpr int kTextPermanent = 241;
-    constexpr int kTextNoRoom = 242;
     constexpr int kTextPermanentFailed = 243;
     constexpr int kTextDeleteTitle = 244;
     constexpr int kTextOtherGame = 329;
@@ -65,6 +64,19 @@ namespace {
     constexpr int kTextCompatibilityUnknown = 333;
     constexpr int kTextLoadAnywayTitle = 334;
     constexpr int kTextLoadAnyway = 335;
+    constexpr int kTextOverwriteSave = 1690;
+    constexpr int kTextMoveAndSave = 1691;
+    constexpr int kTextOverwriteTitle = 1692;
+    constexpr int kTextOverwriteWarning = 1693;
+    constexpr int kTextExistingSave = 1694;
+    constexpr int kTextNewSaveCurrent = 1695;
+    constexpr int kTextConfirmOverwrite = 1696;
+    constexpr int kTextManualFullHint = 1697;
+    constexpr int kTextQuickMoveHint = 1698;
+    constexpr int kTextNowWrite = 1699;
+    constexpr int kTextLevelFormat = 1700;
+    constexpr int kTextNewManualSlotTag = 1701;
+    constexpr int kTextCorruptCleared = 1702;
 
     // Texts in LSGAME.MSG.
     constexpr int kMessageCorrupt = 112;
@@ -163,12 +175,273 @@ namespace {
         return line;
     }
 
+    std::u32string formatSlotTag(int slot)
+    {
+        char buf[24];
+        snprintf(buf, sizeof(buf), "SLOT%02d", slot + 1);
+        return muiDecodeUtf8(buf);
+    }
+
+    std::u32string formatLevelText(int level)
+    {
+        if (level <= 0) {
+            return {};
+        }
+        char buf[32];
+        snprintf(buf, sizeof(buf), muiText(kTextLevelFormat, "Lv.%d"), level);
+        return muiDecodeGameText(buf);
+    }
+
+    std::u32string formatCreatedTimestamp(std::int64_t createdSeconds)
+    {
+        if (createdSeconds <= 0) {
+            return {};
+        }
+        std::time_t created = static_cast<std::time_t>(createdSeconds);
+        const std::tm* local = std::localtime(&created);
+        if (local == nullptr) {
+            return {};
+        }
+        char date[48];
+        std::strftime(date, sizeof(date), "%d.%m.%Y  %H:%M:%S", local);
+        return muiDecodeUtf8(date);
+    }
+
+    struct OverwriteConfirmData {
+        int oldSlot = -1;
+        int targetSlot = -1;
+        bool oldIsQuick = false;
+        bool oldOccupied = false;
+        std::u32string oldTitle;
+        std::u32string oldCharacter;
+        int oldLevel = -1;
+        std::u32string oldPlace;
+        std::u32string oldGameDate;
+        std::u32string oldCreated;
+        std::u32string oldWarning;
+        std::u32string newTitle;
+        std::u32string newCharacter;
+        int newLevel = -1;
+        std::u32string newPlace;
+        std::u32string newGameDate;
+    };
+
+    // Centered 2-step overwrite confirmation modal (OLD vs NEW comparison).
+    // Default gamepad focus stays on Cancel (`overwrite.cancel` registered first).
+    class OverwriteConfirmScreen : public MuiScreen {
+    public:
+        explicit OverwriteConfirmScreen(const OverwriteConfirmData& confirmData)
+            : data(confirmData)
+        {
+            modal = true;
+            animated = true;
+        }
+
+        bool confirmed = false;
+
+        void back() override
+        {
+            confirmed = false;
+            finished = true;
+        }
+
+        void key(int keyCode) override
+        {
+            if (keyCode == KEY_ESCAPE || keyCode == KEY_UPPERCASE_N || keyCode == KEY_LOWERCASE_N) {
+                back();
+            }
+        }
+
+        void build(MuiContext& ui) override
+        {
+            if (_game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE) {
+                back();
+                return;
+            }
+
+            const MuiThemePalette& pal = muiSkinPalette();
+            bool tall = muiIsTallContent(ui);
+            ui.dim();
+
+            MuiRect safe = ui.safeRect().inset(ui.dp(10.0f));
+            float minBtnH = muiMinTouchPx(ui, 38.0f);
+            float minTextPx = muiMinCjkTextPx(ui, 10.5f);
+            float pad = ui.dp(tall ? 16.0f : 12.0f);
+            float gap = ui.dp(tall ? 10.0f : 8.0f);
+            float cardW = std::min(safe.w, ui.dp(540.0f));
+            bool stacked = cardW < ui.dp(460.0f);
+            float innerW = cardW - pad * 2.0f;
+
+            float titleSize = std::max(ui.dp(tall ? 19.0f : 16.0f), minTextPx);
+            float subSize = std::max(ui.dp(tall ? 13.5f : 11.5f), minTextPx);
+            float boxHeaderSize = std::max(ui.dp(tall ? 13.5f : 11.5f), minTextPx);
+            float boxBodySize = std::max(ui.dp(tall ? 13.0f : 11.5f), minTextPx);
+            float titleH = muiLineHeight(titleSize);
+            float subH = muiLineHeight(subSize);
+            float lineH = muiLineHeight(boxBodySize) + ui.dp(2.0f);
+            float boxPad = ui.dp(tall ? 10.0f : 8.0f);
+            float btnH = std::max(ui.dp(tall ? 46.0f : 40.0f), minBtnH);
+
+            std::u32string subtitle = data.oldIsQuick
+                ? text(kTextQuickMoveHint, "Replaces quick save and moves it to a permanent slot")
+                : text(kTextOverwriteWarning, "The existing save will be permanently replaced.");
+
+            auto buildLines = [&](bool isNewBox) {
+                std::vector<std::pair<std::u32string, MuiColor>> lines;
+                if (!isNewBox) {
+                    std::u32string slotTag = formatSlotTag(data.oldSlot);
+                    if (data.oldIsQuick) {
+                        slotTag += U"  [" + text(kTextQuick, "Quick") + U"]";
+                    }
+                    lines.push_back({ slotTag, pal.textMuted });
+                    lines.push_back({ data.oldTitle, data.oldOccupied ? pal.textPrimary : pal.dangerFg });
+                    if (data.oldOccupied) {
+                        std::u32string charLine = data.oldCharacter;
+                        std::u32string lvl = formatLevelText(data.oldLevel);
+                        if (!lvl.empty()) {
+                            charLine = charLine.empty() ? lvl : (charLine + U"  " + lvl);
+                        }
+                        if (!charLine.empty()) {
+                            lines.push_back({ charLine, pal.phosphorBright });
+                        }
+                        if (!data.oldPlace.empty()) {
+                            lines.push_back({ data.oldPlace, pal.textPrimary });
+                        }
+                        std::u32string timeLine = data.oldGameDate;
+                        if (!data.oldCreated.empty()) {
+                            timeLine = timeLine.empty() ? data.oldCreated : (timeLine + U"  " + data.oldCreated);
+                        }
+                        if (!timeLine.empty()) {
+                            lines.push_back({ timeLine, pal.textMuted });
+                        }
+                    }
+                    if (!data.oldWarning.empty()) {
+                        lines.push_back({ data.oldWarning, pal.dangerFg });
+                    }
+                } else {
+                    std::u32string slotTag = formatSlotTag(data.targetSlot);
+                    if (data.oldIsQuick) {
+                        slotTag += U"  " + text(kTextNewManualSlotTag, "-> New Manual Slot");
+                    }
+                    lines.push_back({ slotTag, pal.phosphorPrimary });
+                    lines.push_back({ data.newTitle, pal.phosphorBright });
+                    std::u32string charLine = data.newCharacter;
+                    std::u32string lvl = formatLevelText(data.newLevel);
+                    if (!lvl.empty()) {
+                        charLine = charLine.empty() ? lvl : (charLine + U"  " + lvl);
+                    }
+                    if (!charLine.empty()) {
+                        lines.push_back({ charLine, pal.textPrimary });
+                    }
+                    if (!data.newPlace.empty()) {
+                        lines.push_back({ data.newPlace, pal.textPrimary });
+                    }
+                    std::u32string timeLine = data.newGameDate;
+                    std::u32string nowTag = text(kTextNowWrite, "Now (ready to write)");
+                    timeLine = timeLine.empty() ? nowTag : (timeLine + U"  " + nowTag);
+                    lines.push_back({ timeLine, pal.textMuted });
+                }
+                return lines;
+            };
+
+            auto oldLines = buildLines(false);
+            auto newLines = buildLines(true);
+
+            auto boxHeightFor = [&](size_t count) {
+                return boxPad * 2.0f + muiLineHeight(boxHeaderSize) + ui.dp(4.0f) + static_cast<float>(count) * lineH;
+            };
+
+            float oldBoxH = boxHeightFor(oldLines.size());
+            float newBoxH = boxHeightFor(newLines.size());
+            float diffAreaH = stacked ? (oldBoxH + gap + newBoxH) : std::max(oldBoxH, newBoxH);
+
+            float chromeH = pad * 2.0f + titleH + ui.dp(4.0f) + subH + gap + gap + btnH;
+            float maxScrollH = std::max(ui.dp(80.0f), safe.h - chromeH);
+            float visibleDiffH = std::min(diffAreaH, maxScrollH);
+            float cardH = std::min(safe.h, chromeH + visibleDiffH);
+
+            float appear = ui.appear();
+            MuiRect card = {
+                safe.centerX() - cardW / 2.0f,
+                safe.centerY() - cardH / 2.0f + (1.0f - appear) * ui.dp(10.0f),
+                cardW,
+                cardH,
+            };
+            muiSkinDrawSurfacePanel(card, ui.pixelsPerDp, MuiSurfaceVariant::Window);
+
+            float y = card.y + pad;
+            std::u32string heading = text(kTextOverwriteTitle, "Overwrite this save?");
+            muiDrawTextAligned(heading, { card.x + pad, y, innerW, titleH },
+                muiFitTextSize(heading, innerW, titleSize, minTextPx), pal.dangerFg, MuiAlign::Center, MuiAlign::Center);
+            y += titleH + ui.dp(4.0f);
+
+            muiDrawTextAligned(subtitle, { card.x + pad, y, innerW, subH },
+                muiFitTextSize(subtitle, innerW, subSize, minTextPx), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
+            y += subH + gap;
+
+            MuiRect diffRect = { card.x + pad, y, innerW, visibleDiffH };
+            auto drawBox = [&](const MuiRect& boxRect, const std::u32string& boxLabel, MuiColor fill, MuiColor border, MuiColor labelColor,
+                               const std::vector<std::pair<std::u32string, MuiColor>>& lines) {
+                muiFillRoundRect(boxRect, ui.dp(6.0f), fill);
+                muiStrokeRoundRect(boxRect, ui.dp(6.0f), ui.dp(1.2f), border);
+                float bx = boxRect.x + boxPad;
+                float bw = boxRect.w - boxPad * 2.0f;
+                float by = boxRect.y + boxPad;
+                float bh = muiLineHeight(boxHeaderSize);
+                muiDrawTextAligned(boxLabel, { bx, by, bw, bh },
+                    muiFitTextSize(boxLabel, bw, boxHeaderSize, minTextPx), labelColor, MuiAlign::Start, MuiAlign::Center);
+                by += bh + ui.dp(4.0f);
+                for (const auto& entry : lines) {
+                    float sz = muiFitTextSize(entry.first, bw, boxBodySize, minTextPx);
+                    muiDrawTextAligned(entry.first, { bx, by, bw, lineH }, sz, entry.second, MuiAlign::Start, MuiAlign::Center);
+                    by += lineH;
+                }
+            };
+
+            if (stacked) {
+                float offset = ui.scroll("overwrite.diff", diffRect, diffAreaH);
+                muiPushClip(diffRect);
+                MuiRect oldRect = { diffRect.x, diffRect.y - offset, diffRect.w, oldBoxH };
+                MuiRect newRect = { diffRect.x, oldRect.bottom() + gap, diffRect.w, newBoxH };
+                drawBox(oldRect, text(kTextExistingSave, "Existing save"), pal.dangerFill, pal.dangerBorder, pal.dangerFg, oldLines);
+                drawBox(newRect, text(kTextNewSaveCurrent, "New save (current)"), pal.crtBg, pal.phosphorPrimary, pal.phosphorPrimary, newLines);
+                muiPopClip();
+            } else {
+                float colW = (innerW - gap) / 2.0f;
+                MuiRect oldRect = { diffRect.x, diffRect.y, colW, diffAreaH };
+                MuiRect newRect = { oldRect.right() + gap, diffRect.y, colW, diffAreaH };
+                drawBox(oldRect, text(kTextExistingSave, "Existing save"), pal.dangerFill, pal.dangerBorder, pal.dangerFg, oldLines);
+                drawBox(newRect, text(kTextNewSaveCurrent, "New save (current)"), pal.crtBg, pal.phosphorPrimary, pal.phosphorPrimary, newLines);
+            }
+
+            float btnW = (innerW - gap) / 2.0f;
+            float btnY = card.bottom() - pad - btnH;
+            MuiRect cancelRect = { card.x + pad, btnY, btnW, btnH };
+            MuiRect confirmRect = { cancelRect.right() + gap, btnY, btnW, btnH };
+
+            // Register Cancel first so gamepad focus defaults safely to Cancel.
+            if (ui.button("overwrite.cancel", cancelRect, text(kTextCancel, "Cancel"), MuiButtonStyle::Normal)) {
+                confirmed = false;
+                finished = true;
+            }
+            if (ui.button("overwrite.confirm", confirmRect, text(kTextConfirmOverwrite, "Confirm overwrite"), MuiButtonStyle::Danger)) {
+                confirmed = true;
+                finished = true;
+            }
+
+            if (ui.tappedOutside(card)) {
+                back();
+            }
+        }
+
+    private:
+        OverwriteConfirmData data;
+    };
+
     // Save / load screen: the saves newest first (the game's slots aren't
     // shown, quick saves are marked), the selected one's picture and details
-    // at the right, its actions under them. Saving makes a new save (the
-    // "New save" row at the top, with a description), existing ones aren't
-    // overwritten; quick saves can be copied to keep them. From the main menu
-    // it only loads.
+    // at the right, its actions under them. Saving creates a new save or
+    // overwrites an existing manual/quick save with 2-step confirmation.
     class LoadSaveScreen : public MuiScreen {
     public:
         LoadSaveScreen(bool save, bool mainMenu);
@@ -207,6 +480,7 @@ namespace {
         std::u32string descriptionBeforeEdit;
         bool editing = false;
         bool loading = false;
+        int selectedPlayerLevel = -1;
 
         int pendingAction = -1;
         int pendingDelete = -1;
@@ -353,6 +627,7 @@ namespace {
     void LoadSaveScreen::select(int slot)
     {
         selected = slot;
+        selectedPlayerLevel = -1;
         picture.valid = false;
         pictureVersion++;
 
@@ -365,13 +640,17 @@ namespace {
 
         const MobileSaveSlotInfo* info = infoFor(slot);
         if (info == nullptr) {
+            description.clear();
+            return;
+        }
+
+        if (info->state != MobileSaveSlotState::Occupied) {
+            description.clear();
             return;
         }
 
         description = muiDecodeGameText(info->description);
-        if (info->state != MobileSaveSlotState::Occupied) {
-            return;
-        }
+        selectedPlayerLevel = questTrackerReadSlotPlayerLevel(slot);
 
         if (lsgMobileReadWidePreview(slot, &picture.rgba, &picture.width, &picture.height)) {
             picture.valid = true;
@@ -426,7 +705,8 @@ namespace {
 
         // Opaque over the map, or a window over it (the title menu's
         // picture).
-        MuiScreenFrame frame = muiScreenFrame(ui, kBackground, fromMainMenu);
+        const MuiThemePalette& pal = muiSkinPalette();
+        MuiScreenFrame frame = muiScreenFrame(ui, pal.screenBg, fromMainMenu);
         const MuiRect& content = frame.content;
 
         if (muiGameScreenTabs(ui, frame.tabs, "loadsave", MuiGameScreenTab::None, false) == MuiGameScreenTab::Back || frame.tappedOutside) {
@@ -436,32 +716,62 @@ namespace {
         // List at the left (under the save / load switch in game), details
         // up to the top at the right.
         tall = muiIsTallContent(ui);
-        float gap = ui.dp(tall ? 12.0f : 8.0f);
-        float switchHeight = ui.dp(tall ? 48.0f : 38.0f);
-        float listWidth = content.w * 0.44f - gap / 2.0f;
+        bool compact = muiIsCompactContent(ui) && !tall;
+        float gap = ui.dp(tall ? 12.0f : (compact ? 6.0f : 8.0f));
+        float minBtnH = muiMinTouchPx(ui, 38.0f);
+        float switchHeight = std::max(ui.dp(tall ? 48.0f : 38.0f), minBtnH);
         bool showLanBtn = false;
 #if !defined(__EMSCRIPTEN__)
         showLanBtn = settings.handheld.lan_save_transfer;
 #endif
-        float tabsHeight = (!fromMainMenu || showLanBtn) ? switchHeight + ui.dp(tall ? 10.0f : 8.0f) : 0.0f;
-        MuiRect list = { content.x, content.y + tabsHeight, listWidth, content.h - tabsHeight };
-        MuiRect details = { list.right() + gap, content.y, content.right() - list.right() - gap, content.h };
+        bool topFullBar = compact && content.w < ui.dp(460.0f);
+        float tabsHeight = (!fromMainMenu || showLanBtn) ? switchHeight + ui.dp(tall ? 10.0f : (compact ? 6.0f : 8.0f)) : 0.0f;
 
-        if (!fromMainMenu) {
-            if (showLanBtn) {
-                float qrW = std::min(list.w * 0.34f, ui.dp(106.0f));
-                buildTabs(ui, { list.x, content.y, list.w - qrW - ui.dp(4.0f), switchHeight });
-                MuiRect qrRect = { list.right() - qrW, content.y, qrW, switchHeight };
-                if (ui.button("loadsave.lan_qr", qrRect, text(1606, "QR Share"), MuiButtonStyle::Normal)) {
+        MuiRect list;
+        MuiRect details;
+        if (topFullBar) {
+            float listWidth = (content.w - gap) * 0.48f;
+            list = { content.x, content.y + tabsHeight, listWidth, content.h - tabsHeight };
+            details = { list.right() + gap, content.y + tabsHeight, content.right() - list.right() - gap, content.h - tabsHeight };
+
+            if (!fromMainMenu) {
+                if (showLanBtn) {
+                    float qrW = std::min(content.w * 0.30f, ui.dp(106.0f));
+                    buildTabs(ui, { content.x, content.y, content.w - qrW - ui.dp(4.0f), switchHeight });
+                    MuiRect qrRect = { content.right() - qrW, content.y, qrW, switchHeight };
+                    if (ui.button("loadsave.lan_qr", qrRect, text(1606, "QR Share"), MuiButtonStyle::Normal)) {
+                        pendingLanTransfer = true;
+                    }
+                } else {
+                    buildTabs(ui, { content.x, content.y, content.w, switchHeight });
+                }
+            } else if (showLanBtn) {
+                MuiRect qrRect = { content.x, content.y, content.w, switchHeight };
+                if (ui.button("loadsave.lan_qr", qrRect, text(1604, "LAN QR Save Transfer"), MuiButtonStyle::Normal)) {
                     pendingLanTransfer = true;
                 }
-            } else {
-                buildTabs(ui, { list.x, content.y, list.w, switchHeight });
             }
-        } else if (showLanBtn) {
-            MuiRect qrRect = { list.x, content.y, list.w, switchHeight };
-            if (ui.button("loadsave.lan_qr", qrRect, text(1604, "LAN QR Save Transfer"), MuiButtonStyle::Normal)) {
-                pendingLanTransfer = true;
+        } else {
+            float listWidth = content.w * 0.44f - gap / 2.0f;
+            list = { content.x, content.y + tabsHeight, listWidth, content.h - tabsHeight };
+            details = { list.right() + gap, content.y, content.right() - list.right() - gap, content.h };
+
+            if (!fromMainMenu) {
+                if (showLanBtn) {
+                    float qrW = std::min(list.w * 0.34f, ui.dp(106.0f));
+                    buildTabs(ui, { list.x, content.y, list.w - qrW - ui.dp(4.0f), switchHeight });
+                    MuiRect qrRect = { list.right() - qrW, content.y, qrW, switchHeight };
+                    if (ui.button("loadsave.lan_qr", qrRect, text(1606, "QR Share"), MuiButtonStyle::Normal)) {
+                        pendingLanTransfer = true;
+                    }
+                } else {
+                    buildTabs(ui, { list.x, content.y, list.w, switchHeight });
+                }
+            } else if (showLanBtn) {
+                MuiRect qrRect = { list.x, content.y, list.w, switchHeight };
+                if (ui.button("loadsave.lan_qr", qrRect, text(1604, "LAN QR Save Transfer"), MuiButtonStyle::Normal)) {
+                    pendingLanTransfer = true;
+                }
             }
         }
 
@@ -505,17 +815,20 @@ namespace {
     void LoadSaveScreen::buildList(MuiContext& ui, const MuiRect& list)
     {
         const MuiTheme& theme = muiTheme();
-        muiFillRoundRect(list, ui.dp(7.0f), kPanel);
-        muiStrokeRoundRect(list, ui.dp(7.0f), ui.dp(1.0f), theme.panelBorder);
+        const MuiThemePalette& pal = muiSkinPalette();
+        muiSkinDrawSurfacePanel(list, ui.pixelsPerDp, MuiSurfaceVariant::Card);
 
-        MuiRect inner = list.inset(ui.dp(tall ? 8.0f : 6.0f));
+        bool compact = muiIsCompactContent(ui) && !tall;
+        MuiRect inner = list.inset(ui.dp(tall ? 8.0f : (compact ? 5.0f : 6.0f)));
+        float minBtnH = muiMinTouchPx(ui, 38.0f);
+        float minTextPx = muiMinCjkTextPx(ui, 10.5f);
         // Tall: a thumbnail and three lines.
-        float rowHeight = ui.dp(tall ? 84.0f : 50.0f);
+        float rowHeight = tall ? ui.dp(84.0f) : std::max(ui.dp(50.0f), minBtnH + ui.dp(10.0f));
         float newRowHeight = tall ? ui.dp(56.0f) : rowHeight;
         bool hasNewRow = saving && newSlot != -1;
 
         if (!hasNewRow && rows.empty()) {
-            muiDrawTextAligned(text(kTextNoSaves, "No saved games yet."), inner, ui.dp(14.0f), theme.textDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(text(kTextNoSaves, "No saved games yet."), inner, std::max(ui.dp(14.0f), minTextPx), pal.textMuted, MuiAlign::Center, MuiAlign::Center);
             return;
         }
 
@@ -532,7 +845,7 @@ namespace {
         }
         float offset = ui.scroll("loadsave.slots", scrollArea, rows.size() * rowHeight);
 
-        float numberWidth = ui.dp(31.0f);
+        float numberWidth = ui.dp(compact ? 22.0f : 31.0f);
         float badgeWidth = ui.dp(43.0f);
         int count = static_cast<int>(rows.size()) + (hasNewRow ? 1 : 0);
         for (int index = 0; index < count; index++) {
@@ -550,8 +863,9 @@ namespace {
 
             muiPushClip(clip);
 
-            if (selected == slot) {
-                muiFillRoundRect(rect, ui.dp(5.0f), kSelected);
+            bool isRowSelected = (selected == slot);
+            if (isRowSelected) {
+                muiFillRoundRect(rect, ui.dp(5.0f), pal.selectedFill);
             }
 
             MuiRect touchRect = rect;
@@ -561,19 +875,21 @@ namespace {
                 select(slot);
             }
 
-            float textX = rect.x + numberWidth + ui.dp(13.0f);
+            float textX = rect.x + numberWidth + ui.dp(compact ? 8.0f : 13.0f);
             float textWidth = rect.right() - textX - ui.dp(5.0f);
 
             if (tall && !isNew) {
-                buildTallRow(ui, rows[rowIndex], rect, slot == selected);
+                buildTallRow(ui, rows[rowIndex], rect, isRowSelected);
                 muiPopClip();
                 continue;
             }
 
             if (isNew) {
-                muiStrokeRoundRect(rect, ui.dp(5.0f), ui.dp(1.0f), theme.accent);
+                muiStrokeRoundRect(rect, ui.dp(5.0f), ui.dp(1.0f), isRowSelected ? pal.selectedFg : theme.accent);
                 std::u32string title = U"+ " + text(kTextNewSave, "New save");
-                muiDrawTextAligned(title, { textX, rect.y, textWidth, rect.h }, muiFitTextSize(title, textWidth, ui.dp(15.0f), ui.dp(11.0f)), theme.accent, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(title, { textX, rect.y, textWidth, rect.h },
+                    muiFitTextSize(title, textWidth, std::max(ui.dp(15.0f), minTextPx), minTextPx),
+                    isRowSelected ? pal.selectedFg : theme.accent, MuiAlign::Start, MuiAlign::Center);
                 muiPopClip();
                 continue;
             }
@@ -582,12 +898,15 @@ namespace {
 
             // Position in the list, newest first.
             std::string number = std::to_string(rowIndex + 1);
-            muiDrawTextAligned(muiDecodeUtf8(number.c_str()), { rect.x + ui.dp(4.0f), rect.y, numberWidth, rect.h }, ui.dp(12.0f), theme.textDim, MuiAlign::End, MuiAlign::Center);
+            muiDrawTextAligned(muiDecodeUtf8(number.c_str()), { rect.x + ui.dp(2.0f), rect.y, numberWidth, rect.h },
+                std::max(ui.dp(11.5f), minTextPx), isRowSelected ? pal.selectedFg.withAlpha(200) : pal.textMuted, MuiAlign::End, MuiAlign::Center);
 
             float badgeRight = rect.right() - ui.dp(2.0f);
-            if (lsgMobileIsQuickSlot(slot)) {
+            bool rowQuick = lsgMobileIsQuickSlot(slot);
+            if (!compact && rowQuick) {
                 textWidth -= badgeWidth;
-                muiDrawTextAligned(text(kTextQuick, "Quick"), { badgeRight - badgeWidth, rect.y, badgeWidth, rect.h }, ui.dp(10.0f), theme.accent, MuiAlign::Center, MuiAlign::Center);
+                muiDrawTextAligned(text(kTextQuick, "Quick"), { badgeRight - badgeWidth, rect.y, badgeWidth, rect.h },
+                    std::max(ui.dp(10.5f), minTextPx), isRowSelected ? pal.selectedFg : pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
                 badgeRight -= badgeWidth;
             }
 
@@ -597,21 +916,34 @@ namespace {
                 float markWidth = ui.dp(20.0f);
                 textWidth -= markWidth;
                 bool unlikely = compatibility == SaveCompatibility::kUnlikely;
-                muiDrawTextAligned(unlikely ? U"\u00D7" : U"?", { badgeRight - markWidth, rect.y, markWidth, rect.h }, ui.dp(unlikely ? 18.0f : 15.0f), unlikely ? kDanger : theme.accent, MuiAlign::Center, MuiAlign::Center);
+                MuiColor markColor = unlikely ? (isRowSelected ? pal.selectedFg : pal.dangerFg) : (isRowSelected ? pal.selectedFg : pal.warningAccent);
+                muiDrawTextAligned(unlikely ? U"\u00D7" : U"?", { badgeRight - markWidth, rect.y, markWidth, rect.h },
+                    ui.dp(unlikely ? 18.0f : 15.0f), markColor, MuiAlign::Center, MuiAlign::Center);
             }
 
             bool occupied = info.state == MobileSaveSlotState::Occupied;
             std::u32string title = titleOf(info);
+            MuiColor titleColor = !occupied ? (isRowSelected ? pal.selectedFg : pal.dangerFg) : (isRowSelected ? pal.selectedFg : pal.textPrimary);
             MuiRect titleRect = { textX, rect.y + ui.dp(2.0f), textWidth, ui.dp(23.0f) };
-            muiDrawTextAligned(title, titleRect, muiFitTextSize(title, textWidth, ui.dp(15.0f), ui.dp(11.0f)), occupied ? theme.text : kDanger, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(title, titleRect, muiFitTextSize(title, textWidth, std::max(ui.dp(14.5f), minTextPx), minTextPx), titleColor, MuiAlign::Start, MuiAlign::Center);
 
             // Under the description where it was made; under the place
-            // (no description) the game's date.
-            if (occupied) {
+            // (no description) the game's date. Compact mode puts [Quick] here.
+            MuiRect subRect = { textX, rect.y + ui.dp(25.0f), rect.right() - textX - ui.dp(4.0f), ui.dp(19.0f) };
+            if (compact && rowQuick) {
+                std::u32string quickLabel = text(kTextQuick, "Quick");
+                float quickSize = minTextPx;
+                float quickW = std::min(subRect.w * 0.42f, muiTextWidth(quickLabel, quickSize) + ui.dp(6.0f));
+                muiDrawTextAligned(quickLabel, { subRect.right() - quickW, subRect.y, quickW, subRect.h },
+                    muiFitTextSize(quickLabel, quickW, quickSize, minTextPx), isRowSelected ? pal.selectedFg : pal.warningAccent, MuiAlign::End, MuiAlign::Center);
+                subRect.w -= quickW + ui.dp(4.0f);
+            }
+            if (occupied && subRect.w > ui.dp(12.0f)) {
                 std::u32string subtitle = info.description[0] != '\0'
                     ? placeOf(info)
                     : gameDateText(info.gameDay, info.gameMonth, info.gameYear, info.gameTime);
-                muiDrawTextAligned(subtitle, { textX, rect.y + ui.dp(25.0f), textWidth, ui.dp(19.0f) }, ui.dp(12.0f), theme.textDim, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(subtitle, subRect, muiFitTextSize(subtitle, subRect.w, std::max(ui.dp(11.5f), minTextPx), minTextPx),
+                    isRowSelected ? pal.selectedFg.withAlpha(210) : pal.textMuted, MuiAlign::Start, MuiAlign::Center);
             }
 
             muiPopClip();
@@ -623,12 +955,12 @@ namespace {
     // right.
     void LoadSaveScreen::buildTallRow(MuiContext& ui, SlotRow& row, const MuiRect& rect, bool isSelected)
     {
-        const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
         const MobileSaveSlotInfo& info = row.info;
         bool occupied = info.state == MobileSaveSlotState::Occupied;
 
         MuiRect thumbnail = { rect.x + ui.dp(8.0f), rect.centerY() - ui.dp(32.5f), ui.dp(104.0f), ui.dp(65.0f) };
-        muiFillRoundRect(thumbnail, ui.dp(4.0f), kBackground);
+        muiFillRoundRect(thumbnail, ui.dp(4.0f), pal.crtBg);
         if (occupied && !row.thumbnailRead) {
             row.thumbnailRead = true;
             std::vector<unsigned char> indexed(kMobileSavePreviewWidth * kMobileSavePreviewHeight);
@@ -640,13 +972,14 @@ namespace {
             SDL_Texture* texture = muiRgbaTexture("loadsave.thumbnail." + std::to_string(row.slot), row.thumbnail.data(), kMobileSavePreviewWidth, kMobileSavePreviewHeight, rowsVersion);
             muiDrawTextureCover(texture, thumbnail.inset(ui.dp(1.0f)));
         }
-        muiStrokeRoundRect(thumbnail, ui.dp(4.0f), ui.dp(1.0f), theme.panelBorder);
+        muiStrokeRoundRect(thumbnail, ui.dp(4.0f), ui.dp(1.0f), pal.bezelOuter);
 
         float textX = thumbnail.right() + ui.dp(12.0f);
         float right = rect.right() - ui.dp(8.0f);
         if (lsgMobileIsQuickSlot(row.slot)) {
             float badgeWidth = ui.dp(64.0f);
-            muiDrawTextAligned(text(kTextQuick, "Quick"), { right - badgeWidth, rect.y, badgeWidth, rect.h }, ui.dp(12.0f), theme.accent, MuiAlign::End, MuiAlign::Center);
+            muiDrawTextAligned(text(kTextQuick, "Quick"), { right - badgeWidth, rect.y, badgeWidth, rect.h },
+                ui.dp(12.0f), isSelected ? pal.selectedFg : pal.warningAccent, MuiAlign::End, MuiAlign::Center);
             right -= badgeWidth + ui.dp(4.0f);
         }
 
@@ -654,7 +987,8 @@ namespace {
         if (row.compatibility == SaveCompatibility::kLikely || row.compatibility == SaveCompatibility::kUnlikely) {
             float markWidth = ui.dp(24.0f);
             bool unlikely = row.compatibility == SaveCompatibility::kUnlikely;
-            muiDrawTextAligned(unlikely ? U"\u00D7" : U"?", { right - markWidth, rect.y, markWidth, rect.h }, ui.dp(unlikely ? 20.0f : 17.0f), unlikely ? kDanger : theme.accent, MuiAlign::Center, MuiAlign::Center);
+            MuiColor markColor = unlikely ? (isSelected ? pal.selectedFg : pal.dangerFg) : (isSelected ? pal.selectedFg : pal.warningAccent);
+            muiDrawTextAligned(unlikely ? U"\u00D7" : U"?", { right - markWidth, rect.y, markWidth, rect.h }, ui.dp(unlikely ? 20.0f : 17.0f), markColor, MuiAlign::Center, MuiAlign::Center);
             right -= markWidth;
         }
 
@@ -674,7 +1008,9 @@ namespace {
 
         float y = rect.centerY() - lines.size() * lineHeight / 2.0f;
         for (size_t index = 0; index < lines.size(); index++) {
-            MuiColor color = index != 0 ? theme.textDim : (!occupied ? kDanger : (isSelected ? theme.accent : theme.text));
+            MuiColor color = index != 0
+                ? (isSelected ? pal.selectedFg.withAlpha(210) : pal.textMuted)
+                : (!occupied ? (isSelected ? pal.selectedFg : pal.dangerFg) : (isSelected ? pal.selectedFg : pal.textPrimary));
             float size = muiFitTextSize(lines[index].first, width, lines[index].second, ui.dp(11.0f));
             muiDrawTextAligned(lines[index].first, { textX, y, width, lineHeight }, size, color, MuiAlign::Start, MuiAlign::Center);
             y += lineHeight;
@@ -684,46 +1020,107 @@ namespace {
     void LoadSaveScreen::buildDetails(MuiContext& ui, const MuiRect& details)
     {
         const MuiTheme& theme = muiTheme();
-        muiFillRoundRect(details, ui.dp(7.0f), kPanel);
-        muiStrokeRoundRect(details, ui.dp(7.0f), ui.dp(1.0f), theme.panelBorder);
+        const MuiThemePalette& pal = muiSkinPalette();
+        muiSkinDrawSurfacePanel(details, ui.pixelsPerDp, MuiSurfaceVariant::Card);
 
-        MuiRect inner = details.inset(ui.dp(tall ? 14.0f : 8.0f));
+        bool compact = muiIsCompactContent(ui) && !tall;
+        MuiRect inner = details.inset(ui.dp(tall ? 14.0f : (compact ? 6.0f : 8.0f)));
+        float minBtnH = muiMinTouchPx(ui, 38.0f);
+        float minTextPx = muiMinCjkTextPx(ui, 10.5f);
 
-        // Picture: cropped to fill, a small margin inside the frame.
-        float lineHeight = ui.dp(tall ? 26.0f : 17.0f);
         const SlotRow* selectedRow = rowFor(selected);
-        float pictureHeight = tall ? std::min(inner.h * 0.55f, inner.w * 10.0f / 16.0f) : std::min(inner.h * 0.5f, inner.w * 9.0f / 16.0f);
-        MuiRect frame = { inner.x, inner.y, inner.w, pictureHeight };
-        muiFillRoundRect(frame, ui.dp(5.0f), kBackground);
-        if (picture.valid) {
-            SDL_Texture* texture = muiRgbaTexture("loadsave.picture", picture.rgba.data(), picture.width, picture.height, pictureVersion);
-            if (texture != nullptr) {
-                MuiRect image = frame.inset(ui.dp(2.0f));
-                muiPushClip(image);
-                muiDrawTextureCover(texture, image);
-                muiPopClip();
-            }
-        }
-        muiStrokeRoundRect(frame, ui.dp(5.0f), ui.dp(1.0f), theme.panelBorder);
-
-        // Details: who, where, game time, when it was made.
         const MobileSaveSlotInfo* info = infoFor(selected);
         bool isNew = selected != -1 && selected == newSlot;
-        float y = frame.bottom() + ui.dp(tall ? 10.0f : 4.0f);
+        bool isQuick = !isNew && selected != -1 && lsgMobileIsQuickSlot(selected);
+        bool occupied = info != nullptr && info->state == MobileSaveSlotState::Occupied;
+
+        bool canEditDescription = saving && selected != -1 && (!isQuick || newSlot != -1);
+        bool showPermanentBtn = occupied && isQuick && newSlot != -1;
+        bool showQuickFullNotice = saving && isQuick && newSlot == -1;
+        bool canAct = saving ? (isNew || (!isQuick && info != nullptr) || (isQuick && newSlot != -1)) : occupied;
+
+        // Precompute bottom controls layout so the preview image clamps cleanly without colliding.
+        float actionHeight = std::max(ui.dp(tall ? 52.0f : 40.0f), minBtnH);
+        float rowGap = ui.dp(tall ? 8.0f : 6.0f);
+        float editorHeight = std::max(ui.dp(tall ? 44.0f : 38.0f), minBtnH);
+        float permHeight = std::max(ui.dp(tall ? 44.0f : 36.0f), muiMinTouchPx(ui, 36.0f));
+        MuiRect action = { inner.x, inner.bottom() - actionHeight, inner.w, actionHeight };
+
+        bool stackEditorAndPerm = canEditDescription && showPermanentBtn && inner.w < ui.dp(240.0f);
+        MuiRect editorRect = {};
+        MuiRect permRect = {};
+        MuiRect fullNoticeRect = {};
+        float controlsTopY = action.y;
+
+        if (canEditDescription && showPermanentBtn) {
+            if (stackEditorAndPerm) {
+                permRect = { inner.x, action.y - rowGap - permHeight, inner.w, permHeight };
+                editorRect = { inner.x, permRect.y - rowGap - editorHeight, inner.w, editorHeight };
+                controlsTopY = editorRect.y;
+            } else {
+                float permW = std::min(ui.dp(150.0f), inner.w * 0.40f);
+                editorRect = { inner.x, action.y - rowGap - editorHeight, inner.w - permW - rowGap, editorHeight };
+                permRect = { editorRect.right() + rowGap, editorRect.y, permW, editorHeight };
+                controlsTopY = editorRect.y;
+            }
+        } else if (canEditDescription) {
+            editorRect = { inner.x, action.y - rowGap - editorHeight, inner.w, editorHeight };
+            controlsTopY = editorRect.y;
+        } else if (showPermanentBtn) {
+            permRect = { inner.x, action.y - rowGap - permHeight, inner.w, permHeight };
+            controlsTopY = permRect.y;
+        } else if (showQuickFullNotice) {
+            fullNoticeRect = { inner.x, action.y - rowGap - editorHeight, inner.w, editorHeight };
+            controlsTopY = fullNoticeRect.y;
+        }
+
+        float lineHeight = ui.dp(tall ? 26.0f : (compact ? 15.5f : 17.0f));
+        int metaLines = 1;
+        if (occupied) {
+            metaLines = 3 + (info->created > 0 ? 1 : 0);
+        }
+        float metaSpace = ui.dp(tall ? 10.0f : 4.0f) + static_cast<float>(metaLines) * lineHeight + ui.dp(4.0f);
+        float maxPicSpace = (controlsTopY - inner.y) - metaSpace;
+        float basePicHeight = tall ? std::min(inner.h * 0.55f, inner.w * 10.0f / 16.0f) : std::min(inner.h * (compact ? 0.38f : 0.5f), inner.w * 9.0f / 16.0f);
+        float pictureHeight = std::max(0.0f, std::min(basePicHeight, maxPicSpace));
+        if ((saving && isQuick && inner.h < ui.dp(270.0f) && pictureHeight < ui.dp(48.0f)) || pictureHeight < ui.dp(32.0f)) {
+            pictureHeight = 0.0f;
+        }
+
+        float y = inner.y;
+        if (pictureHeight > 0.0f) {
+            MuiRect frame = { inner.x, inner.y, inner.w, pictureHeight };
+            muiFillRoundRect(frame, ui.dp(5.0f), pal.crtBg);
+            if (picture.valid) {
+                SDL_Texture* texture = muiRgbaTexture("loadsave.picture", picture.rgba.data(), picture.width, picture.height, pictureVersion);
+                if (texture != nullptr) {
+                    MuiRect image = frame.inset(ui.dp(2.0f));
+                    muiPushClip(image);
+                    muiDrawTextureCover(texture, image);
+                    muiPopClip();
+                }
+            }
+            muiStrokeRoundRect(frame, ui.dp(5.0f), ui.dp(1.0f), pal.bezelOuter);
+            y = frame.bottom() + ui.dp(tall ? 10.0f : 4.0f);
+        }
+
+        // Details: who, where, game time, when it was made.
         auto line = [&](const std::u32string& value, float size, MuiColor color) {
-            muiDrawTextAligned(value, { inner.x, y, inner.w, lineHeight }, ui.dp(size), color, MuiAlign::Start, MuiAlign::Center);
+            float sz = std::max(ui.dp(size), minTextPx);
+            muiDrawTextAligned(value, { inner.x, y, inner.w, lineHeight }, muiFitTextSize(value, inner.w, sz, minTextPx), color, MuiAlign::Start, MuiAlign::Center);
             y += lineHeight;
         };
 
-        if (info != nullptr && info->state == MobileSaveSlotState::Occupied) {
-            // Who, and in a frame beside if it was made with other game
-            // files: the first difference (and how many more), or that it
-            // isn't known. Nothing for a save made with this game.
+        if (occupied) {
+            // Who (+ level if recorded in handheld_meta.ini), and compatibility badge beside if different.
             std::u32string name = muiDecodeGameText(info->characterName);
-            float nameSize = ui.dp(tall ? 18.0f : 12.0f);
-            muiDrawTextAligned(name, { inner.x, y, inner.w, lineHeight }, nameSize, theme.accent, MuiAlign::Start, MuiAlign::Center);
+            std::u32string lvl = formatLevelText(selectedPlayerLevel);
+            if (!lvl.empty()) {
+                name = name.empty() ? lvl : (name + U"  " + lvl);
+            }
+            float nameSize = std::max(ui.dp(tall ? 18.0f : 12.0f), minTextPx);
             std::u32string badge;
-            MuiColor badgeColor = theme.textDim;
+            MuiColor badgeColor = pal.textMuted;
             if (selectedRow->compatibility == SaveCompatibility::kUnknown) {
                 badge = U"\u00B7 " + text(kTextCompatibilityUnknown, "Compatibility unknown");
             } else if (!selectedRow->changes.empty()) {
@@ -732,99 +1129,95 @@ namespace {
                 if (selectedRow->changes.size() > 1) {
                     badge += muiDecodeUtf8((" +" + std::to_string(selectedRow->changes.size() - 1)).c_str());
                 }
-                badgeColor = unlikely ? kDanger : theme.accent;
+                badgeColor = unlikely ? pal.dangerFg : pal.warningAccent;
             }
+            float nameRoom = badge.empty() ? inner.w : std::max(inner.w * 0.45f, inner.w - ui.dp(72.0f));
+            float fittedNameSize = muiFitTextSize(name, nameRoom, nameSize, minTextPx);
+            muiDrawTextAligned(name, { inner.x, y, nameRoom, lineHeight }, fittedNameSize, pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
             if (!badge.empty()) {
-                float x = inner.x + muiTextWidth(name, nameSize) + ui.dp(8.0f);
+                float x = inner.x + std::min(nameRoom, muiTextWidth(name, fittedNameSize)) + ui.dp(6.0f);
                 float room = inner.right() - x;
-                float size = muiFitTextSize(badge, room - ui.dp(10.0f), ui.dp(tall ? 13.0f : 10.0f), ui.dp(8.0f));
-                float width = std::min(room, muiTextWidth(badge, size) + ui.dp(10.0f));
-                MuiRect badgeRect = { x, y + ui.dp(1.0f), width, lineHeight - ui.dp(2.0f) };
-                muiStrokeRoundRect(badgeRect, ui.dp(4.0f), ui.dp(1.0f), badgeColor);
-                muiPushClip(badgeRect);
-                muiDrawTextAligned(badge, badgeRect, size, badgeColor, MuiAlign::Center, MuiAlign::Center);
-                muiPopClip();
+                if (room > ui.dp(24.0f)) {
+                    float size = muiFitTextSize(badge, room - ui.dp(8.0f), std::max(ui.dp(tall ? 13.0f : 10.5f), minTextPx), minTextPx);
+                    float width = std::min(room, muiTextWidth(badge, size) + ui.dp(8.0f));
+                    MuiRect badgeRect = { x, y + ui.dp(1.0f), width, lineHeight - ui.dp(2.0f) };
+                    muiStrokeRoundRect(badgeRect, ui.dp(4.0f), ui.dp(1.0f), badgeColor);
+                    muiPushClip(badgeRect);
+                    muiDrawTextAligned(badge, badgeRect, size, badgeColor, MuiAlign::Center, MuiAlign::Center);
+                    muiPopClip();
+                }
             }
             y += lineHeight;
 
-            line(placeOf(*info), tall ? 16.0f : 11.0f, theme.text);
-            line(gameDateText(info->gameDay, info->gameMonth, info->gameYear, info->gameTime), tall ? 14.0f : 10.0f, theme.textDim);
+            line(placeOf(*info), tall ? 16.0f : 11.0f, pal.textPrimary);
+            line(gameDateText(info->gameDay, info->gameMonth, info->gameYear, info->gameTime), tall ? 14.0f : 10.5f, pal.textMuted);
 
-            std::time_t created = static_cast<std::time_t>(info->created);
-            const std::tm* local = created > 0 ? std::localtime(&created) : nullptr;
-            if (local != nullptr) {
-                char date[48];
-                std::strftime(date, sizeof(date), "%d.%m.%Y  %H:%M:%S", local);
-                line(muiDecodeUtf8(date), tall ? 14.0f : 10.0f, theme.textDim);
+            std::u32string createdText = formatCreatedTimestamp(info->created);
+            if (!createdText.empty()) {
+                line(createdText, tall ? 14.0f : 10.5f, pal.textMuted);
             }
         } else if (isNew && saving) {
-            line(text(kTextCurrentGame, "Current game"), tall ? 18.0f : 12.0f, theme.accent);
+            line(text(kTextCurrentGame, "Current game"), tall ? 18.0f : 12.0f, pal.phosphorPrimary);
         } else if (info != nullptr) {
-            line(titleOf(*info), tall ? 18.0f : 12.0f, kDanger);
+            line(titleOf(*info), tall ? 18.0f : 12.0f, pal.dangerFg);
         }
 
-        // Above the buttons: the description of a new save, making a quick
-        // save permanent, or why there's nothing to save to.
-        float actionHeight = ui.dp(tall ? 52.0f : 39.0f);
-        float smallSize = ui.dp(tall ? 15.0f : 12.0f);
-        MuiRect action = { inner.x, inner.bottom() - actionHeight, inner.w, actionHeight };
-        MuiRect above = tall ? MuiRect { inner.x, action.y - ui.dp(54.0f), inner.w, ui.dp(44.0f) } : MuiRect { inner.x, action.y - ui.dp(41.0f), inner.w, ui.dp(35.0f) };
+        // Above the buttons: editable description (for new or existing saves) and/or quick-save promotion.
+        float smallSize = std::max(ui.dp(tall ? 15.0f : 12.0f), minTextPx);
+        if (canEditDescription) {
+            muiFillRoundRect(editorRect, ui.dp(5.0f), pal.crtBg);
+            muiStrokeRoundRect(editorRect, ui.dp(5.0f), ui.dp(1.0f), theme.buttonBorder);
 
-        if (saving && isNew) {
-            muiFillRoundRect(above, ui.dp(5.0f), kBackground);
-            muiStrokeRoundRect(above, ui.dp(5.0f), ui.dp(1.0f), theme.buttonBorder);
-
-            // Empty: the place the list will show instead.
             bool empty = description.empty();
             std::u32string value = empty ? muiPlaceText(mapGetCurrentMap(), gElevation) : description;
-            muiDrawTextAligned(value, above.inset(ui.dp(8.0f), 0.0f), smallSize, empty ? theme.textDim : theme.accent, MuiAlign::Start, MuiAlign::Center);
+            MuiRect textBox = editorRect.inset(ui.dp(8.0f), 0.0f);
+            muiDrawTextAligned(value, textBox, muiFitTextSize(value, textBox.w, smallSize, minTextPx),
+                empty ? pal.textMuted : pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
 
-            if (ui.touchable("loadsave.description", above)) {
+            if (ui.touchable("loadsave.description", editorRect)) {
                 descriptionBeforeEdit = description;
                 editing = true;
                 beginTextInput();
             }
-        } else if (info != nullptr && info->state == MobileSaveSlotState::Occupied && lsgMobileIsQuickSlot(selected)) {
-            if (newSlot != -1) {
-                if (ui.button("loadsave.permanent", above, text(kTextPermanent, "Make permanent"))) {
-                    pendingPermanent = selected;
-                }
-            } else {
-                muiDrawTextAligned(text(kTextNoRoom, "No room for a new save"), above, smallSize, theme.textDim, MuiAlign::Center, MuiAlign::Center);
+        }
+        if (showPermanentBtn) {
+            if (ui.button("loadsave.permanent", permRect, text(kTextPermanent, "Make permanent"), MuiButtonStyle::Normal)) {
+                pendingPermanent = selected;
             }
-        } else if (saving && newSlot == -1) {
-            muiDrawTextAligned(text(kTextNoRoom, "No room for a new save"), above, smallSize, theme.textDim, MuiAlign::Center, MuiAlign::Center);
+        } else if (showQuickFullNotice) {
+            std::u32string notice = text(kTextManualFullHint, "Manual slots full - overwrite a manual save or delete one");
+            muiDrawTextAligned(notice, fullNoticeRect, muiFitTextSize(notice, fullNoticeRect.w, smallSize, minTextPx),
+                pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
         }
 
-        // Delete at the left of the main action (alone for broken saves).
-        bool canAct = saving ? newSlot != -1 : info != nullptr && info->state == MobileSaveSlotState::Occupied;
+        // Delete at the left of the main action (alone when no save/load action applies).
         if (info != nullptr) {
-            float deleteWidth = canAct ? std::min(ui.dp(tall ? 170.0f : 155.0f), action.w * 0.38f) : action.w;
+            float deleteWidth = canAct ? std::min(ui.dp(tall ? 170.0f : 155.0f), action.w * 0.36f) : action.w;
             MuiRect deleteButton = { action.x, action.y, deleteWidth, action.h };
-            bool pressed = false;
-            if (ui.touchable("loadsave.delete", deleteButton, &pressed)) {
+            if (ui.button("loadsave.delete", deleteButton, text(kTextDelete, "Delete"), MuiButtonStyle::Danger)) {
                 pendingDelete = selected;
             }
-            muiFillRoundRect(deleteButton, ui.dp(6.0f), pressed ? kDangerPressed : kDangerFill);
-            muiStrokeRoundRect(deleteButton, ui.dp(6.0f), ui.dp(1.0f), kDanger);
-            muiDrawTextAligned(text(kTextDelete, "Delete"), deleteButton, ui.dp(tall ? 16.0f : 13.0f), kDanger, MuiAlign::Center, MuiAlign::Center);
 
             action.x = deleteButton.right() + ui.dp(tall ? 10.0f : 6.0f);
             action.w = inner.right() - action.x;
         }
 
         if (canAct) {
-            // Saving over an existing save makes a new one.
             std::u32string label;
+            MuiButtonStyle actionStyle = MuiButtonStyle::Primary;
             if (!saving) {
                 label = text(kTextLoadGame, "Load game");
             } else if (isNew) {
                 label = text(kTextSaveGame, "Save game");
+            } else if (isQuick) {
+                label = text(kTextMoveAndSave, "Move & Save");
+                actionStyle = MuiButtonStyle::Danger;
             } else {
-                label = text(kTextNewSave, "New save");
+                label = text(kTextOverwriteSave, "Overwrite save");
+                actionStyle = MuiButtonStyle::Danger;
             }
 
-            if (ui.button("loadsave.action", action, label, MuiButtonStyle::Primary)) {
+            if (ui.button("loadsave.action", action, label, actionStyle)) {
                 pendingAction = selected;
             }
         }
@@ -851,6 +1244,7 @@ namespace {
         }
 
         const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
         ui.dim();
 
         // At the top, over the keyboard.
@@ -860,13 +1254,13 @@ namespace {
         ui.panel(card);
 
         MuiRect inner = card.inset(ui.dp(10.0f));
-        muiDrawTextAligned(text(kTextDescription, "Description"), { inner.x, inner.y, inner.w, ui.dp(22.0f) }, ui.dp(13.0f), theme.textDim, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(text(kTextDescription, "Description"), { inner.x, inner.y, inner.w, ui.dp(22.0f) }, ui.dp(13.0f), pal.textMuted, MuiAlign::Start, MuiAlign::Center);
 
         float doneWidth = ui.dp(102.0f);
         MuiRect field = { inner.x, inner.y + ui.dp(29.0f), inner.w - doneWidth - ui.dp(6.0f), ui.dp(44.0f) };
-        muiFillRoundRect(field, ui.dp(6.0f), kBackground);
+        muiFillRoundRect(field, ui.dp(6.0f), pal.crtBg);
         muiStrokeRoundRect(field, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
-        muiDrawTextAligned(description, field.inset(ui.dp(8.0f), 0.0f), ui.dp(17.0f), theme.accent, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(description, field.inset(ui.dp(8.0f), 0.0f), ui.dp(17.0f), pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
 #ifdef __EMSCRIPTEN__
         webTextInputField(description, field.x, field.y, field.w, field.h, ui.dp(17.0f), kDescriptionLength);
         if (webTextInputDone()) {
@@ -889,18 +1283,17 @@ namespace {
     {
         // The game presents frames while it loads: a plate over the screen
         // instead of the game menu under it.
-        const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
         ui.dim();
 
         MuiRect safe = ui.safeRect().inset(ui.dp(12.0f));
         float width = std::min(safe.w, ui.dp(340.0f));
         MuiRect card = { safe.centerX() - width / 2.0f, safe.centerY() - ui.dp(35.0f), width, ui.dp(70.0f) };
-        muiFillRoundRect(card, ui.dp(theme.radius), kPanel);
-        ui.panel(card);
+        muiSkinDrawSurfacePanel(card, ui.pixelsPerDp, MuiSurfaceVariant::Window);
 
         MuiRect bar = { card.x + ui.dp(14.0f), card.y + ui.dp(17.0f), ui.dp(3.0f), card.h - ui.dp(34.0f) };
-        muiFillRoundRect(bar, ui.dp(1.5f), theme.accent);
-        muiDrawTextAligned(text(kTextLoading, "Loading save..."), { bar.right() + ui.dp(12.0f), card.y, card.right() - bar.right() - ui.dp(24.0f), card.h }, ui.dp(15.0f), theme.text, MuiAlign::Start, MuiAlign::Center);
+        muiFillRoundRect(bar, ui.dp(1.5f), pal.phosphorPrimary);
+        muiDrawTextAligned(text(kTextLoading, "Loading save..."), { bar.right() + ui.dp(12.0f), card.y, card.right() - bar.right() - ui.dp(24.0f), card.h }, ui.dp(15.0f), pal.textPrimary, MuiAlign::Start, MuiAlign::Center);
     }
 
     void LoadSaveScreen::runPending()
@@ -939,22 +1332,89 @@ namespace {
 
     void LoadSaveScreen::saveGame(int slot)
     {
-        // An existing save selected: the new save row.
-        if (slot != newSlot) {
-            if (newSlot != -1) {
-                select(newSlot);
+        if (slot == newSlot && newSlot != -1) {
+            std::string encoded = encodeDescriptionWithinLimit(description, kDescriptionLength);
+            // The game's error shows on failure.
+            if (lsgMobileSaveGame(slot, encoded.c_str()) == 0) {
+                result = 1;
+                finished = true;
+            } else {
+                refresh();
             }
             return;
         }
 
-        std::string encoded = encodeDescriptionWithinLimit(description, kDescriptionLength);
+        const MobileSaveSlotInfo* info = infoFor(slot);
+        if (info == nullptr) {
+            return;
+        }
 
-        // The game's error shows on failure.
-        if (lsgMobileSaveGame(slot, encoded.c_str()) == 0) {
-            result = 1;
-            finished = true;
+        bool isQuick = lsgMobileIsQuickSlot(slot);
+        if (isQuick && newSlot == -1) {
+            return;
+        }
+
+        const SlotRow* row = rowFor(slot);
+        OverwriteConfirmData confirmData;
+        confirmData.oldSlot = slot;
+        confirmData.targetSlot = isQuick ? newSlot : slot;
+        confirmData.oldIsQuick = isQuick;
+        confirmData.oldOccupied = (info->state == MobileSaveSlotState::Occupied);
+        confirmData.oldTitle = titleOf(*info);
+        if (confirmData.oldOccupied) {
+            confirmData.oldCharacter = muiDecodeGameText(info->characterName);
+            confirmData.oldLevel = selectedPlayerLevel;
+            confirmData.oldPlace = placeOf(*info);
+            confirmData.oldGameDate = gameDateText(info->gameDay, info->gameMonth, info->gameYear, info->gameTime);
+            confirmData.oldCreated = formatCreatedTimestamp(info->created);
+            if (row != nullptr && row->compatibility == SaveCompatibility::kUnlikely && !row->changes.empty()) {
+                confirmData.oldWarning = U"\u00D7 " + muiDecodeGameText(changeText(row->changes.front()).c_str());
+            } else if (row != nullptr && row->compatibility == SaveCompatibility::kLikely && !row->changes.empty()) {
+                confirmData.oldWarning = U"? " + muiDecodeGameText(changeText(row->changes.front()).c_str());
+            } else if (row != nullptr && row->compatibility == SaveCompatibility::kUnknown) {
+                confirmData.oldWarning = text(kTextCompatibilityUnknown, "Compatibility unknown");
+            }
         } else {
-            refresh();
+            confirmData.oldWarning = text(kTextCorruptCleared, "Corrupt or unsupported save (will be cleared)");
+        }
+
+        std::u32string currentPlace = muiPlaceText(mapGetCurrentMap(), gElevation);
+        confirmData.newTitle = description.empty() ? currentPlace : description;
+        if (gDude != nullptr) {
+            const char* dudeName = critterGetName(gDude);
+            confirmData.newCharacter = dudeName != nullptr ? muiDecodeGameText(dudeName) : std::u32string();
+            confirmData.newLevel = pcGetStat(PC_STAT_LEVEL);
+        }
+        confirmData.newPlace = currentPlace;
+        int month = 0;
+        int day = 0;
+        int year = 0;
+        gameTimeGetDate(&month, &day, &year);
+        confirmData.newGameDate = gameDateText(day, month, year, gameTimeGetTime());
+
+        OverwriteConfirmScreen confirm(confirmData);
+        muiRunModal(&confirm);
+        if (!confirm.confirmed) {
+            return;
+        }
+
+        std::string encoded = encodeDescriptionWithinLimit(description, kDescriptionLength);
+        if (isQuick) {
+            int movedSlot = lsgMobileOverwriteQuickAsManual(slot, newSlot, encoded.c_str());
+            if (movedSlot != -1) {
+                result = 1;
+                finished = true;
+            } else {
+                refresh();
+            }
+        } else {
+            // The game's error shows on failure; SaveCatalog::write preserves old slot on error.
+            if (lsgMobileSaveGame(slot, encoded.c_str()) == 0) {
+                result = 1;
+                finished = true;
+            } else {
+                refresh();
+            }
         }
     }
 

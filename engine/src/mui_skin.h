@@ -10,11 +10,55 @@
 
 namespace fallout {
 
-// 1998 Wasteland Industrial UI Skin tokens and drawing primitives.
-// Reproduces Fallout 2's riveted cold-rolled steel chassis, recessed CRT
-// phosphor displays, red dome/push buttons, 7-segment LED counters,
-// mechanical toggle switches, and amber-gold gamepad focus brackets.
+// Visual theme engine & drawing primitives:
+// - ClassicModern (0): rounded dark-emerald mobile UI
+// - IndustrialWasteland (1): 1998 riveted cold-rolled steel chassis + CRT
+// - PipBoyRetroGreen (2): Pip-Boy 2000 P1 phosphor green CRT
 
+enum class HandheldTheme : int {
+    ClassicModern = 0,
+    IndustrialWasteland = 1,
+    PipBoyRetroGreen = 2,
+};
+
+enum class MuiSurfaceVariant {
+    Window,
+    Card,
+    RecessedCrt,
+};
+
+struct MuiThemePalette {
+    MuiColor screenBg;
+    MuiColor crtBg;
+    MuiColor crtShadow;
+    MuiColor panelBg;
+    MuiColor bezelOuter;
+    MuiColor bezelInner;
+    MuiColor divider;
+    MuiColor phosphorPrimary;
+    MuiColor phosphorBright;
+    MuiColor phosphorDim;
+    MuiColor scanlineTint;
+    MuiColor selectedFill;
+    MuiColor selectedFg;
+    MuiColor focusBracket;
+    MuiColor focusWash;
+    MuiColor dangerBorder;
+    MuiColor dangerFill;
+    MuiColor dangerPressedFill;
+    MuiColor dangerFg;
+    MuiColor warningAccent;
+    MuiColor textPrimary;
+    MuiColor textMuted;
+    MuiColor ledOff;
+};
+
+HandheldTheme muiCurrentTheme();
+bool muiSkinIsRetroTheme();
+const MuiThemePalette& muiSkinPaletteFor(HandheldTheme theme);
+const MuiThemePalette& muiSkinPalette();
+
+// Legacy 1998 Industrial constants retained temporarily for Wave 2 caller migration.
 constexpr MuiColor kSkinSteelBg = muiRgb(0x383A35);
 constexpr MuiColor kSkinSteelLight = muiRgb(0x6C7066);
 constexpr MuiColor kSkinSteelDark = muiRgb(0x161714);
@@ -31,6 +75,9 @@ constexpr MuiColor kSkinDangerRed = muiRgb(0xFF3B2F);
 constexpr MuiColor kSkinLedRed = muiRgb(0xFF4236);
 constexpr MuiColor kSkinLedOff = muiRgb(0x18291A);
 constexpr MuiColor kSkinFocusGold = muiRgb(0xFFE040);
+
+// Unified theme-aware surface container (Classic rounded card / Industrial steel / Pip-Boy CRT bezel).
+void muiSkinDrawSurfacePanel(const MuiRect& rect, float dpScale, MuiSurfaceVariant variant, bool withHeader = false, const std::u32string& title = U"");
 
 // Draws a 45-degree chamfered 3D cold-rolled steel panel with highlight/shadow
 // bevels, optional corner hex rivets, and optional yellow-black hazard header

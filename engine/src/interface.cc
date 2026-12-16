@@ -9,6 +9,7 @@
 
 #include "animation.h"
 #include "art.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat.h"
 #include "config.h"
@@ -1677,6 +1678,7 @@ static void interfaceReloadSpendingActionPoints()
                     gDude->data.critter.combat.ap -= actionPointsRequired;
                 }
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                cheatRestoreDudeApIfEnabled();
             }
         }
     } else {
@@ -1740,6 +1742,7 @@ void _intface_use_item()
                 }
 
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                cheatRestoreDudeApIfEnabled();
             }
         } else {
             objectUseItem(gDude, ptr->item);

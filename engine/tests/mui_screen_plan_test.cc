@@ -28,7 +28,16 @@ bool is(const MuiScreenPlan& plan, bool windowed, bool tablet, float scale)
 {
     bool ok = plan.windowed == windowed && plan.tablet == tablet && fabsf(plan.scale - scale) < 0.005f;
     if (!ok) {
-        fprintf(stderr, "  plan: windowed %d, tablet %d, scale %.3f\n", plan.windowed ? 1 : 0, plan.tablet ? 1 : 0, plan.scale);
+        fprintf(stderr, "  plan: windowed %d, tablet %d, compact %d, scale %.3f\n", plan.windowed ? 1 : 0, plan.tablet ? 1 : 0, plan.compact ? 1 : 0, plan.scale);
+    }
+    return ok;
+}
+
+bool isPlan(const MuiScreenPlan& plan, bool windowed, bool tablet, bool compact, float scale)
+{
+    bool ok = plan.windowed == windowed && plan.tablet == tablet && plan.compact == compact && fabsf(plan.scale - scale) < 0.005f;
+    if (!ok) {
+        fprintf(stderr, "  plan: windowed %d, tablet %d, compact %d, scale %.3f\n", plan.windowed ? 1 : 0, plan.tablet ? 1 : 0, plan.compact ? 1 : 0, plan.scale);
     }
     return ok;
 }
@@ -83,6 +92,35 @@ int main()
     // phone (clamped to kLeastScale = 0.85f).
     CHECK(is(muiScreenPlan(1280.0f, 800.0f, kMuiWindowsAuto, kMuiLayoutPhone), true, false, 1.0f));
     CHECK(is(muiScreenPlan(800.0f, 360.0f, kMuiWindowsAuto, kMuiLayoutTablet), false, true, 0.85f));
+
+    // v1.3.0 Multi-Aspect Matrix (4:3, 3:2, 16:10, 16:9):
+    // 4:3 (1.333): 640x480@1.0, 640x480@1.5, 960x720@2.0, 1440x1080@2.0, 2048x1536@2.0.
+    CHECK(isPlan(autoPlan(640.0f, 480.0f), false, false, true, 1.0f));
+    CHECK(isPlan(autoPlan(426.7f, 320.0f), false, false, true, 1.0f));
+    CHECK(isPlan(autoPlan(480.0f, 360.0f), false, false, true, 1.0f));
+    CHECK(isPlan(autoPlan(720.0f, 540.0f), false, true, false, 648.0f / 680.0f));
+    CHECK(isPlan(autoPlan(1024.0f, 768.0f), true, true, false, 1.0f));
+
+    // 3:2 (1.500): 720x480@1.5 / 960x640@2.0, 1440x960@2.0, 1440x960@2.5.
+    CHECK(isPlan(autoPlan(480.0f, 320.0f), false, false, true, 1.0f));
+    CHECK(isPlan(autoPlan(720.0f, 480.0f), false, false, false, 1.0f));
+    CHECK(isPlan(autoPlan(576.0f, 384.0f), false, false, true, 1.0f));
+
+    // 16:10 (1.600): 1280x800@1.5, 2560x1600@2.0.
+    CHECK(isPlan(autoPlan(853.3f, 533.3f), true, true, false, 1.0f));
+    CHECK(isPlan(autoPlan(1280.0f, 800.0f), true, true, false, 1.0f));
+
+    // 16:9 (1.778): 854x480@1.0, 1280x720@1.5, 1920x1080@2.5 & @2.625 (zero regression).
+    CHECK(isPlan(autoPlan(854.0f, 480.0f), false, false, false, 1.0f));
+    CHECK(isPlan(autoPlan(853.3f, 480.0f), false, false, false, 1.0f));
+    CHECK(isPlan(autoPlan(768.0f, 432.0f), false, false, false, 1.0f));
+    CHECK(isPlan(autoPlan(731.4f, 411.4f), false, false, false, 1.0f));
+
+    // 3.5" 640x480@1.5 with UI Scale Presets (85% compact vs 115% large) and forced Phone layout.
+    CHECK(isPlan(autoPlan(502.0f, 376.5f), false, false, true, 1.0f));
+    CHECK(isPlan(autoPlan(371.0f, 278.3f), false, false, true, 0.85f));
+    CHECK(isPlan(muiScreenPlan(480.0f, 360.0f, kMuiWindowsAuto, kMuiLayoutPhone), false, false, true, 0.85f));
+    CHECK(isPlan(muiScreenPlan(1280.0f, 800.0f, kMuiWindowsNever, kMuiLayoutAuto), false, true, false, 1.0f));
 
     printf("mui_screen_plan_test: ok\n");
     return 0;

@@ -26,6 +26,17 @@ bool muiFocusConsumeAction(const std::string&, bool* outTriggeredTap, bool* outT
     return false;
 }
 bool gamepadPressed(GamepadButton) { return false; }
+HandheldTheme muiCurrentTheme() { return HandheldTheme::IndustrialWasteland; }
+bool muiSkinIsRetroTheme() { return true; }
+const MuiThemePalette& muiSkinPalette()
+{
+    static const MuiThemePalette kStub{};
+    return kStub;
+}
+void muiSkinDrawMetalPanel(const MuiRect&, float, bool, bool, const std::u32string&) {}
+void muiSkinDrawIndustrialButton(const MuiRect&, float, const std::u32string&, float, MuiButtonStyle, bool, bool) {}
+void muiSkinDrawToggleSwitch(const MuiRect&, float, bool, bool) {}
+void muiSkinDrawFocusBrackets(const MuiRect&, float, unsigned int) {}
 }
 using namespace fallout;
 

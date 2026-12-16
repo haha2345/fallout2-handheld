@@ -243,6 +243,19 @@ int main()
         QuestTrackerState bad;
         CHECK(!bad.deserializeMetaIni(""));
         CHECK(!bad.deserializeMetaIni("[other]\nfoo=bar\n"));
+
+        // Optional [handheld_save] player_level sidecar roundtrip (backwards-compatible with QuestTrackerState).
+        std::string iniWithLevel = src.serializeMetaIni(12);
+        CHECK(QuestTrackerState::parsePlayerLevelFromMetaIni(ini) == -1);
+        CHECK(QuestTrackerState::parsePlayerLevelFromMetaIni(iniWithLevel) == 12);
+        CHECK(QuestTrackerState::parsePlayerLevelFromMetaIni("") == -1);
+        CHECK(QuestTrackerState::parsePlayerLevelFromMetaIni("[handheld_save]\nplayer_level=0\n") == -1);
+        CHECK(QuestTrackerState::parsePlayerLevelFromMetaIni("[handheld_save]\nplayer_level=abc\n") == -1);
+        QuestTrackerState dstWithLevel;
+        CHECK(dstWithLevel.deserializeMetaIni(iniWithLevel));
+        dstWithLevel.syncBaseline(defs);
+        CHECK(dstWithLevel.isPinned(denKey));
+        CHECK(dstWithLevel.nextSeq() == src.nextSeq());
     }
 
     // 5. UTF-8 and raw DBCS (GB18030 / Big5) city name safety (no trail-byte ASCII folding collision).

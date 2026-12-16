@@ -51,14 +51,15 @@ namespace {
         if (!locked && !junk) {
             return;
         }
+        const MuiThemePalette& pal = muiSkinPalette();
         std::u32string label = muiDecodeGameText(muiText(locked ? 1576 : 1577, locked ? "LOCK" : "JUNK"));
         float fontSz = ui.dp(9.5f);
         float bw = std::max(ui.dp(18.0f), muiTextWidth(label, fontSz) + ui.dp(6.0f));
         float bh = ui.dp(14.0f);
         MuiRect badge = { cellRect.x + ui.dp(3.0f), cellRect.y + ui.dp(3.0f), bw, bh };
-        MuiColor bg = locked ? muiRgb(0x3D2B07, 232) : muiRgb(0x16291A, 228);
-        MuiColor border = locked ? kSkinFocusGold : kSkinCrtGreenDim;
-        MuiColor fg = locked ? kSkinAmber : kSkinCrtGreenBright;
+        MuiColor bg = locked ? pal.crtBg.withAlpha(232) : pal.crtShadow.withAlpha(228);
+        MuiColor border = locked ? pal.focusBracket : pal.phosphorDim;
+        MuiColor fg = locked ? pal.warningAccent : pal.phosphorBright;
         muiFillRoundRect(badge, ui.dp(3.0f), bg);
         muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), border);
         muiDrawTextAligned(label, badge, fontSz, fg, MuiAlign::Center, MuiAlign::Center);
@@ -200,6 +201,7 @@ namespace {
                 flash = Flash();
                 dropAllTime = 0;
                 loadoutSaveMode = false;
+                compactPane = CompactPane::Gear;
             } else if (!active) {
                 loadoutSaveMode = false;
             }
@@ -216,9 +218,17 @@ namespace {
             Object* item;
         };
 
+        enum class CompactPane {
+            Gear = 0,
+            Info = 1,
+        };
+
         bool wasActive = false;
         // Items on the left, the character over the summary on the right.
         bool tall = false;
+        // Compact 4:3/3:2 2-pane mode (`muiIsCompactContent`).
+        bool compact = false;
+        CompactPane compactPane = CompactPane::Gear;
         // Its info's rows, dp (`kInfoRowSteps`).
         float infoRowDp = 0.0f;
         MuiItemFilterState filter;
@@ -280,6 +290,7 @@ namespace {
 
         void buildHeader(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
         void buildCategoryTabs(MuiContext& ui, const MuiRect& rect);
+        void buildCompactFilterBar(MuiContext& ui, const MuiRect& rect);
         void buildList(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
         void buildBottom(MuiContext& ui, const MuiRect& rect);
         void buildCharacter(MuiContext& ui, const InventoryView& view, const MuiRect& rect);
@@ -351,6 +362,9 @@ namespace {
         if (view.examinedVersion != examinedVersion) {
             examinedVersion = view.examinedVersion;
             selected = view.examinedItem;
+            if (compact && selected != nullptr) {
+                compactPane = CompactPane::Info;
+            }
         }
 
         // Use from the action menu acts on the character, unload on the
@@ -414,6 +428,7 @@ namespace {
 
         float gap = ui.dp(8.0f);
         tall = muiIsTallContent(ui);
+        compact = !tall && muiIsCompactContent(ui);
         if (tall) {
             // Items on the left; the character, armor and hands over the
             // summary on the right.
@@ -431,6 +446,74 @@ namespace {
             float characterHeight = std::floor(right.h * 0.387f);
             buildCharacterTall(ui, view, { right.x, right.y, right.w, characterHeight });
             buildInfo(ui, view, { right.x, right.y + characterHeight + gap, right.w, right.h - characterHeight - gap });
+        } else if (compact) {
+            // Compact 4:3/3:2 2-column layout: 52% Left Bag | 48% Right [Gear <-> Info].
+            if (ui.interactive() && muiFocusPollUiButton(MuiFocusAction::Select)) {
+                muiSkinPlayButtonSound(false);
+                compactPane = compactPane == CompactPane::Gear ? CompactPane::Info : CompactPane::Gear;
+            }
+
+            float leftWidth = std::floor((content.w - gap) * 0.52f);
+            MuiRect left = { content.x, content.y, leftWidth, content.h };
+            MuiRect right = { left.right() + gap, content.y, content.right() - left.right() - gap, content.h };
+
+            bool retro = muiSkinIsRetroTheme();
+            if (retro) {
+                muiSkinDrawMetalPanel(left, ui.pixelsPerDp, true, false);
+            } else {
+                ui.panel(left);
+            }
+            MuiRect leftInner = retro ? left.inset(ui.dp(6.0f)) : left.inset(ui.dp(4.0f));
+            float touchH = muiMinTouchPx(ui, 36.0f);
+            float topH = touchH;
+            float bottomHeight = touchH;
+            float innerGap = ui.dp(5.0f);
+
+            if (view.container == nullptr) {
+                buildCompactFilterBar(ui, { leftInner.x, leftInner.y, leftInner.w, topH });
+            } else {
+                buildHeader(ui, view, { leftInner.x, leftInner.y, leftInner.w, topH });
+            }
+            float listTop = leftInner.y + topH + innerGap;
+            float listH = std::max(ui.dp(40.0f), leftInner.bottom() - bottomHeight - innerGap - listTop);
+            buildList(ui, view, { leftInner.x, listTop, leftInner.w, listH });
+            MuiRect bottomRect = { leftInner.x, leftInner.bottom() - bottomHeight, leftInner.w, bottomHeight };
+            if (compactPane == CompactPane::Gear && ui.dragging(nullptr)) {
+                infoRect = bottomRect;
+                const MuiThemePalette& pal = muiSkinPalette();
+                muiFillRoundRect(bottomRect, ui.dp(5.0f), kDropZone);
+                muiStrokeRoundRect(bottomRect, ui.dp(5.0f), ui.dp(2.0f), pal.warningAccent);
+                muiDrawTextAligned(muiDecodeGameText(muiText(kTextDrop, "Drop")), bottomRect, muiMinCjkTextPx(ui, 12.0f), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
+            } else {
+                buildBottom(ui, bottomRect);
+            }
+
+            // Right pane top [Gear | Info] segmented toggle.
+            float toggleGap = ui.dp(4.0f);
+            float halfW = (right.w - toggleGap) * 0.5f;
+            MuiRect gearTab = { right.x, right.y, halfW, touchH };
+            MuiRect infoTab = { gearTab.right() + toggleGap, right.y, right.right() - (gearTab.right() + toggleGap), touchH };
+            std::u32string gearLabel = muiDecodeGameText(muiText(1685, "Gear"));
+            std::u32string infoLabel = muiDecodeGameText(muiText(1686, "Info"));
+            if (ui.button("inventory.pane.gear", gearTab, gearLabel, compactPane == CompactPane::Gear ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                compactPane = CompactPane::Gear;
+            }
+            if (ui.button("inventory.pane.info", infoTab, infoLabel, compactPane == CompactPane::Info ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                compactPane = CompactPane::Info;
+            }
+
+            float paneY = right.y + touchH + innerGap;
+            float paneH = std::max(ui.dp(40.0f), right.bottom() - paneY);
+            if (compactPane == CompactPane::Gear) {
+                if (!ui.dragging(nullptr)) {
+                    infoRect = MuiRect();
+                }
+                buildCharacter(ui, view, { right.x, paneY, right.w, paneH });
+            } else {
+                buildInfo(ui, view, { right.x, paneY, right.w, paneH });
+            }
         } else {
             // 3-column cold-rolled steel layout: 44% Left | 28% Center | 28% Right.
             float leftWidth = std::floor(content.w * 0.44f);
@@ -439,10 +522,11 @@ namespace {
             MuiRect center = { left.right() + gap, content.y, centerWidth, content.h };
             MuiRect right = { center.right() + gap, content.y, content.right() - center.right() - gap, content.h };
 
-            if (settings.handheld.industrial_skin) {
+            bool retro = muiSkinIsRetroTheme();
+            if (retro) {
                 muiSkinDrawMetalPanel(left, ui.pixelsPerDp, true, false);
             }
-            MuiRect leftInner = settings.handheld.industrial_skin ? left.inset(ui.dp(6.0f)) : left;
+            MuiRect leftInner = retro ? left.inset(ui.dp(6.0f)) : left;
             float bottomHeight = ui.dp(34.0f);
             if (view.container == nullptr) {
                 float tabW = std::clamp(leftInner.w * 0.22f, ui.dp(54.0f), ui.dp(76.0f));
@@ -469,7 +553,8 @@ namespace {
     void InventoryScreen::buildCategoryTabs(MuiContext& ui, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
         float gap = ui.dp(4.0f);
         float h = (rect.h - gap * (kCategoryTabCount - 1)) / kCategoryTabCount;
 
@@ -491,25 +576,124 @@ namespace {
                 filter.gunsOnly = !filter.gunsOnly;
             }
 
-            if (skin) {
+            if (retro) {
                 muiSkinDrawMetalPanel(tab, ui.pixelsPerDp, true, false);
                 if (active || pressed) {
-                    muiFillRect(tab.inset(ui.dp(2.0f)), active ? muiRgb(0x3CF800, 32) : muiRgb(0xFFE040, 28));
-                    muiStrokeRoundRect(tab.inset(ui.dp(1.5f)), ui.dp(2.0f), ui.dp(1.4f), active ? kSkinCrtGreen : kSkinAmber);
+                    muiFillRect(tab.inset(ui.dp(2.0f)), active ? pal.selectedFill.withAlpha(active ? 225 : 32) : pal.focusWash);
+                    muiStrokeRoundRect(tab.inset(ui.dp(1.5f)), ui.dp(2.0f), ui.dp(1.4f), active ? pal.phosphorPrimary : pal.warningAccent);
                 }
             } else {
                 muiFillRoundRect(tab, ui.dp(5.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
                 muiStrokeRoundRect(tab, ui.dp(5.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
             }
 
-            MuiColor fg = active ? (skin ? kSkinCrtGreenBright : theme.buttonPrimaryText) : (skin ? kSkinCrtGreen : theme.accent);
+            MuiColor fg = active ? (retro ? pal.selectedFg : theme.buttonPrimaryText) : (retro ? pal.phosphorPrimary : theme.accent);
             float iconSize = std::min(tab.w * 0.44f, tab.h * 0.46f);
             muiDrawIcon(def.icon, tab.centerX(), tab.y + tab.h * 0.36f, iconSize, fg);
 
             std::u32string label = muiDecodeGameText(muiText(def.msgId, def.fallback));
             MuiRect labelRect = { tab.x + ui.dp(2.0f), tab.y + tab.h * 0.56f, tab.w - ui.dp(4.0f), tab.h * 0.40f };
             float textSize = muiFitTextSize(label, labelRect.w, ui.dp(10.5f), ui.dp(7.5f));
-            muiDrawTextAligned(label, labelRect, textSize, active ? (skin ? kSkinAmber : theme.buttonPrimaryText) : (skin ? muiRgb(0xDCE3CE) : theme.textDim), MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(label, labelRect, textSize, active ? (retro ? pal.selectedFg : theme.buttonPrimaryText) : (retro ? pal.textPrimary : theme.textDim), MuiAlign::Center, MuiAlign::Center);
+        }
+    }
+
+    void InventoryScreen::buildCompactFilterBar(MuiContext& ui, const MuiRect& rect)
+    {
+        const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+
+        if (rect.w >= ui.dp(250.0f)) {
+            float gap = ui.dp(4.0f);
+            float btnW = (rect.w - gap * (kCategoryTabCount - 1)) / kCategoryTabCount;
+            for (int i = 0; i < kCategoryTabCount; i++) {
+                const CategoryTabDef& def = kCategoryTabs[i];
+                MuiRect tab = { rect.x + i * (btnW + gap), rect.y, btnW, rect.h };
+                std::string id = "inventory.filter." + std::to_string(static_cast<int>(def.filter));
+                bool pressed = false;
+                bool longPressed = false;
+                bool tapped = ui.touchable(id, tab, &pressed, &longPressed);
+                bool active = filter.filter == def.filter;
+                if (tapped) {
+                    filter.filter = def.filter;
+                    filter.gunsOnly = false;
+                    muiSkinPlayButtonSound(false);
+                } else if (longPressed && def.filter == MuiItemFilter::Weapons) {
+                    filter.filter = def.filter;
+                    filter.gunsOnly = !filter.gunsOnly;
+                }
+                if (retro) {
+                    muiSkinDrawIndustrialButton(tab, ui.pixelsPerDp, U"", 0.0f, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, pressed, ui.isFocused(id));
+                } else {
+                    muiFillRoundRect(tab, ui.dp(5.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
+                    muiStrokeRoundRect(tab, ui.dp(5.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
+                }
+                MuiColor iconCol = active ? (retro ? pal.selectedFg : theme.buttonPrimaryText) : (retro ? pal.phosphorPrimary : theme.accent);
+                muiDrawIcon(def.icon, tab.centerX(), tab.centerY(), std::min(tab.w, tab.h) * 0.56f, iconCol);
+            }
+            return;
+        }
+
+        int cur = 0;
+        for (int i = 0; i < kCategoryTabCount; i++) {
+            if (kCategoryTabs[i].filter == filter.filter) {
+                cur = i;
+                break;
+            }
+        }
+        float stepW = std::min(muiMinTouchPx(ui, 36.0f), rect.w * 0.24f);
+        float gap = ui.dp(4.0f);
+        MuiRect prevRect = { rect.x, rect.y, stepW, rect.h };
+        MuiRect nextRect = { rect.right() - stepW, rect.y, stepW, rect.h };
+        MuiRect midRect = { prevRect.right() + gap, rect.y, std::max(ui.dp(40.0f), nextRect.x - prevRect.right() - gap * 2.0f), rect.h };
+
+        if (ui.button("inventory.filter.prev", prevRect, U"<", MuiButtonStyle::Normal)) {
+            cur = (cur - 1 + kCategoryTabCount) % kCategoryTabCount;
+            filter.filter = kCategoryTabs[cur].filter;
+            filter.gunsOnly = false;
+            muiSkinPlayButtonSound(false);
+        }
+
+        const CategoryTabDef& def = kCategoryTabs[cur];
+        std::u32string label = muiDecodeGameText(muiText(def.msgId, def.fallback));
+        bool pressed = false;
+        bool longPressed = false;
+        bool tapped = ui.touchable("inventory.filter." + std::to_string(static_cast<int>(def.filter)), midRect, &pressed, &longPressed);
+        if (tapped) {
+            cur = (cur + 1) % kCategoryTabCount;
+            filter.filter = kCategoryTabs[cur].filter;
+            filter.gunsOnly = false;
+            muiSkinPlayButtonSound(false);
+        } else if (longPressed && def.filter == MuiItemFilter::Weapons) {
+            filter.gunsOnly = !filter.gunsOnly;
+            muiSkinPlayButtonSound(false);
+        }
+        if (retro) {
+            muiSkinDrawIndustrialButton(midRect, ui.pixelsPerDp, U"", 0.0f, MuiButtonStyle::AccentBorder, pressed, ui.isFocused("inventory.filter." + std::to_string(static_cast<int>(def.filter))));
+        } else {
+            muiFillRoundRect(midRect, ui.dp(5.0f), pressed ? theme.buttonPressed : theme.button);
+            muiStrokeRoundRect(midRect, ui.dp(5.0f), ui.dp(1.0f), theme.buttonBorder);
+        }
+        MuiRect textRect = midRect;
+        if (midRect.w >= ui.dp(92.0f)) {
+            float iconSz = std::min(midRect.h * 0.56f, ui.dp(18.0f));
+            float iconX = midRect.x + ui.dp(8.0f) + iconSz * 0.5f;
+            muiDrawIcon(def.icon, iconX, midRect.centerY(), iconSz, retro ? pal.phosphorBright : theme.accent);
+            textRect = { iconX + iconSz * 0.5f + ui.dp(5.0f), midRect.y, std::max(ui.dp(16.0f), midRect.right() - (iconX + iconSz * 0.5f + ui.dp(9.0f))), midRect.h };
+        } else {
+            textRect = midRect.inset(ui.dp(6.0f), 0.0f);
+        }
+        float textSz = muiFitTextSize(label, textRect.w, ui.dp(13.0f), muiMinCjkTextPx(ui, 9.5f));
+        muiPushClip(textRect);
+        muiDrawTextAligned(label, textRect, textSz, retro ? pal.phosphorBright : theme.buttonText, MuiAlign::Center, MuiAlign::Center);
+        muiPopClip();
+
+        if (ui.button("inventory.filter.next", nextRect, U">", MuiButtonStyle::Normal)) {
+            cur = (cur + 1) % kCategoryTabCount;
+            filter.filter = kCategoryTabs[cur].filter;
+            filter.gunsOnly = false;
+            muiSkinPlayButtonSound(false);
         }
     }
 
@@ -554,7 +738,8 @@ namespace {
     void InventoryScreen::buildList(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
         listRect = rect;
         cells.clear();
 
@@ -567,19 +752,21 @@ namespace {
             dragged = items[dragPayload].item;
         }
 
-        if (skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
             if (target) {
-                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), kSkinFocusGold);
+                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), pal.focusBracket);
             }
         } else {
-            muiFillRoundRect(rect, ui.dp(6.0f), kListBackground);
+            muiFillRoundRect(rect, ui.dp(6.0f), pal.crtBg);
             muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(target ? 2.0f : 1.0f), target ? theme.accent : theme.panelBorder);
         }
 
         float gap = ui.dp(tall ? 6.0f : 5.0f);
         MuiRect area = rect.inset(gap);
-        int columns = tall ? muiItemColumns(ui, area.w, gap, tall) : 4;
+        int columns = tall
+            ? muiItemColumns(ui, area.w, gap, tall)
+            : (compact ? std::max(2, static_cast<int>(std::lround((area.w + gap) / (ui.dp(60.0f) + gap)))) : 4);
         float cell = (area.w - gap * (columns - 1)) / columns;
         listCell = cell;
         int rows = (static_cast<int>(items.size()) + columns - 1) / columns;
@@ -696,17 +883,19 @@ namespace {
         }
 
         bool dropFocused = ui.isFocused("inventory.drop_all");
-        MuiColor fill = confirming ? kWarning : (pressed ? theme.buttonPressed : theme.button);
-        MuiColor color = confirming ? muiRgb(0x2A1A00) : theme.accent;
-        if (settings.handheld.industrial_skin) {
-            muiSkinDrawIndustrialButton(button, ui.pixelsPerDp, muiDecodeGameText(confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL")), ui.dp(tall ? 14.0f : 12.0f), confirming ? MuiButtonStyle::Danger : MuiButtonStyle::Normal, pressed, dropFocused);
+        const MuiThemePalette& pal = muiSkinPalette();
+        MuiColor fill = confirming ? pal.dangerFill : (pressed ? theme.buttonPressed : theme.button);
+        MuiColor color = confirming ? pal.dangerFg : theme.accent;
+        float btnTextPx = std::max(ui.dp(tall ? 14.0f : 12.0f), muiMinCjkTextPx(ui, 11.0f));
+        if (muiSkinIsRetroTheme()) {
+            muiSkinDrawIndustrialButton(button, ui.pixelsPerDp, muiDecodeGameText(confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL")), btnTextPx, confirming ? MuiButtonStyle::Danger : MuiButtonStyle::Normal, pressed, dropFocused);
         } else {
             muiFillRoundRect(button, ui.dp(6.0f), fill);
-            muiStrokeRoundRect(button, ui.dp(6.0f), ui.dp(1.0f), dropFocused ? kSkinFocusGold : (confirming ? kWarning : theme.buttonBorder));
+            muiStrokeRoundRect(button, ui.dp(6.0f), ui.dp(1.0f), dropFocused ? pal.focusBracket : (confirming ? pal.dangerBorder : theme.buttonBorder));
             const char* label = confirming ? muiText(kTextSure, "SURE?") : muiText(kTextDropAll, "DROP ALL");
             MuiRect labelRect = button.inset(ui.dp(4.0f), 0.0f);
             muiPushClip(labelRect);
-            muiDrawTextAligned(muiDecodeGameText(label), labelRect, ui.dp(tall ? 15.0f : 13.0f), color, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(muiDecodeGameText(label), labelRect, std::max(ui.dp(tall ? 15.0f : 12.0f), btnTextPx), color, MuiAlign::Center, MuiAlign::Center);
             muiPopClip();
         }
     }
@@ -714,25 +903,32 @@ namespace {
     void InventoryScreen::buildLoadoutBar(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
         const int kNameIds[3] = { 1596, 1597, 1598 };
         const char* kFallbacks[3] = { "Combat", "Speech", "Tech" };
+        bool grid2x2 = compact && rect.w < ui.dp(200.0f) && rect.h > muiMinTouchPx(ui, 36.0f) * 1.5f;
         float gap = ui.dp(3.0f);
-        float btnW = (rect.w - gap * 3.0f) / 4.0f;
+        float btnW = grid2x2 ? (rect.w - gap) * 0.5f : (rect.w - gap * 3.0f) / 4.0f;
+        float btnH = grid2x2 ? (rect.h - gap) * 0.5f : rect.h;
+        float btnPad = (compact && !grid2x2) ? ui.dp(4.0f) : ui.dp(theme.padding);
+        float minTxt = muiMinCjkTextPx(ui, 9.5f);
         int activeIdx = std::clamp(settings.handheld.active_loadout, 0, 2);
 
         if (loadoutSaveMode) {
             float bannerH = ui.dp(16.0f);
             MuiRect stripBox = { rect.x, rect.y - bannerH, rect.w, rect.h + bannerH };
             MuiRect bannerRect = { stripBox.x + ui.dp(4.0f), stripBox.y, stripBox.w - ui.dp(8.0f), bannerH };
-            muiFillRoundRect(stripBox.inset(-ui.dp(2.0f)), ui.dp(4.0f), muiRgb(0x2D2006, 220));
-            muiStrokeRoundRect(stripBox.inset(-ui.dp(2.0f)), ui.dp(4.0f), ui.dp(1.8f), kSkinFocusGold);
+            muiFillRoundRect(stripBox.inset(-ui.dp(2.0f)), ui.dp(4.0f), pal.crtBg.withAlpha(220));
+            muiStrokeRoundRect(stripBox.inset(-ui.dp(2.0f)), ui.dp(4.0f), ui.dp(1.8f), pal.focusBracket);
             std::u32string prompt = muiDecodeGameText(muiText(1616, "Save to slot:"));
-            muiDrawTextAligned(prompt, bannerRect, muiFitTextSize(prompt, bannerRect.w, ui.dp(10.5f), ui.dp(8.0f)), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(prompt, bannerRect, muiFitTextSize(prompt, bannerRect.w, ui.dp(10.5f), ui.dp(8.0f)), pal.warningAccent, MuiAlign::Start, MuiAlign::Center);
         }
 
         for (int i = 0; i < 3; i++) {
-            MuiRect r = { rect.x + i * (btnW + gap), rect.y, btnW, rect.h };
+            MuiRect r = grid2x2
+                ? MuiRect { rect.x + (i % 2) * (btnW + gap), rect.y + (i / 2) * (btnH + gap), btnW, btnH }
+                : MuiRect { rect.x + i * (btnW + gap), rect.y, btnW, btnH };
             HandheldLoadoutSlot preset = explorationUxGetLoadoutSlot(i);
             std::u32string lbl = muiDecodeGameText(muiText(kNameIds[i], kFallbacks[i]));
             if (!preset.isEmpty()) {
@@ -747,8 +943,8 @@ namespace {
             MuiButtonStyle style = loadoutSaveMode
                 ? MuiButtonStyle::AccentBorder
                 : (i == activeIdx ? MuiButtonStyle::Primary : MuiButtonStyle::Normal);
-            float textSize = muiFitTextSize(lbl, std::max(0.0f, r.w - ui.dp(theme.padding)), ui.dp(theme.buttonTextSize), ui.dp(9.0f));
-            if (skin) {
+            float textSize = muiFitTextSize(lbl, std::max(0.0f, r.w - btnPad), ui.dp(theme.buttonTextSize), compact ? minTxt : ui.dp(9.0f));
+            if (retro) {
                 muiSkinDrawIndustrialButton(r, ui.pixelsPerDp, lbl, textSize, style, pressed, focused);
             } else {
                 bool primary = style == MuiButtonStyle::Primary;
@@ -756,8 +952,10 @@ namespace {
                 MuiColor textColor = primary && !pressed ? theme.buttonPrimaryText : (style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonText);
                 MuiColor border = pressed || style == MuiButtonStyle::AccentBorder ? theme.accent : theme.buttonBorder;
                 muiFillRoundRect(r, ui.dp(theme.radius), fill);
-                muiStrokeRoundRect(r, ui.dp(theme.radius), ui.dp(theme.borderWidth), focused ? kSkinFocusGold : border);
+                muiStrokeRoundRect(r, ui.dp(theme.radius), ui.dp(theme.borderWidth), focused ? pal.focusBracket : border);
+                muiPushClip(r.inset(ui.dp(2.0f)));
                 muiDrawTextAligned(lbl, r, textSize, textColor, MuiAlign::Center, MuiAlign::Center);
+                muiPopClip();
                 if (focused) {
                     ui.drawFocusBrackets(r);
                 }
@@ -798,11 +996,33 @@ namespace {
             }
         }
 
-        MuiRect saveRect = { rect.x + 3 * (btnW + gap), rect.y, rect.right() - (rect.x + 3 * (btnW + gap)), rect.h };
+        MuiRect saveRect = grid2x2
+            ? MuiRect { rect.x + btnW + gap, rect.y + btnH + gap, rect.right() - (rect.x + btnW + gap), btnH }
+            : MuiRect { rect.x + 3 * (btnW + gap), rect.y, rect.right() - (rect.x + 3 * (btnW + gap)), rect.h };
         std::u32string saveLbl = loadoutSaveMode
             ? muiDecodeGameText(muiText(1617, "Cancel Save"))
             : muiDecodeGameText(muiText(1599, "Save Set"));
-        if (ui.button("inv.loadout.save", saveRect, saveLbl, loadoutSaveMode ? MuiButtonStyle::Danger : MuiButtonStyle::Normal)) {
+        bool savePressed = false;
+        bool saveTapped = ui.touchable("inv.loadout.save", saveRect, &savePressed);
+        bool saveFocused = ui.isFocused("inv.loadout.save");
+        MuiButtonStyle saveStyle = loadoutSaveMode ? MuiButtonStyle::Danger : MuiButtonStyle::Normal;
+        float saveTextSize = muiFitTextSize(saveLbl, std::max(0.0f, saveRect.w - btnPad), ui.dp(theme.buttonTextSize), compact ? minTxt : ui.dp(9.0f));
+        if (retro) {
+            muiSkinDrawIndustrialButton(saveRect, ui.pixelsPerDp, saveLbl, saveTextSize, saveStyle, savePressed, saveFocused);
+        } else {
+            MuiColor fill = savePressed ? theme.buttonPressed : (loadoutSaveMode ? pal.dangerFill : theme.button);
+            MuiColor textCol = loadoutSaveMode ? pal.dangerFg : theme.buttonText;
+            MuiColor border = savePressed ? theme.accent : (loadoutSaveMode ? pal.dangerBorder : theme.buttonBorder);
+            muiFillRoundRect(saveRect, ui.dp(theme.radius), fill);
+            muiStrokeRoundRect(saveRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), saveFocused ? pal.focusBracket : border);
+            muiPushClip(saveRect.inset(ui.dp(2.0f)));
+            muiDrawTextAligned(saveLbl, saveRect, saveTextSize, textCol, MuiAlign::Center, MuiAlign::Center);
+            muiPopClip();
+            if (saveFocused) {
+                ui.drawFocusBrackets(saveRect);
+            }
+        }
+        if (saveTapped) {
             _gsound_med_butt_press(-1, 0);
             loadoutSaveMode = !loadoutSaveMode;
         }
@@ -811,32 +1031,61 @@ namespace {
     // Center column (28%): hero dynamic preview + Rotate button + optional 3-Loadout bar + Armor / Left / Right large slots.
     void InventoryScreen::buildCharacter(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
-        bool skin = settings.handheld.industrial_skin;
-        if (skin) {
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, true, false);
+        } else if (compact) {
+            ui.panel(rect);
         }
-        MuiRect inner = skin ? rect.inset(ui.dp(6.0f)) : rect;
+        MuiRect inner = (retro || compact) ? rect.inset(ui.dp(6.0f)) : rect;
         float gap = ui.dp(5.0f);
         bool showLoadouts = settings.handheld.loadout_presets_enabled && view.container == nullptr && view.critter == gDude;
         if (!showLoadouts) {
             loadoutSaveMode = false;
         }
 
-        float rotateH = ui.dp(24.0f);
+        bool cornerRotate = compact;
+        float touchH = muiMinTouchPx(ui, 36.0f);
+        float rotateH = cornerRotate ? 0.0f : ui.dp(24.0f);
         float saveBannerH = (showLoadouts && loadoutSaveMode) ? ui.dp(16.0f) : 0.0f;
-        float loadoutH = showLoadouts ? ui.dp(30.0f) : 0.0f;
-        float figureH = std::max(ui.dp(64.0f), std::floor(inner.h * (showLoadouts ? 0.36f : 0.44f)) - saveBannerH);
+        bool singleRowLoadout = compact && inner.h < ui.dp(255.0f);
+        bool grid2x2 = compact && inner.w < ui.dp(200.0f) && !singleRowLoadout;
+        float loadoutH = !showLoadouts ? 0.0f : (grid2x2 ? touchH * 2.0f + ui.dp(3.0f) : (compact ? touchH : ui.dp(30.0f)));
+        float figureH = singleRowLoadout
+            ? std::max(ui.dp(46.0f), std::floor(inner.h * (showLoadouts ? 0.24f : 0.44f)) - saveBannerH)
+            : std::max(ui.dp(64.0f), std::floor(inner.h * (showLoadouts ? (grid2x2 ? 0.30f : 0.36f) : 0.44f)) - saveBannerH);
+        if (grid2x2 && showLoadouts) {
+            float estSlotsAvail = inner.h - figureH - loadoutH - saveBannerH - gap * 2.0f;
+            if (estSlotsAvail < ui.dp(86.0f)) {
+                grid2x2 = false;
+                singleRowLoadout = true;
+                loadoutH = touchH;
+                figureH = std::max(ui.dp(46.0f), std::floor(inner.h * 0.24f) - saveBannerH);
+            }
+        }
         MuiRect figure = { inner.x, inner.y, inner.w, figureH };
-        buildFigure(ui, view, figure);
 
-        MuiRect rotRect = { inner.x, figure.bottom() + ui.dp(4.0f), inner.w, rotateH };
-        std::u32string rotLabel = U"↻ " + muiDecodeGameText(muiText(kTextRotateHero, "Rotate Hero"));
-        if (ui.button("inventory.rotate", rotRect, rotLabel, MuiButtonStyle::Normal)) {
-            muiSkinPlayButtonSound(false);
-            inventorySetBodyRotation(view.bodyRotation + 1);
+        if (cornerRotate) {
+            buildFigure(ui, view, figure);
+            float rotSz = std::min(touchH, figure.h * 0.55f);
+            MuiRect rotRect = { figure.right() - rotSz - ui.dp(4.0f), figure.y + ui.dp(4.0f), rotSz, rotSz };
+            if (ui.button("inventory.rotate", rotRect, U"", MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                inventorySetBodyRotation(view.bodyRotation + 1);
+            }
+            MuiColor iconCol = muiSkinIsRetroTheme() ? muiSkinPalette().phosphorBright : muiTheme().text;
+            muiDrawIcon(MuiIcon::Rotate, rotRect.centerX(), rotRect.centerY(), rotSz * 0.56f, iconCol);
+        } else {
+            buildFigure(ui, view, figure);
+            MuiRect rotRect = { inner.x, figure.bottom() + ui.dp(4.0f), inner.w, rotateH };
+            std::u32string rotLabel = muiDecodeGameText(muiText(kTextRotateHero, "Rotate Hero"));
+            if (ui.button("inventory.rotate", rotRect, rotLabel, MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                inventorySetBodyRotation(view.bodyRotation + 1);
+            }
         }
 
-        float slotsY = rotRect.bottom() + gap;
+        float slotsY = (cornerRotate ? figure.bottom() : (figure.bottom() + ui.dp(4.0f) + rotateH)) + gap;
         if (showLoadouts) {
             MuiRect loadoutRect = { inner.x, slotsY + saveBannerH, inner.w, loadoutH };
             buildLoadoutBar(ui, view, loadoutRect);
@@ -933,10 +1182,10 @@ namespace {
         }
 
         // Turn hint under the feet.
-        float turnSize = figure.w * 0.55f;
+        float turnSize = std::min(figure.w * 0.55f, figure.h * 0.45f);
         float turnHeight = turnSize * 0.3f;
-        // The ellipse's lowest point is 0.1 of the icon below its center.
-        drawTurnHint(figure.centerX(), figure.bottom() - ui.dp(10.0f) - turnSize * 0.1f, turnSize, ui.dp(1.8f), turning ? theme.accent : theme.textDim);
+        // The ellipse + arrowheads extend up to ~0.16 of the icon below its center.
+        drawTurnHint(figure.centerX(), figure.bottom() - ui.dp(10.0f) - turnSize * 0.16f, turnSize, ui.dp(1.8f), turning ? theme.accent : theme.textDim);
 
         // One scale for all directions (fits the tallest), so the figure
         // keeps its size while turning; wide frames (spear) may cross the
@@ -1043,14 +1292,15 @@ namespace {
         }
 
         if (isDragged || item == nullptr) {
-            if (settings.handheld.industrial_skin) {
+            const MuiThemePalette& pal = muiSkinPalette();
+            if (muiSkinIsRetroTheme()) {
                 muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
             } else {
                 muiFillRoundRect(rect, ui.dp(5.0f), theme.button);
                 muiStrokeRoundRect(rect, ui.dp(5.0f), ui.dp(1.0f), theme.buttonBorder);
             }
             MuiIcon icon = slot == InventorySlot::Armor ? MuiIcon::FilterArmor : MuiIcon::Use;
-            muiDrawIcon(icon, rect.centerX(), rect.centerY(), std::min(rect.w, rect.h) * 0.34f, settings.handheld.industrial_skin ? kSkinCrtGreenDim : theme.buttonBorder);
+            muiDrawIcon(icon, rect.centerX(), rect.centerY(), std::min(rect.w, rect.h) * 0.34f, muiSkinIsRetroTheme() ? pal.phosphorDim : theme.buttonBorder);
         } else {
             muiDrawItemCell(ui, rect, item, 1, pressed || item == selected);
             if (view.container == nullptr && view.critter == gDude) {
@@ -1146,8 +1396,9 @@ namespace {
 
     void InventoryScreen::buildLedBar(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
-        bool skin = settings.handheld.industrial_skin;
-        if (skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, true, false);
         } else {
             ui.panel(rect);
@@ -1177,7 +1428,7 @@ namespace {
             MuiRect cell = { inner.x + i * (cellW + gap), inner.y, cellW, inner.h };
             MuiRect lblRect = { cell.x, cell.y, cell.w, labelH };
             MuiRect ledRect = { cell.x, cell.y + labelH + ui.dp(1.0f), cell.w, std::max(cell.h - labelH - ui.dp(1.0f), ui.dp(12.0f)) };
-            muiDrawTextAligned(muiDecodeUtf8(cellsLed[i].label), lblRect, ui.dp(9.5f), skin ? kSkinAmber : muiTheme().textDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(muiDecodeUtf8(cellsLed[i].label), lblRect, ui.dp(9.5f), retro ? pal.warningAccent : muiTheme().textDim, MuiAlign::Center, MuiAlign::Center);
             muiSkinDrawLedNumber(ledRect, ui.pixelsPerDp, cellsLed[i].value, cellsLed[i].red);
         }
     }
@@ -1186,7 +1437,8 @@ namespace {
     // dragging it's where items are dropped on the ground.
     void InventoryScreen::buildInfo(MuiContext& ui, const InventoryView& view, const MuiRect& rect)
     {
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
 
         float ledBarH = !tall ? ui.dp(46.0f) : 0.0f;
         float ledGap = !tall ? ui.dp(6.0f) : 0.0f;
@@ -1195,18 +1447,18 @@ namespace {
 
         if (ui.dragging(nullptr)) {
             muiFillRoundRect(topRect, ui.dp(6.0f), kDropZone);
-            muiStrokeRoundRect(topRect, ui.dp(6.0f), ui.dp(2.0f), kWarning);
+            muiStrokeRoundRect(topRect, ui.dp(6.0f), ui.dp(2.0f), pal.warningAccent);
             float iconSize = ui.dp(34.0f);
-            muiDrawIcon(MuiIcon::Drop, topRect.centerX(), topRect.centerY() - iconSize * 0.4f, iconSize, kWarning);
+            muiDrawIcon(MuiIcon::Drop, topRect.centerX(), topRect.centerY() - iconSize * 0.4f, iconSize, pal.warningAccent);
             MuiRect label = { topRect.x, topRect.centerY() + iconSize * 0.4f, topRect.w, muiLineHeight(ui.dp(14.0f)) };
-            muiDrawTextAligned(muiDecodeGameText(muiText(kTextDrop, "Drop")), label, ui.dp(14.0f), kWarning, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(muiDecodeGameText(muiText(kTextDrop, "Drop")), label, ui.dp(14.0f), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
             if (!tall) {
                 buildLedBar(ui, view, { rect.x, topRect.bottom() + ledGap, rect.w, ledBarH });
             }
             return;
         }
 
-        if (skin) {
+        if (retro) {
             muiSkinDrawMetalPanel(topRect, ui.pixelsPerDp, true, false);
             muiSkinDrawCrtPanel(topRect.inset(ui.dp(5.0f)), ui.pixelsPerDp, true);
         } else {
@@ -1234,9 +1486,10 @@ namespace {
             && view.critter == gDude
             && (selected->pid & 0xFFFFFF) > 0
             && (settings.handheld.item_lock_junk || settings.handheld.custom_wheel_slots);
-        float quickRowH = showQuickActions ? ui.dp(30.0f) : 0.0f;
+        float touchH = muiMinTouchPx(ui, 36.0f);
+        float quickRowH = showQuickActions ? (compact ? touchH : ui.dp(30.0f)) : 0.0f;
         float quickRowGap = showQuickActions ? ui.dp(5.0f) : 0.0f;
-        float actionBtnH = selected != nullptr ? ui.dp(tall ? 34.0f : 32.0f) : 0.0f;
+        float actionBtnH = selected != nullptr ? (compact ? touchH : ui.dp(tall ? 34.0f : 32.0f)) : 0.0f;
         float actionGap = selected != nullptr ? ui.dp(5.0f) : 0.0f;
         MuiRect content = tall ? topRect.inset(ui.dp(18.0f), ui.dp(14.0f)) : topRect.inset(ui.dp(12.0f), ui.dp(10.0f));
         content.h = std::max(content.h - quickRowH - quickRowGap - actionBtnH - actionGap, ui.dp(24.0f));
@@ -1519,12 +1772,13 @@ namespace {
     void InventoryScreen::buildItemInfo(MuiContext& ui, const InventoryView& view, const MuiRect& content, float* y, bool draw)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
-        MuiColor titleCol = skin ? kSkinAmber : theme.accent;
-        MuiColor textCol = skin ? kSkinCrtGreen : theme.text;
-        MuiColor dimCol = skin ? kSkinCrtGreenBright : theme.textDim;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        MuiColor titleCol = retro ? pal.warningAccent : theme.accent;
+        MuiColor textCol = retro ? pal.phosphorPrimary : theme.text;
+        MuiColor dimCol = retro ? pal.phosphorBright : theme.textDim;
 
-        float size = ui.dp(tall ? 15.0f : 13.0f);
+        float size = std::max(ui.dp(tall ? 15.0f : 13.0f), muiMinCjkTextPx(ui, 11.0f));
         float titleSize = ui.dp(tall ? 20.0f : 15.0f);
         float start = *y;
         InfoWriter writer = { content, y, draw, ui.dp(infoRowDp) };
@@ -1532,7 +1786,7 @@ namespace {
         for (const std::u32string& line : muiWrapText(muiDecodeGameText(info.name.c_str()), content.w, titleSize)) {
             writer.text(line, titleSize, titleCol);
         }
-        writer.separator(ui.dp(1.0f), ui.dp(4.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+        writer.separator(ui.dp(1.0f), ui.dp(4.0f), retro ? pal.phosphorDim : theme.panelBorder);
 
         for (const std::string& paragraph : info.text) {
             for (const std::u32string& line : muiWrapText(muiDecodeGameText(paragraph.c_str()), content.w, size)) {
@@ -1542,7 +1796,7 @@ namespace {
         }
 
         if (!info.rows.empty() || info.actionPoints >= 0) {
-            writer.separator(ui.dp(1.0f), ui.dp(2.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+            writer.separator(ui.dp(1.0f), ui.dp(2.0f), retro ? pal.phosphorDim : theme.panelBorder);
         }
 
         for (const InventoryInfoRow& row : info.rows) {
@@ -1566,8 +1820,8 @@ namespace {
             if (selType == ITEM_TYPE_ARMOR && view.armor != nullptr && selected != view.armor) {
                 int deltaAc = armorGetArmorClass(selected) - armorGetArmorClass(view.armor);
                 std::string deltaStr = "AC " + std::string(deltaAc >= 0 ? "+" : "") + std::to_string(deltaAc);
-                MuiColor cmpCol = deltaAc > 0 ? kSkinCrtGreenBright : (deltaAc < 0 ? kSkinDangerRed : dimCol);
-                writer.separator(ui.dp(1.0f), ui.dp(2.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+                MuiColor cmpCol = deltaAc > 0 ? pal.phosphorBright : (deltaAc < 0 ? pal.dangerBorder : dimCol);
+                writer.separator(ui.dp(1.0f), ui.dp(2.0f), retro ? pal.phosphorDim : theme.panelBorder);
                 writer.row(muiDecodeGameText(muiText(1627, "AC")), muiDecodeUtf8(deltaStr.c_str()), size, dimCol, cmpCol);
             } else if (selType == ITEM_TYPE_WEAPON) {
                 Object* equipped = view.activeHand == HAND_LEFT ? view.leftHand : view.rightHand;
@@ -1581,8 +1835,8 @@ namespace {
                     int avgDiff = ((minA + maxA) - (minB + maxB)) / 2;
                     std::string dmgDiff = "DMG " + std::string(avgDiff >= 0 ? "+" : "") + std::to_string(avgDiff);
                     std::string dmgCmp = dmgDiff + " (" + std::to_string(minA) + "-" + std::to_string(maxA) + " vs " + std::to_string(minB) + "-" + std::to_string(maxB) + ")";
-                    MuiColor cmpCol = avgDiff > 0 ? kSkinCrtGreenBright : (avgDiff < 0 ? kSkinDangerRed : dimCol);
-                    writer.separator(ui.dp(1.0f), ui.dp(2.0f), skin ? kSkinCrtGreenDim : theme.panelBorder);
+                    MuiColor cmpCol = avgDiff > 0 ? pal.phosphorBright : (avgDiff < 0 ? pal.dangerBorder : dimCol);
+                    writer.separator(ui.dp(1.0f), ui.dp(2.0f), retro ? pal.phosphorDim : theme.panelBorder);
                     writer.row(muiDecodeGameText(muiText(1626, "DMG")), muiDecodeUtf8(dmgCmp.c_str()), size, dimCol, cmpCol);
                 }
             }

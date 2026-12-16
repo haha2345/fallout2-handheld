@@ -74,6 +74,14 @@
     <string name="saves_exported">Done, saves exported: %d.</string>
     <string name="import_removed_from">Removed from: %s</string>
     <string name="import_back_to_game">Back to the game</string>
+    <string name="import_done_title">Import complete</string>
+    <string name="import_done_summary">Fallout 2 is ready (%1$s installed).\nLocation: %2$s</string>
+    <string name="import_done_delete_archive">Safe to free space: \"%1$s\"%2$s has already been extracted into the app. You can now safely delete that .zip/.7z/.rar archive in Downloads or your file manager.</string>
+    <string name="import_done_folder_note">The source folder \"%s\" has been copied into the app and is no longer needed to run the game.</string>
+    <string name="import_done_folder_fallback">selected folder</string>
+    <string name="import_done_keep_app">Important: Do NOT uninstall Fallout 2 Handheld - your extracted game files and saves live inside the app\'s folder and will be erased if you uninstall the app.</string>
+    <string name="import_done_play">Enter game</string>
+    <string name="import_done_games_list">Games list</string>
     <!-- The list of games (GamesActivity). -->
     <string name="games_add">Add game</string>
     <string name="games_delete">Delete</string>

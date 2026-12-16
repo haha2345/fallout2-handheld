@@ -307,37 +307,62 @@ void muiRadialRender(MuiContext& ui)
         gRadial.wasPointerDown = down;
     }
 
-    // Outer heavy cold-rolled steel bearing housing.
-    muiFillCircle(cx, cy, outerRadius + ui.dp(3.5f), kSkinSteelDark);
-    muiFillCircle(cx, cy, outerRadius, kSkinSteelBg.withAlpha(242));
-    muiStrokeCircle(cx, cy, outerRadius, ui.dp(2.0f), kSkinSteelLight);
-    muiStrokeCircle(cx, cy, outerRadius - ui.dp(4.5f), ui.dp(1.2f), kSkinSteelDark);
+    const HandheldTheme themeKind = muiCurrentTheme();
+    const MuiThemePalette& pal = muiSkinPalette();
+    const bool pipBoy = (themeKind == HandheldTheme::PipBoyRetroGreen);
+    const bool industrial = (themeKind == HandheldTheme::IndustrialWasteland);
 
-    // Inner bearing raceway ring.
-    muiStrokeCircle(cx, cy, ringRadius, ui.dp(1.2f), kSkinSteelDark.withAlpha(150));
+    if (pipBoy) {
+        // Pip-Boy 2000 P1 phosphor sonar / oscilloscope CRT wheel.
+        const MuiColor sonarBg = muiRgb(0x041006, 244);
+        const MuiColor sonarGrid = muiRgb(0x185926, 200);
+        muiFillCircle(cx, cy, outerRadius + ui.dp(3.0f), pal.crtShadow);
+        muiFillCircle(cx, cy, outerRadius, sonarBg);
+        muiStrokeCircle(cx, cy, outerRadius, ui.dp(2.0f), pal.phosphorPrimary);
+        muiStrokeCircle(cx, cy, outerRadius - ui.dp(4.0f), ui.dp(1.0f), sonarGrid);
+        muiStrokeCircle(cx, cy, (ringRadius + outerRadius) * 0.5f, ui.dp(0.9f), sonarGrid.withAlpha(130));
+        muiStrokeCircle(cx, cy, ringRadius, ui.dp(1.1f), sonarGrid);
+        muiStrokeCircle(cx, cy, (hubRadius + ringRadius) * 0.5f, ui.dp(0.9f), sonarGrid.withAlpha(140));
+    } else if (industrial) {
+        // Outer heavy cold-rolled steel bearing housing.
+        muiFillCircle(cx, cy, outerRadius + ui.dp(3.5f), pal.crtShadow);
+        muiFillCircle(cx, cy, outerRadius, pal.panelBg.withAlpha(242));
+        muiStrokeCircle(cx, cy, outerRadius, ui.dp(2.0f), pal.bezelOuter);
+        muiStrokeCircle(cx, cy, outerRadius - ui.dp(4.5f), ui.dp(1.2f), pal.bezelInner);
 
-    // Outer housing rivets (8 around perimeter).
-    float rivetOrbit = outerRadius - ui.dp(7.5f);
-    float rivetR = std::max(1.5f, ui.dp(2.0f));
-    for (int i = 0; i < 8; i++) {
-        float a = kTwoPi * static_cast<float>(i) / 8.0f + kPi / 8.0f;
-        float rx = cx + std::cos(a) * rivetOrbit;
-        float ry = cy + std::sin(a) * rivetOrbit;
-        muiFillCircle(rx, ry, rivetR * 1.1f, kSkinSteelDark);
-        muiFillCircle(rx, ry, rivetR, muiRgb(0x5E6359));
-        muiFillCircle(rx - rivetR * 0.25f, ry - rivetR * 0.25f, rivetR * 0.35f, muiRgb(0x8E9488));
+        // Inner bearing raceway ring.
+        muiStrokeCircle(cx, cy, ringRadius, ui.dp(1.2f), pal.divider.withAlpha(150));
+
+        // Outer housing rivets (8 around perimeter).
+        float rivetOrbit = outerRadius - ui.dp(7.5f);
+        float rivetR = std::max(1.5f, ui.dp(2.0f));
+        for (int i = 0; i < 8; i++) {
+            float a = kTwoPi * static_cast<float>(i) / 8.0f + kPi / 8.0f;
+            float rx = cx + std::cos(a) * rivetOrbit;
+            float ry = cy + std::sin(a) * rivetOrbit;
+            muiFillCircle(rx, ry, rivetR * 1.1f, pal.crtShadow);
+            muiFillCircle(rx, ry, rivetR, muiRgb(0x5E6359));
+            muiFillCircle(rx - rivetR * 0.25f, ry - rivetR * 0.25f, rivetR * 0.35f, muiRgb(0x8E9488));
+        }
+    } else {
+        // Classic Modern sleek glass-matte wheel.
+        muiFillCircle(cx, cy, outerRadius + ui.dp(2.5f), pal.crtShadow);
+        muiFillCircle(cx, cy, outerRadius, pal.panelBg.withAlpha(242));
+        muiStrokeCircle(cx, cy, outerRadius, ui.dp(1.6f), pal.bezelOuter);
+        muiStrokeCircle(cx, cy, ringRadius, ui.dp(1.0f), pal.divider.withAlpha(150));
     }
 
     float sectorSpan = kTwoPi / static_cast<float>(count);
     // Sector radial divider lines.
     if (count > 1) {
+        MuiColor spokeCol = pipBoy ? muiRgb(0x185926, 210) : pal.divider.withAlpha(190);
         for (int i = 0; i < count; i++) {
             float divAngle = -kPi * 0.5f + (static_cast<float>(i) - 0.5f) * sectorSpan;
             float ca = std::cos(divAngle);
             float sa = std::sin(divAngle);
             muiDrawLine(cx + ca * (hubRadius + ui.dp(2.0f)), cy + sa * (hubRadius + ui.dp(2.0f)),
                 cx + ca * (outerRadius - ui.dp(5.5f)), cy + sa * (outerRadius - ui.dp(5.5f)),
-                ui.dp(1.2f), kSkinSteelDark.withAlpha(190));
+                ui.dp(1.1f), spokeCol);
         }
     }
 
@@ -345,8 +370,8 @@ void muiRadialRender(MuiContext& ui)
     if (gRadial.selectedIndex >= 0 && gRadial.selectedIndex < count) {
         float centerAngle = -kPi * 0.5f + static_cast<float>(gRadial.selectedIndex) * sectorSpan;
         bool enabled = gRadial.items[gRadial.selectedIndex].enabled;
-        MuiColor wedgeFill = enabled ? kSkinFocusGold.withAlpha(46) : kSkinDangerRed.withAlpha(32);
-        MuiColor arcCol = enabled ? kSkinFocusGold : kSkinDangerRed;
+        MuiColor wedgeFill = enabled ? pal.focusBracket.withAlpha(pipBoy ? 54 : 46) : pal.dangerBorder.withAlpha(34);
+        MuiColor arcCol = enabled ? pal.focusBracket : pal.dangerBorder;
         drawWedgeHighlight(cx, cy, hubRadius + ui.dp(2.5f), outerRadius - ui.dp(5.0f),
             centerAngle - sectorSpan * 0.48f, centerAngle + sectorSpan * 0.48f,
             wedgeFill, arcCol, ui.dp(2.4f));
@@ -366,32 +391,32 @@ void muiRadialRender(MuiContext& ui)
         MuiRect podBounds = { nx - nodeRadius, ny - nodeRadius, nodeRadius * 2.0f, nodeRadius * 2.0f };
         ui.mark("radial.item." + std::to_string(item.id), podBounds);
 
-        MuiColor podFill = muiRgb(0x282B25, 240);
-        MuiColor podBorder = kSkinSteelLight;
-        MuiColor iconColor = muiRgb(0xDCE2CE);
-        MuiColor textColor = muiRgb(0xCED6C0);
+        MuiColor podFill = pipBoy ? muiRgb(0x071C0B, 242) : (industrial ? muiRgb(0x282B25, 240) : pal.panelBg.withAlpha(240));
+        MuiColor podBorder = pipBoy ? pal.phosphorDim : pal.bezelOuter;
+        MuiColor iconColor = pipBoy ? pal.phosphorPrimary : pal.textPrimary;
+        MuiColor textColor = pipBoy ? pal.phosphorPrimary : pal.textPrimary;
         float borderThick = ui.dp(1.3f);
 
         if (!item.enabled) {
-            podFill = muiRgb(0x1C1E1A, 210);
-            podBorder = kSkinSteelDark;
-            iconColor = muiRgb(0x5B6056);
-            textColor = muiRgb(0x5B6056);
+            podFill = pal.crtShadow.withAlpha(215);
+            podBorder = pal.divider;
+            iconColor = pal.textMuted;
+            textColor = pal.textMuted;
         } else if (selected) {
-            podFill = muiRgb(0x403515, 248);
-            podBorder = kSkinFocusGold;
-            iconColor = kSkinFocusGold;
-            textColor = kSkinAmber;
-            borderThick = ui.dp(2.2f);
+            podFill = pipBoy ? muiRgb(0x261B07, 248) : (industrial ? muiRgb(0x403515, 248) : pal.selectedFill);
+            podBorder = pal.focusBracket;
+            iconColor = pal.focusBracket;
+            textColor = pal.warningAccent;
+            borderThick = ui.dp(2.3f);
         } else if (item.active) {
-            podFill = muiRgb(0x162E19, 245);
-            podBorder = kSkinCrtGreen;
-            iconColor = kSkinCrtGreenBright;
-            textColor = kSkinCrtGreenBright;
-            borderThick = ui.dp(1.6f);
+            podFill = pipBoy ? muiRgb(0x0D3816, 246) : pal.selectedFill;
+            podBorder = pal.phosphorPrimary;
+            iconColor = pal.phosphorBright;
+            textColor = pal.phosphorBright;
+            borderThick = ui.dp(1.8f);
         }
 
-        muiFillCircle(nx, ny, nodeRadius + ui.dp(1.5f), kSkinSteelDark);
+        muiFillCircle(nx, ny, nodeRadius + ui.dp(1.5f), pal.crtShadow);
         muiFillCircle(nx, ny, nodeRadius, podFill);
         muiStrokeCircle(nx, ny, nodeRadius, borderThick, podBorder);
 
@@ -414,8 +439,8 @@ void muiRadialRender(MuiContext& ui)
             float dotX = nx + nodeRadius * 0.68f;
             float dotY = ny - nodeRadius * 0.68f;
             float dotR = std::max(2.0f, ui.dp(3.0f));
-            muiFillCircle(dotX, dotY, dotR * 1.3f, kSkinSteelDark);
-            muiFillCircle(dotX, dotY, dotR, kSkinCrtGreen);
+            muiFillCircle(dotX, dotY, dotR * 1.3f, pal.crtShadow);
+            muiFillCircle(dotX, dotY, dotR, pal.phosphorPrimary);
         }
 
         // Compact detail pill at top rim (e.g. "2x", "ON", "5AP") when present.
@@ -423,21 +448,30 @@ void muiRadialRender(MuiContext& ui)
             float dw = std::min(muiTextWidth(item.detail, detailSize) + ui.dp(6.0f), nodeRadius * 1.6f);
             float dh = muiLineHeight(detailSize) + ui.dp(1.5f);
             MuiRect badge = { nx - dw * 0.5f, ny - nodeRadius - dh * 0.35f, dw, dh };
-            muiFillRoundRect(badge, ui.dp(3.0f), kSkinCrtBg);
-            muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), selected ? kSkinFocusGold : (item.active ? kSkinCrtGreen : kSkinBronze));
+            muiFillRoundRect(badge, ui.dp(3.0f), pal.crtBg);
+            muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), selected ? pal.focusBracket : (item.active ? pal.phosphorPrimary : pal.divider));
             float fitD = muiFitTextSize(item.detail, dw - ui.dp(3.0f), detailSize, ui.dp(6.5f));
-            muiDrawTextAligned(item.detail, badge, fitD, selected ? kSkinAmber : (item.active ? kSkinCrtGreenBright : kSkinBronze), MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(item.detail, badge, fitD, selected ? pal.warningAccent : (item.active ? pal.phosphorBright : pal.textMuted), MuiAlign::Center, MuiAlign::Center);
         }
     }
 
-    // Center hub: steel bearing collar + recessed CRT display.
-    muiFillCircle(cx, cy, hubRadius + ui.dp(3.0f), kSkinSteelDark);
-    muiFillCircle(cx, cy, hubRadius, kSkinSteelBg);
-    muiStrokeCircle(cx, cy, hubRadius, ui.dp(1.8f), kSkinBronze);
+    // Center hub: themed collar + recessed CRT display.
+    muiFillCircle(cx, cy, hubRadius + ui.dp(3.0f), pal.crtShadow);
+    muiFillCircle(cx, cy, hubRadius, pipBoy ? muiRgb(0x0A2410) : pal.panelBg);
+    muiStrokeCircle(cx, cy, hubRadius, ui.dp(1.8f), pipBoy ? pal.phosphorPrimary : pal.bezelOuter);
 
     float crtR = std::max(hubRadius - ui.dp(4.5f), ui.dp(14.0f));
-    muiFillCircle(cx, cy, crtR, kSkinCrtBg);
-    muiStrokeCircle(cx, cy, crtR, ui.dp(1.5f), kSkinCrtShadow);
+    muiFillCircle(cx, cy, crtR, pipBoy ? muiRgb(0x041006) : pal.crtBg);
+    muiStrokeCircle(cx, cy, crtR, ui.dp(1.5f), pipBoy ? muiRgb(0x185926) : pal.crtShadow);
+
+    if (pipBoy) {
+        MuiColor reticleCol = (gRadial.selectedIndex >= 0 && gRadial.selectedIndex < count) ? pal.focusBracket : muiRgb(0x185926, 200);
+        float tickLen = ui.dp(4.5f);
+        muiDrawLine(cx - crtR + ui.dp(2.0f), cy, cx - crtR + ui.dp(2.0f) + tickLen, cy, ui.dp(1.2f), reticleCol);
+        muiDrawLine(cx + crtR - ui.dp(2.0f) - tickLen, cy, cx + crtR - ui.dp(2.0f), cy, ui.dp(1.2f), reticleCol);
+        muiDrawLine(cx, cy - crtR + ui.dp(2.0f), cx, cy - crtR + ui.dp(2.0f) + tickLen, ui.dp(1.2f), reticleCol);
+        muiDrawLine(cx, cy + crtR - ui.dp(2.0f) - tickLen, cx, cy + crtR - ui.dp(2.0f), ui.dp(1.2f), reticleCol);
+    }
 
     float innerW = crtR * 1.68f;
     if (gRadial.selectedIndex >= 0 && gRadial.selectedIndex < count) {
@@ -462,23 +496,23 @@ void muiRadialRender(MuiContext& ui)
         float nameTopY = cy - blockH * 0.5f - (sel.detail.empty() ? 0.0f : ui.dp(3.0f));
 
         if (!gRadial.title.empty()) {
-            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, cy - crtR * 0.72f, innerW, muiLineHeight(titleSize) }, titleSize, kSkinBronze, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, cy - crtR * 0.72f, innerW, muiLineHeight(titleSize) }, titleSize, pal.textMuted, MuiAlign::Center, MuiAlign::Center);
         }
-        MuiColor mainColor = sel.enabled ? (sel.active ? kSkinCrtGreenBright : kSkinAmber) : kSkinDangerRed;
+        MuiColor mainColor = sel.enabled ? (sel.active ? pal.phosphorBright : pal.warningAccent) : pal.dangerBorder;
         for (size_t li = 0; li < nameLines.size(); li++) {
             float fitLine = muiFitTextSize(nameLines[li], innerW, mainSize, ui.dp(10.5f));
             muiDrawTextAligned(nameLines[li], { cx - innerW * 0.5f, nameTopY + static_cast<float>(li) * lineH, innerW, lineH }, fitLine, mainColor, MuiAlign::Center, MuiAlign::Center);
         }
         if (!sel.detail.empty()) {
             float detailY = std::max(nameTopY + blockH + ui.dp(1.0f), cy + crtR * 0.34f);
-            muiDrawTextAligned(sel.detail, { cx - innerW * 0.5f, detailY, innerW, muiLineHeight(subSize) }, subSize, sel.enabled ? kSkinCrtGreen : kSkinDangerRed, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(sel.detail, { cx - innerW * 0.5f, detailY, innerW, muiLineHeight(subSize) }, subSize, sel.enabled ? pal.phosphorPrimary : pal.dangerBorder, MuiAlign::Center, MuiAlign::Center);
         }
     } else {
-        muiStrokeCircle(cx, cy, crtR * 0.45f, ui.dp(1.0f), kSkinCrtGreenDim.withAlpha(110));
+        muiStrokeCircle(cx, cy, crtR * 0.45f, ui.dp(1.0f), pal.phosphorDim.withAlpha(110));
         if (!gRadial.title.empty()) {
             float titleSize = muiFitTextSize(gRadial.title, innerW, ui.dp(13.0f), ui.dp(10.0f));
             float titleY = gRadial.holdFlickActive ? (cy - muiLineHeight(titleSize) * 0.85f) : (cy - muiLineHeight(titleSize) * 0.5f);
-            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, titleY, innerW, muiLineHeight(titleSize) }, titleSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(gRadial.title, { cx - innerW * 0.5f, titleY, innerW, muiLineHeight(titleSize) }, titleSize, pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
         }
     }
 
@@ -490,9 +524,9 @@ void muiRadialRender(MuiContext& ui)
         float hintW = std::min(outerRadius * 1.3f, muiTextWidth(hintText, hintSize) + ui.dp(14.0f));
         float hintH = muiLineHeight(hintSize) + ui.dp(4.0f);
         MuiRect hintPill = { cx - hintW * 0.5f, cy + hubRadius - hintH * 0.35f, hintW, hintH };
-        muiFillRoundRect(hintPill, ui.dp(4.0f), kSkinCrtBg.withAlpha(235));
-        muiStrokeRoundRect(hintPill, ui.dp(4.0f), ui.dp(1.0f), gRadial.selectedIndex >= 0 ? kSkinFocusGold : kSkinBronze);
-        muiDrawTextAligned(hintText, hintPill, hintSize, gRadial.selectedIndex >= 0 ? kSkinAmber : kSkinBronze, MuiAlign::Center, MuiAlign::Center);
+        muiFillRoundRect(hintPill, ui.dp(4.0f), pal.crtBg.withAlpha(235));
+        muiStrokeRoundRect(hintPill, ui.dp(4.0f), ui.dp(1.0f), gRadial.selectedIndex >= 0 ? pal.focusBracket : pal.divider);
+        muiDrawTextAligned(hintText, hintPill, hintSize, gRadial.selectedIndex >= 0 ? pal.warningAccent : pal.textMuted, MuiAlign::Center, MuiAlign::Center);
     }
     (void)dpScale;
 }

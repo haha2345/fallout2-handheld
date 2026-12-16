@@ -389,7 +389,9 @@ namespace {
         }
 
         // Opaque over the map, or a window over it.
-        MuiScreenFrame frame = muiScreenFrame(ui, kBackground);
+        const MuiThemePalette& pal = muiSkinPalette();
+        const bool retro = muiSkinIsRetroTheme();
+        MuiScreenFrame frame = muiScreenFrame(ui, retro ? pal.screenBg : kBackground);
 
         // Leaving the holodisks stops the narration.
         if (section != Section::Data && narratedHolodisk != -1) {
@@ -415,7 +417,7 @@ namespace {
         float gap = ui.dp(tall ? 10.0f : 6.0f);
         float headerHeight = ui.dp(tall ? 42.0f : 34.0f);
 
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             // Pip-Boy 2000 style: riveted metal frame, top vacuum-tube date/clock,
             // left red dome-button rail, and wide green phosphor CRT display.
             ui.region(content);
@@ -507,7 +509,8 @@ namespace {
     void PipboyScreen::buildHeader(MuiContext& ui, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        if (settings.handheld.industrial_skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        if (muiSkinIsRetroTheme()) {
             // Top vacuum-tube 7-segment LED date & clock housing.
             int month = 0, day = 0, year = 0;
             gameTimeGetDate(&month, &day, &year);
@@ -530,7 +533,7 @@ namespace {
             std::u32string badgeText = holiday != nullptr ? gameText(holiday) : U"PIP-BOY 2000 // HF 1.6.2D";
             muiSkinDrawCrtPanel(infoRect, ui.pixelsPerDp, false);
             float sz = muiFitTextSize(badgeText, infoRect.w - ui.dp(14.0f), ui.dp(tall ? 14.0f : 12.0f), ui.dp(9.5f));
-            muiDrawTextAligned(badgeText, infoRect.inset(ui.dp(6.0f), 0.0f), sz, holiday != nullptr ? kSkinAmber : kSkinCrtGreen, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(badgeText, infoRect.inset(ui.dp(6.0f), 0.0f), sz, holiday != nullptr ? pal.warningAccent : pal.phosphorPrimary, MuiAlign::Center, MuiAlign::Center);
             return;
         }
         float size = ui.dp(tall ? 16.0f : 14.0f);
@@ -584,7 +587,7 @@ namespace {
             float textSize = ui.dp(tall ? 15.0f : 13.0f);
             muiSkinDrawRedButton(btnRect, ui.pixelsPerDp, label, textSize, pressed || active, false, ui.isFocused(sections[index].id));
             if (active) {
-                muiStrokeRoundRect(btnRect.inset(ui.dp(1.0f)), ui.dp(2.5f), ui.dp(1.2f), kSkinAmber);
+                muiStrokeRoundRect(btnRect.inset(ui.dp(1.0f)), ui.dp(2.5f), ui.dp(1.2f), muiSkinPalette().warningAccent);
             }
             if (tapped && !active) {
                 _gsound_red_butt_press(-1, 0);
@@ -645,20 +648,22 @@ namespace {
 
     bool PipboyScreen::row(MuiContext& ui, const std::string& id, const MuiRect& rect, bool selected)
     {
+        const MuiThemePalette& pal = muiSkinPalette();
         bool pressed;
         bool tapped = ui.touchable(id, rect, &pressed);
         if (pressed || selected) {
-            muiFillRoundRect(rect, ui.dp(5.0f), pressed ? muiTheme().buttonPressed : kSelected);
+            MuiColor selCol = muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen ? pal.phosphorDim.withAlpha(110) : kSelected;
+            muiFillRoundRect(rect, ui.dp(5.0f), pressed ? muiTheme().buttonPressed : selCol);
         }
         return tapped;
     }
 
     void PipboyScreen::crtBox(MuiContext& ui, const MuiRect& rect)
     {
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             ui.region(rect);
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
-            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), kSkinCrtGreenDim.withAlpha(180));
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), muiSkinPalette().phosphorDim.withAlpha(180));
         } else {
             ui.panel(rect);
         }
@@ -838,7 +843,8 @@ namespace {
             }
         };
 
-        const MuiColor kCompletedCheck = muiRgb(0x2E7D32);
+        const MuiThemePalette& pal = muiSkinPalette();
+        const MuiColor kCompletedCheck = pal.phosphorDim;
         muiPushClip(inner);
         float y = inner.y - offset;
         for (size_t i = 0; i < items.size(); i++) {
@@ -875,7 +881,7 @@ namespace {
                 : (item.pinned ? muiRgb(0x1E1A07, 230) : (showCardPressed ? kSelected : kListBackground));
             MuiColor borderCol = item.completed
                 ? kCompletedCheck.withAlpha(170)
-                : (item.pinned ? kSkinAmber : (item.isCurrentCity ? kSkinCrtGreen.withAlpha(165) : theme.panelBorder));
+                : (item.pinned ? pal.warningAccent : (item.isCurrentCity ? pal.phosphorPrimary.withAlpha(165) : theme.panelBorder));
             muiFillRoundRect(cardRect, ui.dp(5.0f), bgCol);
             muiStrokeRoundRect(cardRect, ui.dp(5.0f), ui.dp(item.pinned ? 1.4f : 1.0f), borderCol);
             if (cardFocused) {
@@ -894,7 +900,7 @@ namespace {
                     ui.dp(2.0f),
                     kCompletedCheck);
             } else if (item.pinned) {
-                drawStarIcon(iconCx, iconCy, ui.dp(6.0f), true, kSkinAmber, ui.dp(1.2f));
+                drawStarIcon(iconCx, iconCy, ui.dp(6.0f), true, pal.warningAccent, ui.dp(1.2f));
             } else {
                 muiFillCircle(iconCx, iconCy, ui.dp(3.2f), theme.accent);
             }
@@ -903,9 +909,9 @@ namespace {
             float headerRightLimit = canTrack ? (cardRect.right() - padX - trackBtnW - ui.dp(8.0f)) : (cardRect.right() - padX);
 
             if (canTrack) {
-                MuiColor btnBg = pinPressed ? theme.buttonPressed : (item.pinned ? muiRgb(0x362C0D, 240) : theme.button);
-                MuiColor btnBorder = item.pinned ? kSkinAmber : theme.buttonBorder;
-                MuiColor btnText = item.pinned ? kSkinAmber : theme.buttonText;
+                MuiColor btnBg = pinPressed ? theme.buttonPressed : (item.pinned ? pal.selectedFill : theme.button);
+                MuiColor btnBorder = item.pinned ? pal.warningAccent : theme.buttonBorder;
+                MuiColor btnText = item.pinned ? pal.warningAccent : theme.buttonText;
                 muiFillRoundRect(pinBtnRect, ui.dp(4.0f), btnBg);
                 muiStrokeRoundRect(pinBtnRect, ui.dp(4.0f), ui.dp(1.1f), btnBorder);
                 if (pinFocused) {
@@ -915,7 +921,7 @@ namespace {
                 float starR = ui.dp(5.0f);
                 float starX = pinBtnRect.x + ui.dp(12.0f);
                 float starY = pinBtnRect.centerY();
-                drawStarIcon(starX, starY, starR, item.pinned, item.pinned ? kSkinAmber : theme.textDim, ui.dp(1.2f));
+                drawStarIcon(starX, starY, starR, item.pinned, item.pinned ? pal.warningAccent : theme.textDim, ui.dp(1.2f));
 
                 std::u32string trackLabel = ceText(item.pinned ? 1641 : 1640, item.pinned ? "Tracked" : "Track");
                 MuiRect labelRect = { starX + starR + ui.dp(4.0f), pinBtnRect.y, pinBtnRect.right() - (starX + starR + ui.dp(8.0f)), pinBtnRect.h };
@@ -932,7 +938,7 @@ namespace {
                 std::u32string locU32 = gameText(item.locationName.c_str());
                 float availLocW = std::max(ui.dp(40.0f), headerRightLimit - curX);
                 float locSize = muiFitTextSize(locU32, availLocW, metaSize, ui.dp(9.5f));
-                MuiColor locCol = item.completed ? kCompletedCheck : (item.pinned ? kSkinAmber : (item.isCurrentCity ? kSkinCrtGreenBright : theme.accent));
+                MuiColor locCol = item.completed ? kCompletedCheck : (item.pinned ? pal.warningAccent : (item.isCurrentCity ? pal.phosphorBright : theme.accent));
                 float drawnW = std::min(availLocW, muiTextWidth(locU32, locSize));
                 muiDrawTextAligned(locU32, { curX, headerY, availLocW, headerH }, locSize, locCol, MuiAlign::Start, MuiAlign::Center);
                 curX += drawnW + ui.dp(6.0f);
@@ -943,9 +949,9 @@ namespace {
                 float tagSz = ui.dp(10.5f);
                 float tagW = std::min(headerRightLimit - curX, muiTextWidth(curTag, tagSz) + ui.dp(10.0f));
                 MuiRect tagRect = { curX, headerY + (headerH - ui.dp(18.0f)) * 0.5f, tagW, ui.dp(18.0f) };
-                muiFillRoundRect(tagRect, ui.dp(3.0f), muiRgb(0x13301A, 220));
-                muiStrokeRoundRect(tagRect, ui.dp(3.0f), ui.dp(1.0f), kSkinCrtGreen.withAlpha(180));
-                muiDrawTextAligned(curTag, tagRect, muiFitTextSize(curTag, tagW - ui.dp(4.0f), tagSz, ui.dp(8.5f)), kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+                muiFillRoundRect(tagRect, ui.dp(3.0f), pal.panelBg.withAlpha(220));
+                muiStrokeRoundRect(tagRect, ui.dp(3.0f), ui.dp(1.0f), pal.phosphorPrimary.withAlpha(180));
+                muiDrawTextAligned(curTag, tagRect, muiFitTextSize(curTag, tagW - ui.dp(4.0f), tagSz, ui.dp(8.5f)), pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
             }
 
             float textY = headerY + headerH + ui.dp(4.0f);
@@ -992,6 +998,7 @@ namespace {
             ceFormatInt(1638, "All (%d)", totalCount),
             ceText(1639, "By Area"),
         };
+        const MuiThemePalette& pal = muiSkinPalette();
         MuiTabRow tabRow = muiLayoutTabRow(filterRect, tabLabels, ui.dp(4.0f), ui.dp(8.0f), ui.dp(tall ? 14.0f : 12.5f), ui.dp(9.5f));
         for (int idx = 0; idx < 4; idx++) {
             const MuiRect& cell = tabRow.cells[idx];
@@ -999,9 +1006,9 @@ namespace {
             bool pressed = false;
             std::string tabId = "pipboy.quests.filter." + std::to_string(idx);
             bool tapped = ui.touchable(tabId, cell, &pressed);
-            MuiColor fill = pressed ? theme.buttonPressed : (activeTab ? muiRgb(0x243A1C, 240) : theme.button);
-            MuiColor border = activeTab ? kSkinAmber : theme.buttonBorder;
-            MuiColor fg = activeTab ? kSkinAmber : theme.buttonText;
+            MuiColor fill = pressed ? theme.buttonPressed : (activeTab ? pal.selectedFill : theme.button);
+            MuiColor border = activeTab ? pal.warningAccent : theme.buttonBorder;
+            MuiColor fg = activeTab ? pal.warningAccent : theme.buttonText;
             muiFillRoundRect(cell, ui.dp(5.0f), fill);
             muiStrokeRoundRect(cell, ui.dp(5.0f), ui.dp(activeTab ? 1.4f : 1.0f), border);
             if (ui.isFocused(tabId)) {
@@ -1213,12 +1220,13 @@ namespace {
             mapView.setTiles(key, tiles, HEX_GRID_WIDTH, tiles.empty() ? 0 : HEX_GRID_HEIGHT);
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         std::vector<MuiMapMarker> markers;
         std::vector<HandheldMapPin> mapPins;
         for (const HandheldMapPin& pin : handheldPinsGetAll()) {
             if (pin.mapId == static_cast<int>(automap.map) && pin.elevation == static_cast<int>(automap.elevation)) {
                 MuiColor col = pin.type == HandheldPinType::Lock ? muiRgb(0xFF7043)
-                    : (pin.type == HandheldPinType::Stash ? muiRgb(0x4FC3F7) : kSkinAmber);
+                    : (pin.type == HandheldPinType::Stash ? muiRgb(0x4FC3F7) : pal.warningAccent);
                 markers.push_back({ pin.x, pin.y, col, 4.0f });
                 mapPins.push_back(pin);
             }
@@ -1251,8 +1259,8 @@ namespace {
                     _gsound_red_butt_press(-1, 0);
                 }
                 muiFillRoundRect(chip, ui.dp(4.0f), kListBackground);
-                muiStrokeRoundRect(chip, ui.dp(4.0f), ui.dp(1.0f), kSkinAmber);
-                muiDrawTextAligned(label, chip, ui.dp(11.5f), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+                muiStrokeRoundRect(chip, ui.dp(4.0f), ui.dp(1.0f), pal.warningAccent);
+                muiDrawTextAligned(label, chip, ui.dp(11.5f), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
                 x += w + ui.dp(4.0f);
             }
         }

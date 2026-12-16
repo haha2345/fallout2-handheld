@@ -104,12 +104,16 @@ namespace {
     void GameMenuScreen::build(MuiContext& ui)
     {
         const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
+        const bool retro = muiSkinIsRetroTheme();
         ui.dim();
 
         MuiRect safe = ui.safeRect().inset(ui.dp(8.0f));
-        float padding = ui.dp(12.0f);
-        float gap = ui.dp(6.0f);
-        float headerHeight = ui.dp(27.0f);
+        bool compactH = safe.h < ui.dp(360.0f);
+        float padding = ui.dp(compactH ? 8.0f : 12.0f);
+        float gap = ui.dp(compactH ? 4.0f : 6.0f);
+        float headerHeight = ui.dp(compactH ? 23.0f : 27.0f);
+        float headerGap = ui.dp(compactH ? 3.0f : 4.0f);
 
         struct Button {
             const char* id;
@@ -132,17 +136,18 @@ namespace {
             }
         }
 
-        float buttonHeight = std::min(ui.dp(44.0f), (safe.h - padding * 2.0f - headerHeight - gap * (buttonCount - 1)) / buttonCount);
+        float titleExtra = retro ? ui.dp(compactH ? 18.0f : 22.0f) : 0.0f;
+        float availForButtons = safe.h - padding * 2.0f - titleExtra - headerHeight - headerGap - gap * (buttonCount - 1);
+        float buttonHeight = std::min(ui.dp(44.0f), std::max(ui.dp(36.0f), availForButtons / buttonCount));
         float width = std::min(safe.w, ui.dp(320.0f));
-        float titleExtra = settings.handheld.industrial_skin ? ui.dp(22.0f) : 0.0f;
-        float height = padding * 2.0f + titleExtra + headerHeight + buttonHeight * buttonCount + gap * (buttonCount - 1);
+        float height = padding * 2.0f + titleExtra + headerHeight + headerGap + buttonHeight * buttonCount + gap * (buttonCount - 1);
         MuiRect card = { safe.centerX() - width / 2.0f, safe.centerY() - height / 2.0f, width, height };
 
         if (ui.tappedOutside(card)) {
             back();
         }
 
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             ui.region(card);
             muiSkinDrawMetalPanel(card, ui.pixelsPerDp, true, true, muiDecodeGameText(muiText(1459, "Handheld Control Center")));
         } else {
@@ -158,20 +163,20 @@ namespace {
         unsigned int minutes = gameTimeGetTime() / 600;
         char date[48];
         snprintf(date, sizeof(date), "%02d.%02d.%04d  %02u:%02u", day, month, year, minutes / 60 % 24, minutes % 60);
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(header, ui.pixelsPerDp, false);
         }
         MuiRect placeRect = { header.x + ui.dp(6.0f), header.y, header.w * 0.52f - ui.dp(6.0f), header.h };
         MuiRect dateRect = { placeRect.right(), header.y, header.w - placeRect.w - ui.dp(12.0f), header.h };
-        muiDrawTextAligned(hasPlace ? place : muiPlaceText(mapGetCurrentMap(), gElevation), placeRect, ui.dp(12.0f), settings.handheld.industrial_skin ? kSkinCrtGreen : theme.textDim, MuiAlign::Start, MuiAlign::Center);
-        muiDrawTextAligned(muiDecodeUtf8(date), dateRect, ui.dp(11.0f), settings.handheld.industrial_skin ? kSkinAmber : theme.textDim, MuiAlign::End, MuiAlign::Center);
+        muiDrawTextAligned(hasPlace ? place : muiPlaceText(mapGetCurrentMap(), gElevation), placeRect, ui.dp(12.0f), retro ? pal.phosphorPrimary : theme.textDim, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(muiDecodeUtf8(date), dateRect, ui.dp(11.0f), retro ? pal.warningAccent : theme.textDim, MuiAlign::End, MuiAlign::Center);
 
-        float y = header.bottom() + ui.dp(4.0f);
+        float y = header.bottom() + headerGap;
         for (int index = 0; index < buttonCount; index++) {
             const Button& button = *buttons[index];
             MuiRect rect = { header.x, y, header.w, buttonHeight };
             MuiButtonStyle style = button.action == Action::None ? MuiButtonStyle::Primary : MuiButtonStyle::Normal;
-            if (settings.handheld.industrial_skin && button.action == Action::None) {
+            if (retro && button.action == Action::None) {
                 bool pressed = false;
                 if (ui.touchable(button.id, rect, &pressed)) {
                     muiSkinPlayButtonSound(true);

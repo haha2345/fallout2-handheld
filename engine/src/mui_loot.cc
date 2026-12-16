@@ -417,10 +417,11 @@ namespace {
         }
 
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool skin = muiSkinIsRetroTheme();
 
         // Opaque over the map, or a window over it.
-        MuiScreenFrame frame = muiScreenFrame(ui, kBackground);
+        MuiScreenFrame frame = muiScreenFrame(ui, skin ? pal.screenBg : kBackground);
         const MuiRect& content = frame.content;
         const MuiRect& tabs = frame.tabs;
 
@@ -431,7 +432,7 @@ namespace {
         }
         if (skin) {
             muiSkinDrawIndustrialButton(back, ui.pixelsPerDp, U"", 0.0f, MuiButtonStyle::Normal, backPressed, false);
-            muiDrawIcon(MuiIcon::Back, back.centerX(), back.centerY(), back.w * 0.46f, kSkinAmber);
+            muiDrawIcon(MuiIcon::Back, back.centerX(), back.centerY(), back.w * 0.46f, pal.warningAccent);
         } else {
             muiFillRoundRect(back, ui.dp(theme.radius), backPressed ? theme.buttonPressed : theme.button);
             muiStrokeRoundRect(back, ui.dp(theme.radius), ui.dp(theme.borderWidth), backPressed ? theme.accent : theme.buttonBorder);
@@ -691,7 +692,8 @@ namespace {
     void LootScreen::buildList(MuiContext& ui, const LootView& view, Side side, const MuiRect& rect, bool suppressFocus)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool skin = muiSkinIsRetroTheme();
         listRects[side] = rect;
 
         // The other side's items go here.
@@ -701,7 +703,7 @@ namespace {
         if (skin) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
             if (target) {
-                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), kSkinFocusGold);
+                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), pal.focusBracket);
             }
         } else {
             muiFillRoundRect(rect, ui.dp(6.0f), kListBackground);
@@ -767,7 +769,7 @@ namespace {
 
             // Subtle corner indicator for items aggregated from extra corpses/ground.
             if (areaActive && index < static_cast<int>(rightAreaItems.size()) && rightAreaItems[index].source != view.rightOwner) {
-                MuiColor tagCol = rightAreaItems[index].source == nullptr ? kSkinCrtGreen : kSkinAmber;
+                MuiColor tagCol = rightAreaItems[index].source == nullptr ? pal.phosphorPrimary : pal.warningAccent;
                 muiFillCircle(cellRect.x + ui.dp(7.0f), cellRect.y + ui.dp(7.0f), ui.dp(3.0f), tagCol);
             }
 
@@ -856,7 +858,7 @@ namespace {
         }
 
         bool primary = side == SIDE_RIGHT;
-        bool skin = settings.handheld.industrial_skin;
+        bool skin = muiSkinIsRetroTheme();
         std::u32string label = muiDecodeGameText(primary ? muiText(kTextTakeAll, "TAKE ALL") : muiText(kTextGiveAll, "GIVE ALL"));
         if (skin && primary) {
             muiSkinDrawRedButton(button, ui.pixelsPerDp, label, ui.dp(tall ? 14.0f : 12.0f), pressed, true, false);

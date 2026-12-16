@@ -4,6 +4,7 @@
 
 #include "actions.h"
 #include "animation.h"
+#include "cheat_controller.h"
 #include "combat.h"
 #include "combat_tactics.h"
 #include "critter.h"
@@ -232,6 +233,7 @@ void playerUseActiveItemOn(Object* target)
     if (_action_use_an_item_on_object(gDude, target, item) != -1) {
         gDude->data.critter.combat.ap = std::max(gDude->data.critter.combat.ap - actionPointsRequired, 0);
         interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+        cheatRestoreDudeApIfEnabled();
     }
 }
 

@@ -68,6 +68,106 @@ namespace {
     constexpr int kNearbyListMaxTiles = 22;
     constexpr int kAreaLootRadiusTiles = 4;
     constexpr uint32_t kReloadPromptDurationMs = 5000u;
+
+    bool rectsOverlapWithPad(const MuiRect& a, const MuiRect& b, float pad)
+    {
+        return a.x < b.right() + pad && a.right() + pad > b.x
+            && a.y < b.bottom() + pad && a.bottom() + pad > b.y;
+    }
+
+    float hudMinimapSideDp(const MuiContext& ui)
+    {
+        MuiRect safe = ui.safeRect();
+        float scale = std::max(ui.pixelsPerDp, 0.1f);
+        float safeWidthDp = safe.w / scale;
+        float safeHeightDp = safe.h / scale;
+        if (safeWidthDp < 500.0f || safeHeightDp < 350.0f) {
+            return 76.0f;
+        }
+        int szMode = std::clamp(settings.handheld.hud_minimap_size, 0, 2);
+        if (safeHeightDp < 380.0f) {
+            return szMode == 0 ? 84.0f : (szMode == 1 ? 104.0f : 124.0f);
+        }
+        return szMode == 0 ? 108.0f : (szMode == 1 ? 134.0f : 162.0f);
+    }
+
+    bool computeHudMinimapBox(MuiContext& ui, MuiRect* outBox)
+    {
+        if (!settings.handheld.hud_minimap || gDude == nullptr || !tileIsValid(gDude->tile)) {
+            return false;
+        }
+        MuiRect rawSafe = ui.safeRect();
+        float scale = std::max(ui.pixelsPerDp, 0.1f);
+        float safeWidthDp = rawSafe.w / scale;
+        float safeHeightDp = rawSafe.h / scale;
+        bool compact = safeWidthDp < 500.0f || safeHeightDp < 350.0f;
+        MuiRect safe = rawSafe.inset(ui.dp(compact ? 4.0f : 8.0f));
+        float side = ui.dp(hudMinimapSideDp(ui));
+        float topY = safe.y + ui.dp(compact ? 40.0f : 46.0f);
+
+        bool touchChrome = touchHudIsEnabled() && !gamepadIsActive();
+        if (touchChrome) {
+            MuiRect mapBtn{};
+            if (touchHudGetElementRect(HudElementId::Map, &mapBtn) && mapBtn.h > 0.0f) {
+                topY = std::max(topY, mapBtn.bottom() + ui.dp(4.0f));
+            }
+        }
+
+        MuiRect box = { safe.right() - side, topY, side, side };
+        const float pad = ui.dp(4.0f);
+        const struct {
+            HudElementId id;
+            float extraPadDp;
+        } kAvoidList[] = {
+            { HudElementId::StatusCapsule, 4.0f },
+            { HudElementId::Status, 8.0f },
+            { HudElementId::Modes, 4.0f },
+            { HudElementId::HandLeft, 8.0f },
+            { HudElementId::HandRight, 8.0f },
+            { HudElementId::EndTurn, 8.0f },
+            { HudElementId::EndCombat, 8.0f },
+            { HudElementId::TacticalView, 8.0f },
+            { HudElementId::Skills, 4.0f },
+            { HudElementId::Log, 4.0f },
+        };
+        auto overlapsAny = [&](const MuiRect& candidate) -> bool {
+            for (const auto& avoid : kAvoidList) {
+                if ((avoid.id == HudElementId::Skills || avoid.id == HudElementId::Log) && !touchChrome) {
+                    continue;
+                }
+                if ((avoid.id == HudElementId::EndTurn || avoid.id == HudElementId::EndCombat || avoid.id == HudElementId::TacticalView) && !isInCombat()) {
+                    continue;
+                }
+                MuiRect r{};
+                if (touchHudGetElementRect(avoid.id, &r) && r.w > 0.0f && r.h > 0.0f) {
+                    if (rectsOverlapWithPad(candidate, r, std::max(pad, ui.dp(avoid.extraPadDp)))) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        if (overlapsAny(box)) {
+            MuiRect shifted = box;
+            MuiRect statusRect{};
+            if (touchHudGetElementRect(HudElementId::StatusCapsule, &statusRect) && statusRect.w > 0.0f
+                && rectsOverlapWithPad(shifted, statusRect, pad)) {
+                shifted.y = statusRect.bottom() + pad;
+            }
+            if (overlapsAny(shifted)) {
+                if (touchChrome) {
+                    return false;
+                }
+            } else {
+                box = shifted;
+            }
+        }
+        if (outBox != nullptr) {
+            *outBox = box;
+        }
+        return true;
+    }
     constexpr uint32_t kWorldFeedbackDurationMs = 1650u;
     constexpr uint32_t kUiScanThrottleMs = 200u;
     constexpr size_t kMaxWorldFeedbacks = 4;
@@ -780,32 +880,34 @@ namespace {
             return;
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
+        const bool retro = muiSkinIsRetroTheme();
         std::u32string title = ceText(1398, "Nearby Objects");
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             ui.region(card);
-            muiSkinDrawMetalPanel(card, ui.pixelsPerDp, true, true, title);
+            muiSkinDrawSurfacePanel(card, ui.pixelsPerDp, MuiSurfaceVariant::Window, true, title);
         } else {
             ui.panel(card);
         }
 
         float pad = ui.dp(12.0f);
-        float headerH = settings.handheld.industrial_skin ? ui.dp(32.0f) : ui.dp(36.0f);
-        if (!settings.handheld.industrial_skin) {
+        float headerH = retro ? ui.dp(32.0f) : ui.dp(36.0f);
+        if (!retro) {
             muiDrawTextAligned(title, { card.x + pad, card.y + ui.dp(6.0f), card.w - pad * 2.0f, headerH }, ui.dp(16.0f), muiTheme().accent, MuiAlign::Start, MuiAlign::Center);
         }
 
         float footerH = ui.dp(38.0f);
         MuiRect listArea = { card.x + pad, card.y + headerH + ui.dp(6.0f), card.w - pad * 2.0f, card.bottom() - (card.y + headerH + ui.dp(6.0f)) - footerH - ui.dp(14.0f) };
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(listArea, ui.pixelsPerDp, true);
         } else {
-            muiFillRoundRect(listArea, ui.dp(6.0f), kSkinCrtBg);
+            muiFillRoundRect(listArea, ui.dp(6.0f), pal.crtBg);
             muiStrokeRoundRect(listArea, ui.dp(6.0f), ui.dp(1.0f), muiTheme().panelBorder);
         }
 
         MuiRect inner = listArea.inset(ui.dp(6.0f));
         if (entries.empty()) {
-            muiDrawTextAligned(ceText(1401, "Nothing nearby."), inner, ui.dp(14.0f), kSkinCrtGreenDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(ceText(1401, "Nothing nearby."), inner, ui.dp(14.0f), pal.phosphorDim, MuiAlign::Center, MuiAlign::Center);
         } else {
             float rowH = ui.dp(40.0f);
             float rowGap = ui.dp(4.0f);
@@ -835,8 +937,8 @@ namespace {
 
                 bool active = (i == selected) || focused || pressed;
                 if (active) {
-                    muiFillRoundRect(rowRect, ui.dp(4.0f), pressed ? muiRgb(0x284D2B) : muiRgb(0x163219));
-                    muiStrokeRoundRect(rowRect, ui.dp(4.0f), ui.dp(1.0f), focused ? kSkinFocusGold : kSkinCrtGreen);
+                    muiFillRoundRect(rowRect, ui.dp(4.0f), pressed ? pal.selectedFill : pal.panelBg);
+                    muiStrokeRoundRect(rowRect, ui.dp(4.0f), ui.dp(1.0f), focused ? pal.focusBracket : pal.phosphorPrimary);
                 }
 
                 const NearbyEntry& e = entries[i];
@@ -849,8 +951,8 @@ namespace {
                 std::u32string leftLabel = e.tag.empty() ? e.name : (e.tag + U" " + e.name);
                 MuiRect leftRect = { rowRect.x + textPad, rowRect.y, std::max(10.0f, rowRect.w - rightW - textPad * 2.0f), rowRect.h };
                 float leftSize = muiFitTextSize(leftLabel, leftRect.w, ui.dp(14.0f), ui.dp(10.0f));
-                muiDrawTextAligned(leftLabel, leftRect, leftSize, active ? kSkinCrtGreenBright : kSkinCrtGreen, MuiAlign::Start, MuiAlign::Center);
-                muiDrawTextAligned(rightLabel, { rowRect.x, rowRect.y, rowRect.w - textPad, rowRect.h }, rightSize, active ? kSkinAmber : kSkinCrtGreenDim, MuiAlign::End, MuiAlign::Center);
+                muiDrawTextAligned(leftLabel, leftRect, leftSize, active ? pal.phosphorBright : pal.phosphorPrimary, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(rightLabel, { rowRect.x, rowRect.y, rowRect.w - textPad, rowRect.h }, rightSize, active ? pal.warningAccent : pal.phosphorDim, MuiAlign::End, MuiAlign::Center);
 
                 if (focused) {
                     ui.drawFocusBrackets(rowRect);
@@ -927,10 +1029,11 @@ namespace {
         if (by + h > safe.bottom() - ui.dp(24.0f)) {
             by = padded.y - h - ui.dp(6.0f);
         }
+        const MuiThemePalette& pal = muiSkinPalette();
         MuiRect pill = { bx, by, w, h };
-        muiFillRoundRect(pill, ui.dp(4.0f), kSkinCrtBg.withAlpha(225));
-        muiStrokeRoundRect(pill, ui.dp(4.0f), ui.dp(1.2f), kSkinFocusGold);
-        muiDrawTextAligned(label, pill, fontSize, kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+        muiFillRoundRect(pill, ui.dp(4.0f), pal.crtBg.withAlpha(225));
+        muiStrokeRoundRect(pill, ui.dp(4.0f), ui.dp(1.2f), pal.focusBracket);
+        muiDrawTextAligned(label, pill, fontSize, pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
     }
 
     void drawNonOverlappingItemLabels(MuiContext& ui)
@@ -1052,14 +1155,15 @@ namespace {
             placed.push_back(cand.rect);
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         for (const LabelCandidate& cand : labels) {
-            MuiColor bg = kSkinCrtBg.withAlpha(cand.isEmpty ? 200 : 225);
+            MuiColor bg = pal.crtBg.withAlpha(cand.isEmpty ? 200 : 225);
             MuiColor border = cand.isAdsorbed
-                ? kSkinFocusGold
-                : (cand.isLocked ? kSkinDangerRed.withAlpha(215) : (cand.isEmpty ? muiRgb(0x636E65, 190) : kSkinCrtGreenDim.withAlpha(215)));
+                ? pal.focusBracket
+                : (cand.isLocked ? pal.dangerBorder.withAlpha(215) : (cand.isEmpty ? pal.textMuted.withAlpha(190) : pal.phosphorDim.withAlpha(215)));
             MuiColor textCol = cand.isAdsorbed
-                ? kSkinAmber
-                : (cand.isLocked ? muiRgb(0xFF8A7A) : (cand.isEmpty ? muiRgb(0xA6B0A8) : kSkinCrtGreenBright));
+                ? pal.warningAccent
+                : (cand.isLocked ? pal.dangerFg : (cand.isEmpty ? pal.textMuted : pal.phosphorBright));
             float radius = std::min(cand.rect.h * 0.5f, ui.dp(7.0f));
             muiFillRoundRect(cand.rect, radius, bg);
             muiStrokeRoundRect(cand.rect, radius, ui.dp(1.0f), border);
@@ -1125,41 +1229,43 @@ namespace {
         const std::vector<std::u32string>& localQuests = gAreaInfoCache.localQuests;
         const std::vector<TrackedQuestLine>& trackedQuests = gAreaInfoCache.trackedQuests;
 
+        const MuiThemePalette& pal = muiSkinPalette();
+        const bool retro = muiSkinIsRetroTheme();
         std::vector<std::pair<std::u32string, MuiColor>> lines;
-        lines.push_back({ ceText(1328, "Area Info") + U": " + place, kSkinAmber });
+        lines.push_back({ ceText(1328, "Area Info") + U": " + place, pal.warningAccent });
 
-        lines.push_back({ U"— " + ceText(1399, "Exits") + U" —", kSkinCrtGreen });
+        lines.push_back({ U"— " + ceText(1399, "Exits") + U" —", pal.phosphorPrimary });
         if (exits.empty()) {
-            lines.push_back({ U"· --", kSkinCrtGreenDim });
+            lines.push_back({ U"· --", pal.phosphorDim });
         } else {
             for (const ExitEntry& ex : exits) {
                 std::u32string line = U"· " + ex.label;
                 if (!ex.direction.empty()) {
                     line += U" [" + ex.direction + U"]";
                 }
-                lines.push_back({ line, kSkinCrtGreenBright });
+                lines.push_back({ line, pal.phosphorBright });
             }
         }
 
-        lines.push_back({ U"— " + ceText(1646, "Current Area Quests") + U" —", kSkinAmber });
+        lines.push_back({ U"— " + ceText(1646, "Current Area Quests") + U" —", pal.warningAccent });
         if (localQuests.empty()) {
-            lines.push_back({ ceText(1401, "No active quests in this area"), kSkinCrtGreenDim });
+            lines.push_back({ ceText(1401, "No active quests in this area"), pal.phosphorDim });
         } else {
             for (const std::u32string& q : localQuests) {
                 for (const std::u32string& wrapped : muiWrapText(U"• " + q, w - pad * 2.0f, bodySize)) {
-                    lines.push_back({ wrapped, kSkinCrtGreenBright });
+                    lines.push_back({ wrapped, pal.phosphorBright });
                 }
             }
         }
 
-        lines.push_back({ U"— " + ceText(1647, "Tracked Quests") + U" —", kSkinAmber });
+        lines.push_back({ U"— " + ceText(1647, "Tracked Quests") + U" —", pal.warningAccent });
         if (trackedQuests.empty()) {
-            lines.push_back({ ceText(1652, "No tracked quests"), kSkinCrtGreenDim });
+            lines.push_back({ ceText(1652, "No tracked quests"), pal.phosphorDim });
         } else {
             for (const TrackedQuestLine& tq : trackedQuests) {
                 std::u32string prefix = tq.city.empty() ? U"★ " : (U"★ [" + tq.city + U"] ");
                 for (const std::u32string& wrapped : muiWrapText(prefix + tq.text, w - pad * 2.0f, bodySize)) {
-                    lines.push_back({ wrapped, kSkinAmber });
+                    lines.push_back({ wrapped, pal.warningAccent });
                 }
             }
         }
@@ -1169,21 +1275,21 @@ namespace {
         float contentH = pad * 2.0f + muiLineHeight(titleSize) + ui.dp(4.0f) + (lines.size() - 1) * (lineH + ui.dp(2.0f)) + btnAreaH;
         float maxH = safe.h * 0.76f;
         float h = std::min(contentH, maxH);
-        float topOffset = ui.dp(54.0f);
-        if (settings.handheld.hud_minimap) {
-            int szMode = std::clamp(settings.handheld.hud_minimap_size, 0, 2);
-            float miniSide = ui.dp(szMode == 0 ? 108.0f : (szMode == 1 ? 134.0f : 162.0f));
-            topOffset += miniSide + ui.dp(8.0f);
+        float safeHeightDp = safe.h / std::max(ui.pixelsPerDp, 0.1f);
+        float topOffset = ui.dp(safeHeightDp < 380.0f ? 48.0f : 54.0f);
+        MuiRect miniBox{};
+        if (computeHudMinimapBox(ui, &miniBox)) {
+            topOffset = std::max(topOffset, (miniBox.bottom() - safe.y) + ui.dp(6.0f));
         }
         MuiRect card = { safe.right() - w, safe.y + topOffset, w, std::min(h, std::max(ui.dp(92.0f), safe.bottom() - (safe.y + topOffset))) };
 
         ui.region(card);
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(card, ui.pixelsPerDp, true);
-            muiStrokeRoundRect(card, ui.dp(3.0f), ui.dp(1.2f), kSkinCrtGreenDim);
+            muiStrokeRoundRect(card, ui.dp(3.0f), ui.dp(1.2f), pal.phosphorDim);
         } else {
-            muiFillRoundRect(card, ui.dp(6.0f), kSkinCrtBg.withAlpha(225));
-            muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.0f), kSkinCrtGreenDim);
+            muiFillRoundRect(card, ui.dp(6.0f), pal.crtBg.withAlpha(225));
+            muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.0f), pal.phosphorDim);
         }
 
         MuiRect btnRect = { card.x + pad, card.bottom() - pad - btnH, card.w - pad * 2.0f, btnH };
@@ -1206,12 +1312,12 @@ namespace {
             gDeferredAction = { DeferredActionKind::OpenQuestLog, nullptr, nullptr, gDude };
         }
         std::u32string viewLabel = ceText(1648, "View All Quests");
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             muiSkinDrawIndustrialButton(btnRect, ui.pixelsPerDp, viewLabel, ui.dp(11.5f), MuiButtonStyle::AccentBorder, viewPressed, false);
         } else {
-            muiFillRoundRect(btnRect, ui.dp(4.0f), viewPressed ? muiRgb(0x284A2C) : muiRgb(0x132617));
-            muiStrokeRoundRect(btnRect, ui.dp(4.0f), ui.dp(1.0f), kSkinFocusGold);
-            muiDrawTextAligned(viewLabel, btnRect, muiFitTextSize(viewLabel, btnRect.w - ui.dp(10.0f), ui.dp(11.5f), ui.dp(9.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            muiFillRoundRect(btnRect, ui.dp(4.0f), viewPressed ? pal.selectedFill : pal.panelBg);
+            muiStrokeRoundRect(btnRect, ui.dp(4.0f), ui.dp(1.0f), pal.focusBracket);
+            muiDrawTextAligned(viewLabel, btnRect, muiFitTextSize(viewLabel, btnRect.w - ui.dp(10.0f), ui.dp(11.5f), ui.dp(9.0f)), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
         }
     }
 
@@ -1274,12 +1380,13 @@ namespace {
         float h = ui.dp(32.0f);
         MuiRect banner = { safe.centerX() - w * 0.5f, safe.y + ui.dp(42.0f), w, h };
 
-        MuiColor accent = gActiveQuestToast.isCompleted ? kSkinCrtGreenBright : kSkinAmber;
-        MuiColor border = gActiveQuestToast.isCompleted ? kSkinCrtGreen : kSkinFocusGold;
+        const MuiThemePalette& pal = muiSkinPalette();
+        MuiColor accent = gActiveQuestToast.isCompleted ? pal.phosphorBright : pal.warningAccent;
+        MuiColor border = gActiveQuestToast.isCompleted ? pal.phosphorPrimary : pal.focusBracket;
         Uint8 bgAlpha = static_cast<Uint8>(236.0f * alpha);
         Uint8 fgAlpha = static_cast<Uint8>(255.0f * alpha);
 
-        muiFillRoundRect(banner, ui.dp(5.0f), kSkinCrtBg.withAlpha(bgAlpha));
+        muiFillRoundRect(banner, ui.dp(5.0f), pal.crtBg.withAlpha(bgAlpha));
         muiStrokeRoundRect(banner, ui.dp(5.0f), ui.dp(1.4f), border.withAlpha(fgAlpha));
         muiFillRect({ banner.x + ui.dp(3.0f), banner.y + ui.dp(4.0f), ui.dp(3.0f), banner.h - ui.dp(8.0f) }, accent.withAlpha(fgAlpha));
 
@@ -1319,17 +1426,18 @@ namespace {
             gDeferredAction = { DeferredActionKind::QuickReloadBothHands, nullptr, nullptr, gDude };
         }
 
-        if (settings.handheld.industrial_skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawIndustrialButton(bar, ui.pixelsPerDp, label, fontSize, MuiButtonStyle::AccentBorder, pressed, false);
         } else {
-            muiFillRoundRect(bar, ui.dp(6.0f), pressed ? muiRgb(0x204024) : kSkinCrtBg.withAlpha(235));
-            muiStrokeRoundRect(bar, ui.dp(6.0f), ui.dp(1.2f), kSkinCrtGreen);
-            muiDrawTextAligned(label, bar, fontSize, kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+            muiFillRoundRect(bar, ui.dp(6.0f), pressed ? pal.selectedFill : pal.crtBg.withAlpha(235));
+            muiStrokeRoundRect(bar, ui.dp(6.0f), ui.dp(1.2f), pal.phosphorPrimary);
+            muiDrawTextAligned(label, bar, fontSize, pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
         }
 
         // Countdown progress stripe along the bottom edge.
         MuiRect prog = { bar.x + ui.dp(4.0f), bar.bottom() - ui.dp(4.0f), (bar.w - ui.dp(8.0f)) * remainingRatio, ui.dp(2.5f) };
-        muiFillRect(prog, kSkinAmber);
+        muiFillRect(prog, pal.warningAccent);
         return true;
     }
 
@@ -1383,16 +1491,17 @@ namespace {
             float t = std::clamp(static_cast<float>(elapsedMs) / static_cast<float>(kWorldFeedbackDurationMs), 0.0f, 1.0f);
             float elapsedSec = static_cast<float>(elapsedMs) * 0.001f;
 
-            MuiColor accentColor = kSkinAmber;
-            MuiColor textColor = muiRgb(0xFFE19C);
+            const MuiThemePalette& pal = muiSkinPalette();
+            MuiColor accentColor = pal.warningAccent;
+            MuiColor textColor = pal.warningAccent;
             std::u32string badgeGlyph;
             if (e.kind == WorldFeedbackKind::Blocked) {
-                accentColor = kSkinDangerRed;
-                textColor = muiRgb(0xFF9C8F);
+                accentColor = pal.dangerBorder;
+                textColor = pal.dangerFg;
                 badgeGlyph = U"!";
             } else if (e.kind == WorldFeedbackKind::Info) {
-                accentColor = kSkinCrtGreen;
-                textColor = kSkinCrtGreenBright;
+                accentColor = pal.phosphorPrimary;
+                textColor = pal.phosphorBright;
                 badgeGlyph = U"\x2022";
             }
 
@@ -1532,13 +1641,14 @@ namespace {
                 return;
             }
 
+            const MuiThemePalette& pal = muiSkinPalette();
             ui.region(card);
-            if (settings.handheld.industrial_skin) {
-                muiSkinDrawMetalPanel(card, ui.pixelsPerDp, true, true, ceText(1543, "Select Target"));
+            if (muiSkinIsRetroTheme()) {
+                muiSkinDrawSurfacePanel(card, ui.pixelsPerDp, MuiSurfaceVariant::Window, true, ceText(1543, "Select Target"));
             } else {
-                muiFillRoundRect(card, ui.dp(6.0f), kSkinCrtBg.withAlpha(242));
-                muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.2f), kSkinFocusGold);
-                muiDrawTextAligned(ceText(1543, "Select Target"), { card.x + pad, card.y + ui.dp(3.0f), card.w - pad * 2.0f, headerH }, ui.dp(12.5f), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+                muiFillRoundRect(card, ui.dp(6.0f), pal.crtBg.withAlpha(242));
+                muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.2f), pal.focusBracket);
+                muiDrawTextAligned(ceText(1543, "Select Target"), { card.x + pad, card.y + ui.dp(3.0f), card.w - pad * 2.0f, headerH }, ui.dp(12.5f), pal.warningAccent, MuiAlign::Start, MuiAlign::Center);
             }
 
             float y = card.y + headerH + ui.dp(4.0f);
@@ -1555,11 +1665,11 @@ namespace {
                     finished = true;
                     return;
                 }
-                muiFillRoundRect(row, ui.dp(4.0f), pressed ? muiRgb(0x254728) : (focused ? muiRgb(0x18341B) : muiRgb(0x0B150E)));
-                muiStrokeRoundRect(row, ui.dp(4.0f), ui.dp(1.0f), focused ? kSkinFocusGold : kSkinCrtGreenDim);
+                muiFillRoundRect(row, ui.dp(4.0f), pressed ? pal.selectedFill : (focused ? pal.panelBg : pal.crtShadow));
+                muiStrokeRoundRect(row, ui.dp(4.0f), ui.dp(1.0f), focused ? pal.focusBracket : pal.phosphorDim);
                 std::u32string label = entries[i].tag.empty() ? entries[i].name : (entries[i].tag + U" " + entries[i].name);
                 float fit = muiFitTextSize(label, row.w - ui.dp(12.0f), ui.dp(12.5f), ui.dp(9.5f));
-                muiDrawTextAligned(label, { row.x + ui.dp(6.0f), row.y, row.w - ui.dp(12.0f), row.h }, fit, focused ? kSkinAmber : kSkinCrtGreenBright, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(label, { row.x + ui.dp(6.0f), row.y, row.w - ui.dp(12.0f), row.h }, fit, focused ? pal.warningAccent : pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
             }
         }
 
@@ -1595,17 +1705,18 @@ namespace {
             return;
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         float t = static_cast<float>(elapsedMs) / static_cast<float>(kSearchPulseDurationMs);
         float ease = 1.0f - std::pow(1.0f - t, 2.4f);
         float maxRadius = std::min(ui.screenRect().w, ui.screenRect().h) * 0.46f;
         float rOuter = ui.dp(18.0f) + maxRadius * ease;
         Uint8 alphaOuter = static_cast<Uint8>(215.0f * (1.0f - t));
-        muiStrokeCircle(dudeRect.centerX(), dudeRect.centerY(), rOuter, ui.dp(2.2f), kSkinCrtGreenBright.withAlpha(alphaOuter));
+        muiStrokeCircle(dudeRect.centerX(), dudeRect.centerY(), rOuter, ui.dp(2.2f), pal.phosphorBright.withAlpha(alphaOuter));
         if (t > 0.14f) {
             float t2 = (t - 0.14f) / 0.86f;
             float rInner = ui.dp(14.0f) + maxRadius * 0.78f * (1.0f - std::pow(1.0f - t2, 2.2f));
             Uint8 alphaInner = static_cast<Uint8>(165.0f * (1.0f - t2));
-            muiStrokeCircle(dudeRect.centerX(), dudeRect.centerY(), rInner, ui.dp(1.4f), kSkinAmber.withAlpha(alphaInner));
+            muiStrokeCircle(dudeRect.centerX(), dudeRect.centerY(), rInner, ui.dp(1.4f), pal.warningAccent.withAlpha(alphaInner));
         }
     }
 
@@ -1675,14 +1786,15 @@ namespace {
         float cy = std::clamp(targetRect.centerY() - cardH * 0.5f, safe.y + ui.dp(46.0f), std::max(safe.y + ui.dp(46.0f), safe.bottom() - cardH - ui.dp(40.0f)));
         MuiRect card = { cx, cy, cardW, cardH };
 
+        const MuiThemePalette& pal = muiSkinPalette();
         ui.region(card);
-        muiFillRoundRect(card, ui.dp(6.0f), muiRgb(0x08120B, 232));
-        muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.3f), kSkinFocusGold);
+        muiFillRoundRect(card, ui.dp(6.0f), pal.crtBg.withAlpha(232));
+        muiStrokeRoundRect(card, ui.dp(6.0f), ui.dp(1.3f), pal.focusBracket);
 
         std::u32string title = ceText(1542, "Quick Loot");
         float takeBtnW = ui.dp(66.0f);
         MuiRect titleRect = { card.x + pad, card.y + pad, std::max(ui.dp(30.0f), card.w - pad * 2.0f - takeBtnW - ui.dp(4.0f)), headerH };
-        muiDrawTextAligned(title, titleRect, muiFitTextSize(title, titleRect.w, ui.dp(11.5f), ui.dp(9.0f)), kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(title, titleRect, muiFitTextSize(title, titleRect.w, ui.dp(11.5f), ui.dp(9.0f)), pal.warningAccent, MuiAlign::Start, MuiAlign::Center);
 
         MuiRect takeAllRect = { card.right() - pad - takeBtnW, card.y + pad, takeBtnW, headerH };
         std::u32string takeAllLabel = (gamepadIsActive() ? (gamepadHintLabel(GamepadHintButton::X) + U" ") : U"") + ceText(1541, "Take All");
@@ -1690,9 +1802,9 @@ namespace {
         if (ui.touchable("quickloot.takeall", takeAllRect, &takeAllPressed)) {
             gDeferredAction = { DeferredActionKind::QuickLootAll, target, nullptr, gDude };
         }
-        muiFillRoundRect(takeAllRect, ui.dp(4.0f), takeAllPressed ? muiRgb(0x365928) : muiRgb(0x19381E));
-        muiStrokeRoundRect(takeAllRect, ui.dp(4.0f), ui.dp(1.0f), kSkinCrtGreen);
-        muiDrawTextAligned(takeAllLabel, takeAllRect, muiFitTextSize(takeAllLabel, takeAllRect.w - ui.dp(6.0f), ui.dp(10.5f), ui.dp(8.0f)), kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+        muiFillRoundRect(takeAllRect, ui.dp(4.0f), takeAllPressed ? pal.selectedFill : pal.panelBg);
+        muiStrokeRoundRect(takeAllRect, ui.dp(4.0f), ui.dp(1.0f), pal.phosphorPrimary);
+        muiDrawTextAligned(takeAllLabel, takeAllRect, muiFitTextSize(takeAllLabel, takeAllRect.w - ui.dp(6.0f), ui.dp(10.5f), ui.dp(8.0f)), pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
 
         float y = card.y + pad + headerH + ui.dp(4.0f);
         for (size_t i = 0; i < visibleItems.size(); i++) {
@@ -1703,8 +1815,8 @@ namespace {
             if (ui.touchable("quickloot.item." + std::to_string(i), row, &rowPressed)) {
                 gDeferredAction = { DeferredActionKind::QuickLootSingle, target, visibleItems[i].item, gDude };
             }
-            muiFillRoundRect(row, ui.dp(3.5f), rowPressed ? muiRgb(0x254728) : muiRgb(0x0E1B12));
-            muiStrokeRoundRect(row, ui.dp(3.5f), ui.dp(1.0f), kSkinCrtGreenDim.withAlpha(185));
+            muiFillRoundRect(row, ui.dp(3.5f), rowPressed ? pal.selectedFill : pal.crtShadow);
+            muiStrokeRoundRect(row, ui.dp(3.5f), ui.dp(1.0f), pal.phosphorDim.withAlpha(185));
 
             MuiRect iconBox = { row.x + ui.dp(3.0f), row.y + ui.dp(2.0f), row.h - ui.dp(4.0f), row.h - ui.dp(4.0f) };
             int aw = 0, ah = 0;
@@ -1717,8 +1829,8 @@ namespace {
             float qtyW = muiTextWidth(qtyStr, ui.dp(10.5f)) + ui.dp(6.0f);
             MuiRect nameRect = { iconBox.right() + ui.dp(5.0f), row.y, std::max(ui.dp(20.0f), row.right() - qtyW - iconBox.right() - ui.dp(8.0f)), row.h };
             std::u32string itemName = objectDisplayName(visibleItems[i].item);
-            muiDrawTextAligned(itemName, nameRect, muiFitTextSize(itemName, nameRect.w, ui.dp(11.5f), ui.dp(8.5f)), kSkinCrtGreenBright, MuiAlign::Start, MuiAlign::Center);
-            muiDrawTextAligned(qtyStr, { row.right() - qtyW - ui.dp(4.0f), row.y, qtyW, row.h }, ui.dp(10.5f), kSkinAmber, MuiAlign::End, MuiAlign::Center);
+            muiDrawTextAligned(itemName, nameRect, muiFitTextSize(itemName, nameRect.w, ui.dp(11.5f), ui.dp(8.5f)), pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(qtyStr, { row.right() - qtyW - ui.dp(4.0f), row.y, qtyW, row.h }, ui.dp(10.5f), pal.warningAccent, MuiAlign::End, MuiAlign::Center);
         }
         return true;
     }
@@ -1780,17 +1892,18 @@ namespace {
             ? std::clamp(static_cast<float>(gamepadHeldMs(GamepadButton::X)) / static_cast<float>(kLockAssistLongPressMs), 0.0f, 1.0f)
             : 0.0f;
 
-        muiFillRoundRect(btnPick, h * 0.5f, (p1 || xHolding) ? muiRgb(0x365928) : muiRgb(0x112416, 238));
-        muiStrokeRoundRect(btnPick, h * 0.5f, ui.dp(1.2f), kSkinFocusGold);
-        muiDrawTextAligned(pickLabel, btnPick, muiFitTextSize(pickLabel, btnPick.w - ui.dp(10.0f), font, ui.dp(9.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+        const MuiThemePalette& pal = muiSkinPalette();
+        muiFillRoundRect(btnPick, h * 0.5f, (p1 || xHolding) ? pal.selectedFill : pal.panelBg.withAlpha(238));
+        muiStrokeRoundRect(btnPick, h * 0.5f, ui.dp(1.2f), pal.focusBracket);
+        muiDrawTextAligned(pickLabel, btnPick, muiFitTextSize(pickLabel, btnPick.w - ui.dp(10.0f), font, ui.dp(9.0f)), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
 
-        muiFillRoundRect(btnItem, h * 0.5f, p2 ? muiRgb(0x254728) : muiRgb(0x0E1D13, 238));
+        muiFillRoundRect(btnItem, h * 0.5f, p2 ? pal.selectedFill : pal.crtBg.withAlpha(238));
         if (xHoldRatio > 0.0f) {
             float barW = std::max(ui.dp(6.0f), (btnItem.w - ui.dp(8.0f)) * xHoldRatio);
-            muiFillRoundRect({ btnItem.x + ui.dp(4.0f), btnItem.bottom() - ui.dp(4.0f), barW, ui.dp(2.5f) }, ui.dp(1.0f), kSkinCrtGreenBright);
+            muiFillRoundRect({ btnItem.x + ui.dp(4.0f), btnItem.bottom() - ui.dp(4.0f), barW, ui.dp(2.5f) }, ui.dp(1.0f), pal.phosphorBright);
         }
-        muiStrokeRoundRect(btnItem, h * 0.5f, ui.dp(1.2f), xHolding ? kSkinCrtGreenBright : kSkinCrtGreen);
-        muiDrawTextAligned(itemLabel, btnItem, font, kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+        muiStrokeRoundRect(btnItem, h * 0.5f, ui.dp(1.2f), xHolding ? pal.phosphorBright : pal.phosphorPrimary);
+        muiDrawTextAligned(itemLabel, btnItem, font, pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
         return true;
     }
 
@@ -1820,15 +1933,44 @@ namespace {
             return;
         }
 
+        const MuiThemePalette& pal = muiSkinPalette();
         MuiRect safe = ui.safeRect();
+        float safeWidthDp = safe.w / std::max(ui.pixelsPerDp, 0.1f);
+        float safeHeightDp = safe.h / std::max(ui.pixelsPerDp, 0.1f);
+        bool compact = safeWidthDp < 540.0f || safeHeightDp < 380.0f;
+        bool touchChrome = touchHudIsEnabled() && !gamepadIsActive();
+
         float x = safe.x + ui.dp(6.0f);
-        float headerH = ui.dp(24.0f);
-        float cardW = ui.dp(116.0f);
-        float cardH = ui.dp(36.0f);
+        if (touchChrome) {
+            MuiRect toolsRect{};
+            if (touchHudGetElementRect(HudElementId::Skills, &toolsRect) && toolsRect.w > 0.0f) {
+                x = std::max(x, toolsRect.right() + ui.dp(6.0f));
+            } else {
+                x = safe.x + ui.dp(58.0f);
+            }
+        }
+
+        float headerH = ui.dp(compact ? 22.0f : 24.0f);
+        float cardW = ui.dp(compact ? 98.0f : 116.0f);
+        float cardH = ui.dp(compact ? 30.0f : 36.0f);
         float gap = ui.dp(4.0f);
-        size_t shownCount = std::min<size_t>(companions.size(), 5);
+        float minTopY = safe.y + ui.dp(62.0f);
+        MuiRect statusRect{};
+        if (touchHudGetElementRect(HudElementId::StatusCapsule, &statusRect) && statusRect.h > 0.0f
+            && statusRect.x < safe.x + ui.dp(260.0f)) {
+            minTopY = std::max(minTopY, statusRect.bottom() + ui.dp(6.0f));
+        }
+
+        size_t maxShown = 5;
+        if (compact) {
+            float availH = std::max(cardH + gap, (safe.bottom() - ui.dp(62.0f)) - minTopY - headerH - ui.dp(26.0f));
+            maxShown = std::clamp<size_t>(static_cast<size_t>(availH / (cardH + gap)), 1, 4);
+        }
+        size_t shownCount = std::min<size_t>(companions.size(), maxShown);
         float totalH = headerH + (gPartyStripCollapsed ? 0.0f : (gap + shownCount * (cardH + gap) + ui.dp(24.0f)));
-        float startY = std::clamp(safe.centerY() - totalH * 0.5f, safe.y + ui.dp(62.0f), std::max(safe.y + ui.dp(62.0f), safe.bottom() - totalH - ui.dp(62.0f)));
+        float startY = compact
+            ? minTopY
+            : std::clamp(safe.centerY() - totalH * 0.5f, minTopY, std::max(minTopY, safe.bottom() - totalH - ui.dp(62.0f)));
 
         char partyBuf[64];
         std::snprintf(partyBuf, sizeof(partyBuf), muiText(1674, "Party (%d)"), static_cast<int>(companions.size()));
@@ -1843,9 +1985,9 @@ namespace {
                 gExpandedPartyMember = nullptr;
             }
         }
-        muiFillRoundRect(toggleRect, ui.dp(5.0f), togglePressed ? muiRgb(0x254728) : muiRgb(0x0A150E, 222));
-        muiStrokeRoundRect(toggleRect, ui.dp(5.0f), ui.dp(1.1f), kSkinCrtGreen);
-        muiDrawTextAligned(toggleLabel, toggleRect, ui.dp(11.0f), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+        muiFillRoundRect(toggleRect, ui.dp(5.0f), togglePressed ? pal.selectedFill : pal.crtBg.withAlpha(222));
+        muiStrokeRoundRect(toggleRect, ui.dp(5.0f), ui.dp(1.1f), pal.phosphorPrimary);
+        muiDrawTextAligned(toggleLabel, toggleRect, ui.dp(compact ? 10.0f : 11.0f), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
 
         if (gPartyStripCollapsed) {
             return;
@@ -1864,8 +2006,8 @@ namespace {
                 gExpandedPartyMember = selected ? nullptr : comp;
             }
 
-            muiFillRoundRect(row, ui.dp(5.0f), pressed ? muiRgb(0x224025) : muiRgb(0x09130C, 224));
-            muiStrokeRoundRect(row, ui.dp(5.0f), ui.dp(1.1f), selected ? kSkinFocusGold : kSkinCrtGreenDim);
+            muiFillRoundRect(row, ui.dp(5.0f), pressed ? pal.selectedFill : pal.crtBg.withAlpha(224));
+            muiStrokeRoundRect(row, ui.dp(5.0f), ui.dp(1.1f), selected ? pal.focusBracket : pal.phosphorDim);
 
             MuiRect avatar = { row.x + ui.dp(3.0f), row.y + ui.dp(3.0f), row.h - ui.dp(6.0f), row.h - ui.dp(6.0f) };
             int aw = 0, ah = 0;
@@ -1886,13 +2028,13 @@ namespace {
 
             float textX = avatar.right() + ui.dp(4.0f);
             float textW = std::max(ui.dp(24.0f), row.right() - textX - ui.dp(5.0f));
-            MuiRect nameRect = { textX, row.y + ui.dp(2.0f), textW, ui.dp(17.0f) };
+            MuiRect nameRect = { textX, row.y + ui.dp(2.0f), textW, ui.dp(compact ? 14.0f : 17.0f) };
             std::u32string headerLine = statusFlags.empty() ? cname : (cname + U" [" + statusFlags + U"]");
-            muiDrawTextAligned(headerLine, nameRect, muiFitTextSize(headerLine, nameRect.w, ui.dp(10.5f), ui.dp(8.0f)), statusFlags.empty() ? kSkinCrtGreenBright : kSkinAmber, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(headerLine, nameRect, muiFitTextSize(headerLine, nameRect.w, ui.dp(10.5f), ui.dp(8.0f)), statusFlags.empty() ? pal.phosphorBright : pal.warningAccent, MuiAlign::Start, MuiAlign::Center);
 
-            MuiRect barBg = { textX, row.bottom() - ui.dp(11.0f), textW, ui.dp(7.0f) };
-            muiFillRoundRect(barBg, ui.dp(2.0f), muiRgb(0x050906));
-            MuiColor hpCol = hpRatio > 0.6f ? kSkinCrtGreen : (hpRatio > 0.3f ? kSkinAmber : kSkinDangerRed);
+            MuiRect barBg = { textX, row.bottom() - ui.dp(10.0f), textW, ui.dp(6.5f) };
+            muiFillRoundRect(barBg, ui.dp(2.0f), pal.crtShadow);
+            MuiColor hpCol = hpRatio > 0.6f ? pal.phosphorPrimary : (hpRatio > 0.3f ? pal.warningAccent : pal.dangerBorder);
             if (hpRatio > 0.0f) {
                 muiFillRoundRect({ barBg.x + 1.0f, barBg.y + 1.0f, std::max(2.0f, (barBg.w - 2.0f) * hpRatio), barBg.h - 2.0f }, ui.dp(1.5f), hpCol);
             }
@@ -1916,10 +2058,10 @@ namespace {
                         gDeferredAction = { qBtns[b].kind, comp, nullptr, gDude };
                         gExpandedPartyMember = nullptr;
                     }
-                    muiFillRoundRect(qb, ui.dp(4.0f), qp ? muiRgb(0x365928) : muiRgb(0x102215, 238));
-                    muiStrokeRoundRect(qb, ui.dp(4.0f), ui.dp(1.0f), kSkinFocusGold);
+                    muiFillRoundRect(qb, ui.dp(4.0f), qp ? pal.selectedFill : pal.panelBg.withAlpha(238));
+                    muiStrokeRoundRect(qb, ui.dp(4.0f), ui.dp(1.0f), pal.focusBracket);
                     std::u32string ql = ceText(qBtns[b].labelId, qBtns[b].fallback);
-                    muiDrawTextAligned(ql, qb, muiFitTextSize(ql, qb.w - ui.dp(4.0f), ui.dp(10.5f), ui.dp(8.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+                    muiDrawTextAligned(ql, qb, muiFitTextSize(ql, qb.w - ui.dp(4.0f), ui.dp(10.5f), ui.dp(8.0f)), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
                 }
             }
         }
@@ -1931,9 +2073,9 @@ namespace {
                 gDeferredAction = { DeferredActionKind::PartyToggleAllOrder, nullptr, nullptr, gDude };
             }
             std::u32string orderLabel = gPartyWaitOrderActive ? ceText(1553, "All Follow") : ceText(1552, "All Wait");
-            muiFillRoundRect(orderBtn, ui.dp(4.0f), op ? muiRgb(0x284A2C) : muiRgb(0x0D1B12, 222));
-            muiStrokeRoundRect(orderBtn, ui.dp(4.0f), ui.dp(1.0f), kSkinCrtGreenDim);
-            muiDrawTextAligned(orderLabel, orderBtn, ui.dp(10.0f), kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+            muiFillRoundRect(orderBtn, ui.dp(4.0f), op ? pal.selectedFill : pal.crtBg.withAlpha(222));
+            muiStrokeRoundRect(orderBtn, ui.dp(4.0f), ui.dp(1.0f), pal.phosphorDim);
+            muiDrawTextAligned(orderLabel, orderBtn, ui.dp(10.0f), pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
         }
     }
 
@@ -1957,16 +2099,17 @@ namespace {
             return;
         }
 
-        MuiRect safe = ui.safeRect().inset(ui.dp(8.0f));
-        int szMode = std::clamp(settings.handheld.hud_minimap_size, 0, 2);
-        float side = ui.dp(szMode == 0 ? 108.0f : (szMode == 1 ? 134.0f : 162.0f));
-        MuiRect box = { safe.right() - side, safe.y + ui.dp(46.0f), side, side };
+        const MuiThemePalette& pal = muiSkinPalette();
+        MuiRect box{};
+        if (!computeHudMinimapBox(ui, &box)) {
+            return;
+        }
 
         float closeS = ui.dp(18.0f);
         MuiRect closeRect = { box.right() - closeS - ui.dp(3.0f), box.y + ui.dp(3.0f), closeS, closeS };
 
-        muiFillRoundRect(box, ui.dp(7.0f), muiRgb(0x060E09, 212));
-        muiStrokeRoundRect(box, ui.dp(7.0f), ui.dp(1.3f), kSkinCrtGreenDim);
+        muiFillRoundRect(box, ui.dp(7.0f), pal.crtBg.withAlpha(212));
+        muiStrokeRoundRect(box, ui.dp(7.0f), ui.dp(1.3f), pal.phosphorDim);
 
         MuiRect inner = box.inset(ui.dp(4.0f));
         muiPushClip(inner);
@@ -1979,8 +2122,8 @@ namespace {
         float centerY = inner.centerY();
 
         // Subtle radar crosshair lines
-        muiDrawLine(inner.x, centerY, inner.right(), centerY, 1.0f, muiRgb(0x132B19, 130));
-        muiDrawLine(centerX, inner.y, centerX, inner.bottom(), 1.0f, muiRgb(0x132B19, 130));
+        muiDrawLine(inner.x, centerY, inner.right(), centerY, 1.0f, pal.divider.withAlpha(130));
+        muiDrawLine(centerX, inner.y, centerX, inner.bottom(), 1.0f, pal.divider.withAlpha(130));
 
         int minX = std::max(0, cxTile - kRadarSpan);
         int maxX = std::min(HEX_GRID_WIDTH - 1, cxTile + kRadarSpan);
@@ -1997,16 +2140,16 @@ namespace {
                 float sx = centerX + (tx - cxTile) * pxPerTile;
                 float sy = centerY + (ty - cyTile) * pxPerTile;
                 if (t == MUI_MAP_TILE_WALL) {
-                    muiFillRect({ sx - wallDot * 0.5f, sy - wallDot * 0.5f, wallDot, wallDot }, kSkinCrtGreen.withAlpha(210));
+                    muiFillRect({ sx - wallDot * 0.5f, sy - wallDot * 0.5f, wallDot, wallDot }, pal.phosphorPrimary.withAlpha(210));
                 } else {
-                    muiFillRect({ sx - wallDot * 0.35f, sy - wallDot * 0.35f, wallDot * 0.7f, wallDot * 0.7f }, muiRgb(0x2A6B35, 155));
+                    muiFillRect({ sx - wallDot * 0.35f, sy - wallDot * 0.35f, wallDot * 0.7f, wallDot * 0.7f }, pal.phosphorDim.withAlpha(155));
                 }
             }
         }
 
         for (const auto& ex : gMinimapView.exits) {
             if (std::abs(ex.first - cxTile) <= kRadarSpan && std::abs(ex.second - cyTile) <= kRadarSpan) {
-                muiFillCircle(centerX + (ex.first - cxTile) * pxPerTile, centerY + (ex.second - cyTile) * pxPerTile, ui.dp(2.3f), kSkinAmber);
+                muiFillCircle(centerX + (ex.first - cxTile) * pxPerTile, centerY + (ex.second - cyTile) * pxPerTile, ui.dp(2.3f), pal.warningAccent);
             }
         }
 
@@ -2054,9 +2197,9 @@ namespace {
             settingsSave();
             return;
         }
-        muiFillRoundRect(closeRect, ui.dp(3.0f), closePressed ? muiRgb(0x4A1C1C) : muiRgb(0x0D1A11, 220));
-        muiStrokeRoundRect(closeRect, ui.dp(3.0f), ui.dp(1.0f), kSkinCrtGreenDim);
-        muiDrawTextAligned(U"x", closeRect, ui.dp(10.0f), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+        muiFillRoundRect(closeRect, ui.dp(3.0f), closePressed ? pal.dangerPressedFill : pal.crtBg.withAlpha(220));
+        muiStrokeRoundRect(closeRect, ui.dp(3.0f), ui.dp(1.0f), pal.phosphorDim);
+        muiDrawTextAligned(U"x", closeRect, ui.dp(10.0f), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
 
         bool bodyPressed = false;
         if (ui.touchable("minimap.open_automap", box, &bodyPressed)) {

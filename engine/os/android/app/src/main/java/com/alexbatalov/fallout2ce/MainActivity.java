@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -42,6 +43,9 @@ public class MainActivity extends SDLActivity {
     // Cached display cutout safe insets (left, top, right, bottom) updated on
     // the UI thread so SDL's thread never queries View.getRootWindowInsets().
     private static volatile int[] cachedSafeInsets = new int[4];
+    // Cached DisplayMetrics.density updated in onCreate / onConfigurationChanged
+    // so SDL's thread gets live runtime density (even across wm size/density overrides).
+    private static volatile float cachedDisplayDensity = 0.0f;
     private boolean noExit = false;
     // The game played: its folder and its private one (Games.java).
     private Games.Game game;
@@ -147,6 +151,7 @@ public class MainActivity extends SDLActivity {
         UpdateManager.initialize(this);
         registerUpdateReceiver();
         super.onCreate(savedInstanceState);
+        updateDisplayDensity();
 
         // Not this game: the list of games (the game failed at its last
         // start, or isn't there while others are), or the import screen
@@ -623,6 +628,24 @@ public class MainActivity extends SDLActivity {
             }
         }
         cachedSafeInsets = insets;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateDisplayDensity();
+    }
+
+    private void updateDisplayDensity() {
+        android.util.DisplayMetrics dm = getResources() != null ? getResources().getDisplayMetrics() : null;
+        if (dm != null && dm.density > 0.0f) {
+            cachedDisplayDensity = dm.density;
+        }
+    }
+
+    // Called from native code (hud_layout.cc): live display density.
+    public static float getDisplayDensity() {
+        return cachedDisplayDensity;
     }
 
     // Called from native code (hud_layout.cc): display cutout safe insets in

@@ -851,6 +851,36 @@ void muiFillRect(const MuiRect& rect, MuiColor color)
     SDL_RenderFillRectF(gRenderer, &frect);
 }
 
+void muiDrawScanlines(const MuiRect& rect, float step, float lineH, MuiColor color)
+{
+    if (gRenderer == nullptr || rect.w <= 0.0f || rect.h <= 0.0f || step <= 0.0f || lineH <= 0.0f || color.a == 0) {
+        return;
+    }
+
+    constexpr int kMaxScanlines = 160;
+    float effectiveStep = std::max(step, rect.h / static_cast<float>(kMaxScanlines));
+    float clampedLineH = std::min(lineH, effectiveStep);
+
+    gVertices.clear();
+    for (float y = rect.y + effectiveStep * 0.5f; y < rect.bottom(); y += effectiveStep) {
+        float y0 = y;
+        float y1 = std::min(y + clampedLineH, rect.bottom());
+        if (y1 <= y0) {
+            continue;
+        }
+        gVertices.push_back(vertex(rect.x, y0, color));
+        gVertices.push_back(vertex(rect.right(), y0, color));
+        gVertices.push_back(vertex(rect.right(), y1, color));
+        gVertices.push_back(vertex(rect.x, y0, color));
+        gVertices.push_back(vertex(rect.right(), y1, color));
+        gVertices.push_back(vertex(rect.x, y1, color));
+    }
+
+    if (!gVertices.empty()) {
+        SDL_RenderGeometry(gRenderer, nullptr, gVertices.data(), static_cast<int>(gVertices.size()), nullptr, 0);
+    }
+}
+
 void muiFillRoundRect(const MuiRect& rect, float radius, MuiColor color)
 {
     if (radius < 1.0f) {

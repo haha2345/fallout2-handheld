@@ -5,10 +5,89 @@
 #include <vector>
 
 #include "game_sound.h"
+#include "settings.h"
 
 namespace fallout {
 
 namespace {
+
+    constexpr MuiThemePalette kClassicModernPalette = {
+        muiRgb(0x060A07), // screenBg
+        muiRgb(0x0B120D, 240), // crtBg
+        muiRgb(0x040805), // crtShadow
+        muiRgb(0x0B120D, 240), // panelBg
+        muiRgb(0x3C6E45), // bezelOuter
+        muiRgb(0x1E4026), // bezelInner
+        muiRgb(0x12301A), // divider
+        muiRgb(0x5CFF5C), // phosphorPrimary
+        muiRgb(0xCFFFD0), // phosphorBright
+        muiRgb(0x74A874), // phosphorDim
+        muiRgb(0x000000, 0), // scanlineTint
+        muiRgb(0x3F9A4C), // selectedFill
+        muiRgb(0x041006), // selectedFg
+        muiRgb(0xFFE040), // focusBracket
+        muiRgb(0xFFE040, 32), // focusWash
+        muiRgb(0xFF8E72), // dangerBorder
+        muiRgb(0x1B100E), // dangerFill
+        muiRgb(0x47211D), // dangerPressedFill
+        muiRgb(0xFF8E72), // dangerFg
+        muiRgb(0xFFB000), // warningAccent
+        muiRgb(0xBDF5B5), // textPrimary
+        muiRgb(0x74A874), // textMuted
+        muiRgb(0x18291A), // ledOff
+    };
+
+    constexpr MuiThemePalette kIndustrialWastelandPalette = {
+        muiRgb(0x060A07), // screenBg
+        muiRgb(0x060E07), // crtBg
+        muiRgb(0x020502), // crtShadow
+        muiRgb(0x383A35), // panelBg
+        muiRgb(0x6C7066), // bezelOuter
+        muiRgb(0x161714), // bezelInner
+        muiRgb(0x161714), // divider
+        muiRgb(0x3CF800), // phosphorPrimary
+        muiRgb(0x8AFF70), // phosphorBright
+        muiRgb(0x246B1B), // phosphorDim
+        muiRgb(0x000000, 42), // scanlineTint
+        muiRgb(0x5B4C20), // selectedFill
+        muiRgb(0xEFE000), // selectedFg
+        muiRgb(0xFFE040), // focusBracket
+        muiRgb(0xFFE040, 32), // focusWash
+        muiRgb(0xFF3B2F), // dangerBorder
+        muiRgb(0x3B1815), // dangerFill
+        muiRgb(0x471814), // dangerPressedFill
+        muiRgb(0xFFB4AC), // dangerFg
+        muiRgb(0xEFE000), // warningAccent
+        muiRgb(0xDCE3CE), // textPrimary
+        muiRgb(0x74A874), // textMuted
+        muiRgb(0x18291A), // ledOff
+    };
+
+    constexpr MuiThemePalette kPipBoyRetroGreenPalette = {
+        muiRgb(0x020803), // screenBg
+        muiRgb(0x030C04), // crtBg
+        muiRgb(0x010402), // crtShadow
+        muiRgb(0x051407, 250), // panelBg
+        muiRgb(0x1E6B2E), // bezelOuter
+        muiRgb(0x11401B), // bezelInner
+        muiRgb(0x11401B), // divider
+        muiRgb(0x28F05A), // phosphorPrimary
+        muiRgb(0x9EFFB4), // phosphorBright
+        muiRgb(0x1C6E31), // phosphorDim
+        muiRgb(0x000000, 56), // scanlineTint
+        muiRgb(0x28F05A), // selectedFill (inverted phosphor pill)
+        muiRgb(0x020803), // selectedFg
+        muiRgb(0xFFB642), // focusBracket (high-contrast CRT Amber)
+        muiRgb(0xFFB642, 30), // focusWash
+        muiRgb(0xFF5247), // dangerBorder (CRT Hazard Coral)
+        muiRgb(0x280908), // dangerFill
+        muiRgb(0x45110F), // dangerPressedFill
+        muiRgb(0xFFB8B2), // dangerFg
+        muiRgb(0xFFB642), // warningAccent
+        muiRgb(0x9EFFB4), // textPrimary
+        muiRgb(0x3B9E52), // textMuted
+        muiRgb(0x0C2912), // ledOff
+    };
 
     constexpr MuiColor kSteelMidLight = muiRgb(0x4A4D46);
     constexpr MuiColor kSteelMidDark = muiRgb(0x282A25);
@@ -72,15 +151,16 @@ namespace {
 
     void drawLedBead(float cx, float cy, float radius, bool lit, bool red)
     {
-        muiFillCircle(cx, cy, radius * 1.25f, kSkinSteelDark);
+        const MuiThemePalette& pal = muiSkinPalette();
+        muiFillCircle(cx, cy, radius * 1.25f, pal.bezelInner);
         if (lit) {
-            MuiColor glow = red ? kSkinLedRed : kSkinCrtGreen;
-            MuiColor core = red ? muiRgb(0xFF9C94) : kSkinCrtGreenBright;
+            MuiColor glow = red ? pal.dangerBorder : pal.phosphorPrimary;
+            MuiColor core = red ? pal.dangerFg : pal.phosphorBright;
             muiFillCircle(cx, cy, radius * 1.6f, glow.withAlpha(55));
             muiFillCircle(cx, cy, radius, glow);
             muiFillCircle(cx - radius * 0.28f, cy - radius * 0.28f, radius * 0.36f, core);
         } else {
-            MuiColor dim = red ? muiRgb(0x3D1411) : kSkinLedOff;
+            MuiColor dim = red ? muiRgb(0x3D1411) : pal.ledOff;
             muiFillCircle(cx, cy, radius, dim);
             muiFillCircle(cx - radius * 0.25f, cy - radius * 0.25f, radius * 0.22f, muiRgb(0xFFFFFF, 28));
         }
@@ -153,6 +233,64 @@ namespace {
 
 } // namespace
 
+HandheldTheme muiCurrentTheme()
+{
+    return static_cast<HandheldTheme>(std::clamp(settings.handheld.handheld_theme, 0, 2));
+}
+
+bool muiSkinIsRetroTheme()
+{
+    return muiCurrentTheme() != HandheldTheme::ClassicModern;
+}
+
+const MuiThemePalette& muiSkinPaletteFor(HandheldTheme theme)
+{
+    switch (theme) {
+    case HandheldTheme::ClassicModern:
+        return kClassicModernPalette;
+    case HandheldTheme::PipBoyRetroGreen:
+        return kPipBoyRetroGreenPalette;
+    case HandheldTheme::IndustrialWasteland:
+    default:
+        return kIndustrialWastelandPalette;
+    }
+}
+
+const MuiThemePalette& muiSkinPalette()
+{
+    return muiSkinPaletteFor(muiCurrentTheme());
+}
+
+void muiSkinDrawSurfacePanel(const MuiRect& rect, float dpScale, MuiSurfaceVariant variant, bool withHeader, const std::u32string& title)
+{
+    if (rect.w <= 1.0f || rect.h <= 1.0f) {
+        return;
+    }
+
+    HandheldTheme themeMode = muiCurrentTheme();
+    if (themeMode == HandheldTheme::ClassicModern) {
+        const MuiTheme& theme = muiTheme();
+        float s = std::max(dpScale, 0.5f);
+        float radius = theme.radius * s;
+        MuiColor bg = (variant == MuiSurfaceVariant::RecessedCrt) ? kClassicModernPalette.crtBg : theme.panel;
+        muiFillRoundRect(rect, radius, bg);
+        muiStrokeRoundRect(rect, radius, std::max(1.0f, theme.borderWidth * s), theme.panelBorder);
+        if (withHeader && !title.empty()) {
+            float headerH = std::min(24.0f * s, rect.h * 0.25f);
+            MuiRect header = { rect.x + 10.0f * s, rect.y + 4.0f * s, rect.w - 20.0f * s, headerH };
+            float fit = muiFitTextSize(title, header.w, std::clamp(13.0f * s, 9.0f * s, 15.0f * s), 8.5f * s);
+            muiDrawTextAligned(title, header, fit, theme.accent, MuiAlign::Start, MuiAlign::Center);
+        }
+        return;
+    }
+
+    if (variant == MuiSurfaceVariant::RecessedCrt) {
+        muiSkinDrawCrtPanel(rect, dpScale, true);
+    } else {
+        muiSkinDrawMetalPanel(rect, dpScale, variant == MuiSurfaceVariant::Window, withHeader, title);
+    }
+}
+
 void muiSkinDrawMetalPanel(const MuiRect& rect, float dpScale, bool withRivets, bool withHazardHeader, const std::u32string& title)
 {
     if (rect.w <= 1.0f || rect.h <= 1.0f) {
@@ -162,6 +300,42 @@ void muiSkinDrawMetalPanel(const MuiRect& rect, float dpScale, bool withRivets, 
     float s = std::max(dpScale, 0.5f);
     float chamfer = std::clamp(4.5f * s, 2.5f, std::min(rect.w, rect.h) * 0.22f);
     float bevel = std::clamp(1.6f * s, 1.0f, 3.5f);
+
+    if (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen) {
+        const MuiThemePalette& pal = kPipBoyRetroGreenPalette;
+        std::vector<SDL_FPoint> outer = chamferedOctagon(rect, chamfer);
+        muiFillConvex(outer, pal.panelBg);
+
+        MuiRect innerFill = rect.inset(bevel);
+        if (innerFill.w > 2.0f && innerFill.h > 2.0f) {
+            muiFillGradient(innerFill, muiRgb(0x09210D, 165), muiRgb(0x051407, 90), muiRgb(0x020803, 175), muiRgb(0x041006, 120));
+        }
+
+        muiDrawPolyline(outer, bevel, pal.bezelOuter, true);
+
+        MuiRect seamRect = rect.inset(bevel * 1.9f);
+        if (seamRect.w > chamfer * 2.0f && seamRect.h > chamfer * 2.0f) {
+            std::vector<SDL_FPoint> seam = chamferedOctagon(seamRect, std::max(chamfer - bevel, 1.5f));
+            muiDrawPolyline(seam, std::max(1.0f, 1.0f * s), pal.bezelInner, true);
+        }
+
+        if (withHazardHeader && rect.h >= 24.0f * s && rect.w >= 40.0f * s) {
+            float headerH = !title.empty() ? std::min(22.0f * s, rect.h * 0.35f) : std::min(8.0f * s, rect.h * 0.2f);
+            float padX = chamfer + 2.0f * s;
+            MuiRect header = { rect.x + padX, rect.y + bevel + 1.5f * s, rect.w - padX * 2.0f, headerH };
+            if (header.w > 12.0f && header.h > 4.0f) {
+                muiFillRect(header, muiRgb(0x0A240E, 230));
+                muiDrawLine(header.x, header.bottom(), header.right(), header.bottom(), std::max(1.0f, 1.4f * s), pal.phosphorPrimary);
+                if (!title.empty()) {
+                    float textSize = std::clamp(headerH * 0.62f, 9.0f * s, 14.0f * s);
+                    float maxPlateW = std::max(header.w - 16.0f * s, 20.0f);
+                    float fitSize = muiFitTextSize(title, maxPlateW - 14.0f * s, textSize, 8.0f * s);
+                    muiDrawTextAligned(title, header, fitSize, pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
+                }
+            }
+        }
+        return;
+    }
 
     std::vector<SDL_FPoint> outer = chamferedOctagon(rect, chamfer);
     muiFillConvex(outer, kSkinSteelBg);
@@ -231,14 +405,20 @@ void muiSkinDrawCrtPanel(const MuiRect& rect, float dpScale, bool scanlines)
         return;
     }
 
+    const bool pipboy = (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen);
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
     float bevel = std::clamp(1.5f * s, 1.0f, 3.0f);
     float radius = std::clamp(2.5f * s, 1.5f, 4.0f);
 
-    // Outer recessed bezel (dark top/left, catchlight bottom/right).
-    muiFillRoundRect(rect, radius, kSkinCrtShadow);
-    muiDrawLine(rect.x + radius, rect.bottom(), rect.right() - radius, rect.bottom(), bevel, kSkinSteelLight.withAlpha(135));
-    muiDrawLine(rect.right(), rect.y + radius, rect.right(), rect.bottom() - radius, bevel, kSkinSteelLight.withAlpha(110));
+    // Outer recessed bezel.
+    muiFillRoundRect(rect, radius, pal.crtShadow);
+    if (pipboy) {
+        muiStrokeRoundRect(rect, radius, std::max(1.0f, 1.1f * s), pal.bezelOuter);
+    } else {
+        muiDrawLine(rect.x + radius, rect.bottom(), rect.right() - radius, rect.bottom(), bevel, kSkinSteelLight.withAlpha(135));
+        muiDrawLine(rect.right(), rect.y + radius, rect.right(), rect.bottom() - radius, bevel, kSkinSteelLight.withAlpha(110));
+    }
 
     MuiRect screen = rect.inset(bevel);
     if (screen.w <= 1.0f || screen.h <= 1.0f) {
@@ -246,23 +426,24 @@ void muiSkinDrawCrtPanel(const MuiRect& rect, float dpScale, bool scanlines)
     }
 
     // Phosphor dark green base + subtle center-top glow.
-    muiFillRect(screen, kSkinCrtBg);
-    muiFillGradient(screen, muiRgb(0x0D200E, 140), muiRgb(0x09160A, 110), muiRgb(0x030804, 150), muiRgb(0x050D06, 130));
+    muiFillRect(screen, pal.crtBg);
+    if (pipboy) {
+        muiFillGradient(screen, muiRgb(0x08210B, 145), muiRgb(0x051507, 110), muiRgb(0x010502, 160), muiRgb(0x030B04, 130));
+    } else {
+        muiFillGradient(screen, muiRgb(0x0D200E, 140), muiRgb(0x09160A, 110), muiRgb(0x030804, 150), muiRgb(0x050D06, 130));
+    }
 
     // Deep inner shadow frame and subtle phosphor rim.
     float shadowEdge = std::clamp(2.5f * s, 1.5f, 4.0f);
-    muiFillRect({ screen.x, screen.y, screen.w, shadowEdge }, kSkinCrtShadow.withAlpha(215));
-    muiFillRect({ screen.x, screen.y, shadowEdge, screen.h }, kSkinCrtShadow.withAlpha(215));
-    muiStrokeRoundRect(screen, std::max(radius - 0.5f, 1.0f), std::max(1.0f, 1.0f * s), muiRgb(0x1C4B20, 145));
+    muiFillRect({ screen.x, screen.y, screen.w, shadowEdge }, pal.crtShadow.withAlpha(215));
+    muiFillRect({ screen.x, screen.y, shadowEdge, screen.h }, pal.crtShadow.withAlpha(215));
+    muiStrokeRoundRect(screen, std::max(radius - 0.5f, 1.0f), std::max(1.0f, 1.0f * s), pipboy ? pal.bezelInner : muiRgb(0x1C4B20, 145));
 
-    if (scanlines && screen.h >= 8.0f) {
+    if (scanlines && screen.h >= 8.0f && pal.scanlineTint.a > 0) {
         muiPushClip(screen);
-        float step = std::max(2.5f, std::round(3.0f * s));
+        float step = std::max(3.0f, std::round(3.0f * s));
         float lineH = std::max(1.0f, std::round(1.0f * s));
-        MuiColor scanColor = muiRgb(0x000000, 42);
-        for (float y = screen.y + step * 0.5f; y < screen.bottom(); y += step) {
-            muiFillRect({ screen.x, y, screen.w, lineH }, scanColor);
-        }
+        muiDrawScanlines(screen, step, lineH, pal.scanlineTint);
         muiPopClip();
     }
 }
@@ -273,8 +454,58 @@ void muiSkinDrawRedButton(const MuiRect& rect, float dpScale, const std::u32stri
         return;
     }
 
+    const bool pipboy = (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen);
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
     float sink = pressed ? 1.0f * s : 0.0f;
+
+    if (pipboy) {
+        // In Pip-Boy CRT mode, primary action keys use high-contrast P1 phosphor
+        // so red/coral remains strictly reserved for destructive Danger controls.
+        if (primaryBig) {
+            muiFillRoundRect(rect, 3.0f * s, pal.crtShadow);
+            MuiRect cap = {
+                rect.x + 1.5f * s,
+                rect.y + 1.5f * s + sink,
+                std::max(rect.w - 3.0f * s, 1.0f),
+                std::max(rect.h - 3.0f * s - sink * 0.5f, 1.0f),
+            };
+            MuiColor topCol = pressed ? muiRgb(0x168A34) : pal.phosphorPrimary;
+            MuiColor botCol = pressed ? muiRgb(0x0D5921) : muiRgb(0x18B844);
+            muiFillGradient(cap, topCol, topCol, botCol, botCol);
+            muiStrokeRoundRect(cap, 2.0f * s, std::max(1.0f, 1.2f * s), pal.phosphorBright);
+            if (!label.empty()) {
+                float fit = muiFitTextSize(label, std::max(cap.w - 10.0f * s, 8.0f), textSize > 0.0f ? textSize : 14.0f * s, 9.0f * s);
+                muiDrawTextAligned(label, cap, fit, pal.selectedFg, MuiAlign::Center, MuiAlign::Center);
+            }
+        } else if (rect.w > rect.h * 1.45f && !label.empty()) {
+            MuiRect body = { rect.x, rect.y + sink, rect.w, std::max(rect.h - sink * 0.5f, 1.0f) };
+            muiSkinDrawMetalPanel(body, s, false, false);
+            float domeR = std::clamp(body.h * 0.25f, 3.5f * s, 7.5f * s);
+            float domeX = body.x + domeR + 6.0f * s;
+            float domeY = body.centerY();
+            drawLedBead(domeX, domeY, domeR, true, false);
+            MuiRect textRect = { domeX + domeR + 4.0f * s, body.y, std::max(body.right() - (domeX + domeR + 8.0f * s), 8.0f), body.h };
+            float fit = muiFitTextSize(label, textRect.w, textSize > 0.0f ? textSize : 13.0f * s, 8.5f * s);
+            muiDrawTextAligned(label, textRect, fit, pressed ? pal.warningAccent : pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
+        } else {
+            float radius = std::min(rect.w, rect.h) * 0.5f;
+            float cx = rect.centerX();
+            float cy = rect.centerY() + sink;
+            muiFillCircle(cx, cy, radius, pal.crtShadow);
+            muiFillCircle(cx, cy, std::max(radius - 1.5f * s, 1.0f), pal.bezelOuter);
+            float domeR = std::max(radius - 3.0f * s, 2.0f);
+            muiFillCircle(cx, cy, domeR, pressed ? muiRgb(0x168A34) : pal.phosphorPrimary);
+            if (!label.empty()) {
+                float fit = muiFitTextSize(label, domeR * 1.7f, textSize > 0.0f ? textSize : 11.0f * s, 8.0f * s);
+                muiDrawTextAligned(label, { rect.x, rect.y + sink, rect.w, rect.h }, fit, pal.selectedFg, MuiAlign::Center, MuiAlign::Center);
+            }
+        }
+        if (focused) {
+            muiSkinDrawFocusBrackets(rect, s, SDL_GetTicks());
+        }
+        return;
+    }
 
     if (primaryBig) {
         // BIGREDUP/DN: chunky industrial red rectangular push-button.
@@ -344,6 +575,8 @@ void muiSkinDrawIndustrialButton(const MuiRect& rect, float dpScale, const std::
         return;
     }
 
+    const bool pipboy = (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen);
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
     float sink = pressed ? 1.0f * s : 0.0f;
     MuiRect box = { rect.x, rect.y + sink, rect.w, std::max(rect.h - sink * 0.5f, 1.0f) };
@@ -356,37 +589,78 @@ void muiSkinDrawIndustrialButton(const MuiRect& rect, float dpScale, const std::
     bool ledLit = pressed;
     bool ledRed = false;
 
-    switch (style) {
-    case MuiButtonStyle::Primary:
-        topFill = pressed ? muiRgb(0x4A3D17) : muiRgb(0x5B4C20);
-        botFill = pressed ? muiRgb(0x2D240B) : muiRgb(0x3B3011);
-        hiBevel = pressed ? muiRgb(0x241D09) : kSkinBronze;
-        loBevel = kSkinSteelDark;
-        textColor = kSkinAmber;
-        ledLit = true;
-        ledRed = true;
-        break;
-    case MuiButtonStyle::AccentBorder:
-        topFill = pressed ? muiRgb(0x163218) : muiRgb(0x253B24);
-        botFill = pressed ? muiRgb(0x0B1B0C) : muiRgb(0x162616);
-        hiBevel = kSkinCrtGreen;
-        loBevel = kSkinCrtGreenDim;
-        textColor = kSkinCrtGreenBright;
-        ledLit = true;
-        ledRed = false;
-        break;
-    case MuiButtonStyle::Danger:
-        topFill = pressed ? muiRgb(0x471814) : muiRgb(0x3B1815);
-        botFill = pressed ? muiRgb(0x290B09) : muiRgb(0x240D0B);
-        hiBevel = kSkinDangerRed;
-        loBevel = muiRgb(0x4A110D);
-        textColor = muiRgb(0xFFB4AC);
-        ledLit = true;
-        ledRed = true;
-        break;
-    case MuiButtonStyle::Normal:
-    default:
-        break;
+    if (pipboy) {
+        topFill = pressed ? muiRgb(0x103818) : muiRgb(0x08220D);
+        botFill = pressed ? muiRgb(0x071C0B) : muiRgb(0x041207);
+        hiBevel = pressed ? pal.phosphorPrimary : pal.bezelOuter;
+        loBevel = pal.bezelInner;
+        textColor = pal.phosphorBright;
+        switch (style) {
+        case MuiButtonStyle::Primary:
+            // Inverted P1 phosphor pill (>11:1 contrast).
+            topFill = pressed ? muiRgb(0x18AD3D) : pal.selectedFill;
+            botFill = pressed ? muiRgb(0x127D2C) : muiRgb(0x1CC949);
+            hiBevel = pal.phosphorBright;
+            loBevel = pal.bezelOuter;
+            textColor = pal.selectedFg;
+            ledLit = true;
+            ledRed = false;
+            break;
+        case MuiButtonStyle::AccentBorder:
+            topFill = pressed ? muiRgb(0x13421D) : muiRgb(0x0C2E14);
+            botFill = pressed ? muiRgb(0x09240E) : muiRgb(0x06190A);
+            hiBevel = pal.phosphorPrimary;
+            loBevel = pal.bezelOuter;
+            textColor = pal.phosphorBright;
+            ledLit = true;
+            ledRed = false;
+            break;
+        case MuiButtonStyle::Danger:
+            topFill = pressed ? pal.dangerPressedFill : pal.dangerFill;
+            botFill = pressed ? muiRgb(0x240706) : muiRgb(0x170404);
+            hiBevel = pal.dangerBorder;
+            loBevel = muiRgb(0x661915);
+            textColor = pal.dangerFg;
+            ledLit = true;
+            ledRed = true;
+            break;
+        case MuiButtonStyle::Normal:
+        default:
+            break;
+        }
+    } else {
+        switch (style) {
+        case MuiButtonStyle::Primary:
+            topFill = pressed ? muiRgb(0x4A3D17) : muiRgb(0x5B4C20);
+            botFill = pressed ? muiRgb(0x2D240B) : muiRgb(0x3B3011);
+            hiBevel = pressed ? muiRgb(0x241D09) : kSkinBronze;
+            loBevel = kSkinSteelDark;
+            textColor = kSkinAmber;
+            ledLit = true;
+            ledRed = true;
+            break;
+        case MuiButtonStyle::AccentBorder:
+            topFill = pressed ? muiRgb(0x163218) : muiRgb(0x253B24);
+            botFill = pressed ? muiRgb(0x0B1B0C) : muiRgb(0x162616);
+            hiBevel = kSkinCrtGreen;
+            loBevel = kSkinCrtGreenDim;
+            textColor = kSkinCrtGreenBright;
+            ledLit = true;
+            ledRed = false;
+            break;
+        case MuiButtonStyle::Danger:
+            topFill = pressed ? muiRgb(0x471814) : muiRgb(0x3B1815);
+            botFill = pressed ? muiRgb(0x290B09) : muiRgb(0x240D0B);
+            hiBevel = kSkinDangerRed;
+            loBevel = muiRgb(0x4A110D);
+            textColor = muiRgb(0xFFB4AC);
+            ledLit = true;
+            ledRed = true;
+            break;
+        case MuiButtonStyle::Normal:
+        default:
+            break;
+        }
     }
 
     float chamfer = std::clamp(3.0f * s, 1.5f, std::min(box.w, box.h) * 0.18f);
@@ -398,12 +672,16 @@ void muiSkinDrawIndustrialButton(const MuiRect& rect, float dpScale, const std::
     }
 
     float bevel = std::clamp(1.4f * s, 1.0f, 2.5f);
-    muiDrawLine(poly[7].x, poly[7].y, poly[0].x, poly[0].y, bevel, hiBevel);
-    muiDrawLine(poly[0].x, poly[0].y, poly[1].x, poly[1].y, bevel, hiBevel);
-    muiDrawLine(poly[6].x, poly[6].y, poly[7].x, poly[7].y, bevel, hiBevel);
-    muiDrawLine(poly[2].x, poly[2].y, poly[3].x, poly[3].y, bevel, loBevel);
-    muiDrawLine(poly[3].x, poly[3].y, poly[4].x, poly[4].y, bevel, loBevel);
-    muiDrawLine(poly[4].x, poly[4].y, poly[5].x, poly[5].y, bevel, loBevel);
+    if (pipboy) {
+        muiDrawPolyline(poly, bevel, hiBevel, true);
+    } else {
+        muiDrawLine(poly[7].x, poly[7].y, poly[0].x, poly[0].y, bevel, hiBevel);
+        muiDrawLine(poly[0].x, poly[0].y, poly[1].x, poly[1].y, bevel, hiBevel);
+        muiDrawLine(poly[6].x, poly[6].y, poly[7].x, poly[7].y, bevel, hiBevel);
+        muiDrawLine(poly[2].x, poly[2].y, poly[3].x, poly[3].y, bevel, loBevel);
+        muiDrawLine(poly[3].x, poly[3].y, poly[4].x, poly[4].y, bevel, loBevel);
+        muiDrawLine(poly[4].x, poly[4].y, poly[5].x, poly[5].y, bevel, loBevel);
+    }
 
     if (!label.empty()) {
         float ledSpace = 0.0f;
@@ -428,8 +706,41 @@ void muiSkinDrawToggleSwitch(const MuiRect& rect, float dpScale, bool on, bool p
         return;
     }
 
+    const bool pipboy = (muiCurrentTheme() == HandheldTheme::PipBoyRetroGreen);
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
     float radius = std::clamp(3.0f * s, 1.5f, rect.h * 0.35f);
+
+    if (pipboy) {
+        muiFillRoundRect(rect, radius, pal.crtBg);
+        muiStrokeRoundRect(rect, radius, std::max(1.0f, 1.2f * s), on ? pal.phosphorPrimary : pal.bezelOuter);
+
+        MuiRect track = rect.inset(2.5f * s);
+        if (track.w <= 4.0f || track.h <= 4.0f) {
+            return;
+        }
+        muiFillRoundRect(track, std::max(radius - 1.5f * s, 1.0f), pal.crtShadow);
+
+        float ledR = std::clamp(track.h * 0.18f, 2.0f * s, 4.0f * s);
+        drawLedBead(on ? track.x + track.w * 0.22f : track.right() - track.w * 0.22f, track.centerY(), ledR, on, false);
+
+        float leverW = std::max(track.w * 0.46f, track.h * 0.8f);
+        float leverX = on ? track.right() - leverW : track.x;
+        MuiRect lever = { leverX, track.y + (pressed ? 0.5f * s : 0.0f), leverW, track.h };
+        MuiColor leverFill = on ? (pressed ? muiRgb(0x19B842) : pal.phosphorPrimary) : (pressed ? muiRgb(0x143D1D) : muiRgb(0x0E2B14));
+        MuiColor leverRim = on ? pal.phosphorBright : pal.phosphorDim;
+        MuiColor ridgeCol = on ? pal.selectedFg : pal.crtShadow;
+        muiFillRoundRect(lever, std::max(radius - 1.5f * s, 1.0f), leverFill);
+        muiStrokeRoundRect(lever, std::max(radius - 1.5f * s, 1.0f), std::max(1.0f, 1.0f * s), leverRim);
+
+        float ridgeX = lever.centerX();
+        float ridgeSpan = lever.h * 0.28f;
+        for (int offset = -1; offset <= 1; offset++) {
+            float rx = ridgeX + offset * std::max(2.0f, 2.5f * s);
+            muiDrawLine(rx, lever.centerY() - ridgeSpan, rx, lever.centerY() + ridgeSpan, std::max(1.0f, 1.0f * s), ridgeCol);
+        }
+        return;
+    }
 
     // Recessed steel housing.
     muiFillRoundRect(rect, radius, kSkinSteelDark);
@@ -468,9 +779,10 @@ void muiSkinDrawLedNumber(const MuiRect& rect, float dpScale, const std::string&
         return;
     }
 
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
-    muiFillRect(rect, kSkinCrtShadow);
-    muiStrokeRoundRect(rect, 1.5f * s, std::max(1.0f, 1.0f * s), kSkinSteelDark);
+    muiFillRect(rect, pal.crtShadow);
+    muiStrokeRoundRect(rect, 1.5f * s, std::max(1.0f, 1.0f * s), pal.bezelInner);
 
     if (text.empty()) {
         return;
@@ -481,8 +793,8 @@ void muiSkinDrawLedNumber(const MuiRect& rect, float dpScale, const std::string&
         return;
     }
 
-    MuiColor litColor = red ? kSkinLedRed : kSkinCrtGreen;
-    MuiColor offColor = red ? muiRgb(0x2D110F) : kSkinLedOff;
+    MuiColor litColor = red ? pal.dangerBorder : pal.phosphorPrimary;
+    MuiColor offColor = red ? muiRgb(0x2D110F) : pal.ledOff;
 
     float digitH = inner.h;
     float digitW = std::min(digitH * 0.56f, inner.w / std::max(static_cast<float>(text.size()), 1.0f) * 0.78f);
@@ -530,18 +842,18 @@ void muiSkinDrawFocusBrackets(const MuiRect& rect, float dpScale, unsigned int n
         return;
     }
 
+    const MuiThemePalette& pal = muiSkinPalette();
     float s = std::max(dpScale, 0.5f);
     float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(nowMs) * 0.0055f);
 
-    // Breathing inner highlight rgba(255, 224, 64, ~0.14)
-    Uint8 bgAlpha = static_cast<Uint8>(26 + pulse * 20);
-    muiFillRect(rect, kSkinFocusGold.withAlpha(bgAlpha));
+    Uint8 bgAlpha = static_cast<Uint8>(24 + pulse * 20);
+    muiFillRect(rect, pal.focusBracket.withAlpha(bgAlpha));
 
     float expand = (0.5f + pulse * 1.2f) * s;
     MuiRect box = rect.inset(-expand);
     float arm = std::clamp(std::min(box.w, box.h) * 0.26f, 5.0f * s, 14.0f * s);
     float thickness = std::clamp(2.2f * s, 1.5f, 4.0f);
-    MuiColor bracketColor = kSkinFocusGold.withAlpha(static_cast<Uint8>(215 + pulse * 40));
+    MuiColor bracketColor = pal.focusBracket.withAlpha(static_cast<Uint8>(215 + pulse * 40));
 
     // Top-Left
     muiDrawLine(box.x, box.y + arm, box.x, box.y, thickness, bracketColor);

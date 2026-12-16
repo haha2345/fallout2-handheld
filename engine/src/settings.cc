@@ -491,7 +491,7 @@ void initSettingsRegistry(bool isMapper)
     SETTING(auto_reload_prompt);
     SETTING(visited_dialog_dim);
     SETTING(autosave_ring);
-    SETTING(industrial_skin);
+    SETTING_P(handheld_theme, clamp(0, 2));
     SETTING_P(default_map_zoom_percent, clamp(100, 300));
     SETTING(touch_walk_confirm);
     SETTING(end_turn_confirm);
@@ -523,6 +523,11 @@ void initSettingsRegistry(bool isMapper)
     SETTING_P(loadout_presets, normalizeLoadoutPresets);
     SETTING_P(active_loadout, clamp(0, 2));
     SETTING(lan_save_transfer);
+    SETTING(cheats_enabled);
+    SETTING(cheat_infinite_carry);
+    SETTING(cheat_infinite_ap);
+    SETTING(cheat_god_mode);
+    SETTING(cheat_always_hit);
 #undef SECT
 
     if (isMapper) {

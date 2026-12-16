@@ -9,6 +9,7 @@
 #include "animation_defs.h"
 #include "art.h"
 #include "autosave_ring.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat_ai.h"
 #include "combat_tactics.h"
@@ -3419,6 +3420,8 @@ static int _combat_input()
             _combat_turn_run();
         }
 
+        cheatRestoreDudeApIfEnabled();
+
         bool allowMoveUndoHold = (touchControlsIsEnabled() || touchHudIsEnabled() || gamepadIsActive())
             && combatTacticsCanUndoMove();
         if (gDude->data.critter.combat.ap <= 0 && _combat_free_move <= 0 && !allowMoveUndoHold) {
@@ -3454,6 +3457,9 @@ static int _combat_input()
                 }
             }
         }
+
+        cheatControllerFlushPending();
+        cheatRestoreDudeApIfEnabled();
 
         if (_combat_turn_running == 0 && _combat_end_due_to_load == 0 && _game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE) {
             combatTacticsUpdateInCombat();
@@ -3973,6 +3979,7 @@ int _combat_attack(Object* attacker, Object* defender, HitMode hitMode, HitLocat
     if (attacker == gDude) {
         interfaceRenderActionPoints(attacker->data.critter.combat.ap, _combat_free_move);
         critterSetWhoHitMe(attacker, defender);
+        cheatRestoreDudeApIfEnabled();
     }
 
     // SFALL
@@ -4295,7 +4302,8 @@ static int attackCompute(Attack* attack)
     }
 
     if (roll == Roll::Failure) {
-        if (traitIsSelectedAndActive(TRAIT_JINXED) || perkHasRank(gDude, PERK_JINXED)) {
+        if (!(attack->attacker == gDude && cheatAlwaysHitActive())
+            && (traitIsSelectedAndActive(TRAIT_JINXED) || perkHasRank(gDude, PERK_JINXED))) {
             if (randomBetween(0, 1) == 1) {
                 roll = Roll::CriticalFailure;
             }
@@ -4541,7 +4549,7 @@ static int attackComputeCriticalHit(Attack* attack)
 {
     Object* defender = attack->defender;
     const ProtoId& defenderProtoId = defender;
-    if (defender != nullptr && critterFlagCheck(defenderProtoId, CRITTER_INVULNERABLE)) {
+    if (defender != nullptr && (critterFlagCheck(defenderProtoId, CRITTER_INVULNERABLE) || (defender == gDude && cheatGodModeActive()))) {
         return 2;
     }
 
@@ -4941,6 +4949,13 @@ static int attackDetermineToHit(Object* attacker, int tile, Object* defender, Hi
     }
 
     int toHitUncapped = toHit;
+    if (attacker == gDude
+        && targetIsCritter
+        && cheatAlwaysHitActive()
+        && (defender == nullptr || defender->data.critter.combat.team != gDude->data.critter.combat.team)) {
+        toHit = kCheatAlwaysHitPercent;
+        toHitUncapped = std::max(toHitUncapped, kCheatAlwaysHitPercent);
+    }
     if (toHit > 95) {
         toHit = 95;
     }
@@ -5225,7 +5240,8 @@ void _apply_damage(Attack* attack, bool animated)
 static void _check_for_death(Object* object, int damage, Dam* flags)
 {
     const ProtoId& protoId = object;
-    if (object == nullptr || !critterFlagCheck(protoId, CRITTER_INVULNERABLE)) {
+    if ((object == nullptr || !critterFlagCheck(protoId, CRITTER_INVULNERABLE))
+        && !(object == gDude && cheatGodModeActive())) {
         if (object == nullptr || protoId.objectType() == OBJ_TYPE_CRITTER) {
             if (damage > 0) {
                 if (critterGetHitPoints(object) - damage <= 0) {
@@ -5248,7 +5264,7 @@ static void _set_new_results(Object* critter, Dam flags)
     }
 
     const ProtoId& critterProtoId = critter;
-    if (critterFlagCheck(critterProtoId, CRITTER_INVULNERABLE)) {
+    if (critterFlagCheck(critterProtoId, CRITTER_INVULNERABLE) || (critter == gDude && cheatGodModeActive())) {
         return;
     }
 
@@ -5289,7 +5305,7 @@ static void _damage_object(Object* target, int damage, bool animated, int hitUni
         return;
     }
 
-    if (critterFlagCheck(target, CRITTER_INVULNERABLE)) {
+    if (critterFlagCheck(target, CRITTER_INVULNERABLE) || (target == gDude && cheatGodModeActive())) {
         return;
     }
 

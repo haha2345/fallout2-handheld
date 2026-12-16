@@ -17,6 +17,7 @@
 #include "actions.h"
 #include "animation.h"
 #include "art.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat.h"
 #include "combat_ai.h"
@@ -1935,6 +1936,7 @@ void inventoryOpen()
                     gDude->data.critter.combat.ap -= actionPointsRequired;
                 }
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                cheatRestoreDudeApIfEnabled();
             }
         }
     }
@@ -3560,6 +3562,7 @@ static void inventoryUseItemOnObject(Object* targetObj, Object* item)
                     gDude->data.critter.combat.ap = actionPoints - 2;
                 }
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+                cheatRestoreDudeApIfEnabled();
             }
         }
     } else {

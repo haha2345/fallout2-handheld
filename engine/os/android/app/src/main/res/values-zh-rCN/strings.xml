@@ -69,5 +69,13 @@
     <string name="saves_exported">完成，已导出 %d 个存档。</string>
     <string name="import_removed_from">移除来源：%s</string>
     <string name="import_back_to_game">返回游戏</string>
+    <string name="import_done_title">导入完成</string>
+    <string name="import_done_summary">游戏已安装就绪（已写入 %1$s）。\n存放位置：%2$s</string>
+    <string name="import_done_delete_archive">可安全删包省空间：「%1$s」%2$s已全部解压至游戏目录，现在可以去「下载」或文件管理器中安全删除该压缩包（.zip/.7z/.rar），不影响游玩。</string>
+    <string name="import_done_folder_note">原文件夹「%s」已完整复制到应用目录中，后续运行游戏不再依赖原文件夹。</string>
+    <string name="import_done_folder_fallback">所选文件夹</string>
+    <string name="import_done_keep_app">重要提醒：请勿卸载本应用！解压后的游戏本体与存档均存放在应用目录内，卸载应用会一并清空。</string>
+    <string name="import_done_play">进入游戏</string>
+    <string name="import_done_games_list">游戏列表</string>
     <string name="share_logs_chooser">分享或保存诊断日志</string>
 </resources>

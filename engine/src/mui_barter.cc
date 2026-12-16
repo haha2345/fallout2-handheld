@@ -39,12 +39,13 @@ namespace {
     constexpr int kTextRequest = 119;
     constexpr int kTextBalanceCaps = 1410;
 
-    void drawCritterPortrait(const MuiRect& rect, Object* critter, bool skin, float dpScale)
+    void drawCritterPortrait(const MuiRect& rect, Object* critter, bool retro, float dpScale)
     {
-        if (skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        if (retro) {
             muiSkinDrawCrtPanel(rect, dpScale, false);
         } else {
-            muiFillRoundRect(rect, 4.0f * dpScale, muiRgb(0x0B120D));
+            muiFillRoundRect(rect, 4.0f * dpScale, pal.crtBg);
             muiStrokeRoundRect(rect, 4.0f * dpScale, dpScale, muiTheme().panelBorder);
         }
         if (critter == nullptr) {
@@ -67,6 +68,7 @@ namespace {
         if (rect.w <= 8.0f || rect.h <= 8.0f) {
             return;
         }
+        const MuiThemePalette& pal = muiSkinPalette();
         float cx = rect.centerX();
         float cy = rect.centerY();
         float halfArm = std::min(rect.w * 0.36f, rect.h * 0.85f);
@@ -78,20 +80,20 @@ namespace {
         float ratio = std::clamp(static_cast<float>(request64 - offer64) / maxDiff, -1.0f, 1.0f);
         float tiltY = ratio * std::min(rect.h * 0.24f, 5.0f * dpScale);
 
-        MuiColor beamColor = kSkinAmber;
+        MuiColor beamColor = pal.warningAccent;
         if (!partyBarter) {
             if (offerVal >= requestVal && offerVal > 0) {
-                beamColor = kSkinCrtGreen;
+                beamColor = pal.phosphorPrimary;
             } else if (offerVal < requestVal) {
-                beamColor = kSkinLedRed;
+                beamColor = pal.dangerBorder;
             }
         }
 
         // Central pillar and fulcrum triangle.
         float baseY = rect.bottom() - 2.0f * dpScale;
         float topY = cy - 4.0f * dpScale;
-        muiDrawLine(cx, topY, cx, baseY, std::max(1.5f, 1.8f * dpScale), kSkinSteelLight);
-        muiDrawLine(cx - halfArm * 0.45f, baseY, cx + halfArm * 0.45f, baseY, std::max(1.5f, 1.8f * dpScale), kSkinSteelLight);
+        muiDrawLine(cx, topY, cx, baseY, std::max(1.5f, 1.8f * dpScale), pal.bezelOuter);
+        muiDrawLine(cx - halfArm * 0.45f, baseY, cx + halfArm * 0.45f, baseY, std::max(1.5f, 1.8f * dpScale), pal.bezelOuter);
 
         // Tilting balance beam.
         float leftY = topY - tiltY;
@@ -101,8 +103,8 @@ namespace {
         // Hanging pans.
         float panDrop = std::min(rect.h * 0.36f, 8.0f * dpScale);
         float panHalfW = std::max(4.0f * dpScale, halfArm * 0.28f);
-        muiDrawLine(cx - halfArm, leftY, cx - halfArm, leftY + panDrop, dpScale, kSkinBronze);
-        muiDrawLine(cx + halfArm, rightY, cx + halfArm, rightY + panDrop, dpScale, kSkinBronze);
+        muiDrawLine(cx - halfArm, leftY, cx - halfArm, leftY + panDrop, dpScale, pal.warningAccent);
+        muiDrawLine(cx + halfArm, rightY, cx + halfArm, rightY + panDrop, dpScale, pal.warningAccent);
         muiDrawLine(cx - halfArm - panHalfW, leftY + panDrop, cx - halfArm + panHalfW, leftY + panDrop, std::max(1.5f, 1.8f * dpScale), beamColor);
         muiDrawLine(cx + halfArm - panHalfW, rightY + panDrop, cx + halfArm + panHalfW, rightY + panDrop, std::max(1.5f, 1.8f * dpScale), beamColor);
     }
@@ -146,6 +148,9 @@ namespace {
         float cellSize = 0.0f;
         // Tablet windows: the roomy sizes (`muiIsTallContent`).
         bool tall = false;
+        // Compact 4:3/3:2 2-pane layout (`muiIsCompactContent`).
+        bool compact = false;
+        bool compactTraderTab = false;
         int focusedList = LIST_PLAYER;
         int snapList = -1;
         Object* focusedItem = nullptr;
@@ -169,6 +174,7 @@ namespace {
                 // New barter.
                 playerFilter = MuiItemFilterState();
                 bartererFilter = MuiItemFilterState();
+                compactTraderTab = false;
                 focusedList = LIST_PLAYER;
                 snapList = -1;
                 focusedItem = nullptr;
@@ -295,7 +301,8 @@ namespace {
     void BarterScreen::build(MuiContext& ui)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
 
         BarterView view;
         if (!barterGetView(&view)) {
@@ -303,10 +310,10 @@ namespace {
         }
 
         // Opaque over the map, or a window over it.
-        MuiScreenFrame frame = muiScreenFrame(ui, kBackground);
+        MuiScreenFrame frame = muiScreenFrame(ui, pal.screenBg);
         const MuiRect& content = frame.content;
 
-        if (skin) {
+        if (retro) {
             muiSkinDrawMetalPanel(content.inset(-ui.dp(4.0f)), ui.pixelsPerDp, true, false);
         }
 
@@ -329,6 +336,9 @@ namespace {
         lists[LIST_BARTERER_TABLE] = muiInventoryItems(view.bartererTable, all);
         lists[LIST_BARTERER] = muiInventoryItems(view.barterer, bartererFilter);
 
+        tall = muiIsTallContent(ui);
+        compact = !tall && muiIsCompactContent(ui);
+
         if (ui.interactive()) {
             int dir = 0;
             if (muiFocusPollUiButton(MuiFocusAction::LB)) {
@@ -342,6 +352,13 @@ namespace {
                     if (!lists[candidate].empty()) {
                         snapList = candidate;
                         focusedList = candidate;
+                        if (compact) {
+                            if (candidate == LIST_BARTERER) {
+                                compactTraderTab = true;
+                            } else if (candidate == LIST_PLAYER) {
+                                compactTraderTab = false;
+                            }
+                        }
                         muiSkinPlayButtonSound(false);
                         break;
                     }
@@ -349,7 +366,10 @@ namespace {
             }
 
             if (muiFocusPollUiButton(MuiFocusAction::Y)) {
-                MuiItemFilterState& f = (focusedList == LIST_PLAYER || focusedList == LIST_PLAYER_TABLE) ? playerFilter : bartererFilter;
+                bool playerCtx = compact
+                    ? !compactTraderTab
+                    : (focusedList == LIST_PLAYER || focusedList == LIST_PLAYER_TABLE);
+                MuiItemFilterState& f = playerCtx ? playerFilter : bartererFilter;
                 int nextFilter = (static_cast<int>(f.filter) + 1) % static_cast<int>(MuiItemFilter::Count);
                 f.filter = static_cast<MuiItemFilter>(nextFilter);
                 f.gunsOnly = false;
@@ -358,8 +378,224 @@ namespace {
         }
 
         focusedItem = nullptr;
+        for (int i = 0; i < LIST_COUNT; i++) {
+            listRects[i] = MuiRect();
+        }
 
-        tall = muiIsTallContent(ui);
+        float touchH = muiMinTouchPx(ui, 36.0f);
+        float minTextPx = muiMinCjkTextPx(ui, 10.5f);
+
+        auto drawCompactFilter = [&](const std::string& filterId, const MuiRect& r, MuiItemFilterState* state) {
+            if (r.w >= ui.dp(250.0f)) {
+                muiItemFilterRow(ui, filterId, r, state);
+                return;
+            }
+            static const char* const kFilterNames[] = { "All", "Weapons", "Weapons+Ammo", "Armor", "Meds", "Ammo", "Misc" };
+            int count = static_cast<int>(MuiItemFilter::Count);
+            int cur = std::clamp(static_cast<int>(state->filter), 0, count - 1);
+            float stepW = std::min(touchH, r.w * 0.24f);
+            float gap = ui.dp(4.0f);
+            MuiRect prevRect = { r.x, r.y, stepW, r.h };
+            MuiRect nextRect = { r.right() - stepW, r.y, stepW, r.h };
+            MuiRect midRect = { prevRect.right() + gap, r.y, std::max(ui.dp(32.0f), nextRect.x - prevRect.right() - gap * 2.0f), r.h };
+            if (ui.button(filterId + ".prev", prevRect, U"<", MuiButtonStyle::Normal)) {
+                cur = (cur - 1 + count) % count;
+                state->filter = static_cast<MuiItemFilter>(cur);
+                state->gunsOnly = false;
+                muiSkinPlayButtonSound(false);
+            }
+            if (ui.button(filterId + ".mid", midRect, muiDecodeUtf8(kFilterNames[cur]), MuiButtonStyle::AccentBorder)) {
+                cur = (cur + 1) % count;
+                state->filter = static_cast<MuiItemFilter>(cur);
+                state->gunsOnly = false;
+                muiSkinPlayButtonSound(false);
+            }
+            if (ui.button(filterId + ".next", nextRect, U">", MuiButtonStyle::Normal)) {
+                cur = (cur + 1) % count;
+                state->filter = static_cast<MuiItemFilter>(cur);
+                state->gunsOnly = false;
+                muiSkinPlayButtonSound(false);
+            }
+        };
+
+        if (compact) {
+            // Compact 4:3/3:2 2-pane layout: 56% Left [Bag | Trader] | 44% Right [Offer/Request + Actions].
+            float gap = ui.dp(5.0f);
+            float colGap = ui.dp(8.0f);
+            float leftW = std::floor((content.w - colGap) * 0.56f);
+            float rightW = content.right() - (content.x + leftW + colGap);
+            MuiRect leftCol = { content.x, content.y, leftW, content.h };
+            MuiRect rightCol = { leftCol.right() + colGap, content.y, rightW, content.h };
+
+            float inspectorH = ui.dp(24.0f);
+            float bottomH = ui.dp(76.0f);
+            float buttonY = content.bottom() - bottomH;
+            float inspectorY = buttonY - gap - inspectorH;
+
+            // Left Pane Header: [Bag (1687) | Trader (1688)]
+            float tabGap = ui.dp(4.0f);
+            float tabW = (leftCol.w - tabGap) * 0.5f;
+            MuiRect bagTab = { leftCol.x, leftCol.y, tabW, touchH };
+            MuiRect traderTab = { bagTab.right() + tabGap, leftCol.y, leftCol.right() - (bagTab.right() + tabGap), touchH };
+            if (ui.button("barter.compact.bag", bagTab, muiDecodeGameText(muiText(1687, "Bag")), !compactTraderTab ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                compactTraderTab = false;
+            }
+            if (ui.button("barter.compact.trader", traderTab, muiDecodeGameText(muiText(1688, "Trader")), compactTraderTab ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                muiSkinPlayButtonSound(false);
+                compactTraderTab = true;
+            }
+
+            float leftY = bagTab.bottom() + gap;
+            if (!compactTraderTab && view.party.size() > 1) {
+                float partyH = ui.dp(30.0f);
+                buildPartyTabs(ui, view, { leftCol.x, leftY, leftCol.w, partyH });
+                leftY += partyH + gap;
+            } else {
+                partyTabRects.clear();
+                float headerH = ui.dp(28.0f);
+                drawCritterPortrait({ leftCol.x, leftY, headerH, headerH }, compactTraderTab ? view.barterer : view.dude, retro, ui.pixelsPerDp);
+                std::u32string whoName = muiDecodeGameText(objectGetName(compactTraderTab ? view.barterer : view.dude));
+                if (!view.partyMemberBarter) {
+                    whoName += U"  $" + number(itemGetTotalCaps(compactTraderTab ? view.barterer : view.dude));
+                }
+                MuiRect nameR = { leftCol.x + headerH + ui.dp(6.0f), leftY, leftCol.w - headerH - ui.dp(6.0f), headerH };
+                muiDrawTextAligned(whoName, nameR, muiFitTextSize(whoName, nameR.w, ui.dp(13.0f), minTextPx), retro ? pal.warningAccent : theme.accent, MuiAlign::Start, MuiAlign::Center);
+                leftY += headerH + gap;
+            }
+
+            drawCompactFilter(compactTraderTab ? "barter.filter.barterer" : "barter.filter.player", { leftCol.x, leftY, leftCol.w, touchH }, compactTraderTab ? &bartererFilter : &playerFilter);
+            leftY += touchH + gap;
+
+            int activeList = compactTraderTab ? LIST_BARTERER : LIST_PLAYER;
+            float leftListH = std::max(ui.dp(48.0f), inspectorY - gap - leftY);
+            int leftCols = std::max(2, static_cast<int>(std::lround((leftCol.w - ui.dp(4.0f)) / ui.dp(62.0f))));
+            cellSize = (leftCol.w - ui.dp(4.0f) * (leftCols + 1)) / leftCols;
+            buildList(ui, view, activeList, leftCols, { leftCol.x, leftY, leftCol.w, leftListH }, snapList != -1 && snapList != activeList);
+
+            // Right Pane Header: Offer vs Request LED + Balance scale.
+            float ledH = ui.dp(38.0f);
+            MuiRect ledHeaderRect = { rightCol.x, rightCol.y, rightCol.w, ledH };
+            if (retro) {
+                muiSkinDrawMetalPanel(ledHeaderRect, ui.pixelsPerDp, false, false);
+            }
+            float ledPad = ui.dp(4.0f);
+            float ledTitleH = ui.dp(10.0f);
+            float scaleW = std::min(ui.dp(26.0f), ledHeaderRect.w * 0.22f);
+            float halfLedW = std::max(ui.dp(30.0f), (ledHeaderRect.w - scaleW - ledPad * 4.0f) * 0.5f);
+            MuiRect offerLedBox = { ledHeaderRect.x + ledPad, ledHeaderRect.y + ledTitleH + ui.dp(2.0f), halfLedW, std::max(ledHeaderRect.h - ledTitleH - ui.dp(4.0f), ui.dp(14.0f)) };
+            MuiRect scaleRect = { offerLedBox.right() + ledPad, ledHeaderRect.y + ui.dp(3.0f), scaleW, ledHeaderRect.h - ui.dp(6.0f) };
+            MuiRect reqLedBox = { scaleRect.right() + ledPad, offerLedBox.y, rightCol.right() - ledPad - (scaleRect.right() + ledPad), offerLedBox.h };
+            std::u32string offerTitle = muiDecodeGameText(text(kTextYourOffer, "OFFER"));
+            std::u32string requestTitle = muiDecodeGameText(text(kTextRequest, "REQUEST"));
+            muiDrawTextAligned(offerTitle, { offerLedBox.x, ledHeaderRect.y + ui.dp(1.0f), offerLedBox.w, ledTitleH }, ui.dp(9.0f), retro ? pal.warningAccent : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(requestTitle, { reqLedBox.x, ledHeaderRect.y + ui.dp(1.0f), reqLedBox.w, ledTitleH }, ui.dp(9.0f), retro ? pal.warningAccent : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+            bool offerShort = !view.partyMemberBarter && view.offerValue < view.requestValue;
+            muiSkinDrawLedNumber(offerLedBox, ui.pixelsPerDp, std::to_string(view.offerValue), offerShort);
+            muiSkinDrawLedNumber(reqLedBox, ui.pixelsPerDp, std::to_string(view.requestValue), false);
+            drawBalanceScale(scaleRect, ui.pixelsPerDp, view.offerValue, view.requestValue, view.partyMemberBarter);
+
+            // Right Pane Stacked Tables: Offer (top) & Request (bottom).
+            float tablesTop = ledHeaderRect.bottom() + gap;
+            float tablesAvail = std::max(ui.dp(60.0f), inspectorY - gap - tablesTop);
+            float tableH = (tablesAvail - gap) * 0.5f;
+            cellSize = (rightCol.w - ui.dp(4.0f) * 3.0f) / 2.0f;
+            buildList(ui, view, LIST_PLAYER_TABLE, 2, { rightCol.x, tablesTop, rightCol.w, tableH }, snapList != -1 && snapList != LIST_PLAYER_TABLE);
+            buildList(ui, view, LIST_BARTERER_TABLE, 2, { rightCol.x, tablesTop + tableH + gap, rightCol.w, tablesAvail - tableH - gap }, snapList != -1 && snapList != LIST_BARTERER_TABLE);
+            snapList = -1;
+
+            buildInspectorStrip(ui, view, { content.x, inspectorY, content.w, inspectorH });
+
+            int dragPayload = 0;
+            if (ui.interactive() && !ui.dragging(&dragPayload) && muiFocusPollUiButton(MuiFocusAction::X) && focusedItem != nullptr) {
+                handleQuickMove(view, focusedList, focusedItem);
+            }
+
+            // Bottom Left: Player + Trader carry/caps info.
+            float infoSize = std::max(ui.dp(12.0f), minTextPx);
+            int weight = objectGetInventoryWeight(view.dude);
+            int carry = critterGetStat(view.dude, STAT_CARRY_WEIGHT);
+            std::u32string playerInfo = number(weight) + U"/" + number(carry) + U"  $" + number(itemGetTotalCaps(view.dude));
+            bool over = false;
+            std::u32string bartererInfo = muiCarriedText(view.barterer, &over);
+            drawWeight(ui, playerInfo, { leftCol.x, buttonY, leftCol.w, bottomH * 0.5f }, infoSize, weight > carry ? kMuiOverLimit : (retro ? pal.phosphorPrimary : theme.textDim), MuiAlign::Start);
+            drawWeight(ui, bartererInfo, { leftCol.x, buttonY + bottomH * 0.5f, leftCol.w, bottomH * 0.5f }, infoSize, over ? kMuiOverLimit : (retro ? pal.phosphorPrimary : theme.textDim), MuiAlign::Start);
+
+            // Bottom Right: [Offer Junk | Balance] + [OFFER] (>= 36dp each).
+            MuiRect centerBottom = { rightCol.x, buttonY, rightCol.w, bottomH };
+            std::u32string offerLabel = muiDecodeGameText(muiText(1623, text(kTextOffer, "OFFER")));
+            if (!view.partyMemberBarter) {
+                bool showJunkBtn = settings.handheld.item_lock_junk;
+                float topRowH = touchH;
+                float offerRowH = touchH;
+                float btnGap = ui.dp(4.0f);
+                if (showJunkBtn) {
+                    float junkW = (centerBottom.w - btnGap) * 0.5f;
+                    MuiRect junkRect = { centerBottom.x, centerBottom.y, junkW, topRowH };
+                    MuiRect balRect = { junkRect.right() + btnGap, centerBottom.y, centerBottom.right() - (junkRect.right() + btnGap), topRowH };
+                    if (ui.button("barter.offer_junk", junkRect, muiDecodeGameText(muiText(1588, "Offer Junk")), MuiButtonStyle::Normal)) {
+                        barterQueueAction({ BarterActionType::MoveAllJunk, true, nullptr, -1 });
+                    }
+                    std::u32string balLabel = muiDecodeGameText(muiText(1622, "Balance"));
+                    if (gamepadIsActive()) {
+                        balLabel = gamepadHintLabel(GamepadHintButton::Select) + U" " + balLabel;
+                    }
+                    bool balTapped = ui.button("barter.balance_caps", balRect, balLabel, MuiButtonStyle::Normal);
+                    if (balTapped || (ui.interactive() && muiFocusPollUiButton(MuiFocusAction::Select))) {
+                        barterQueueAction({ BarterActionType::AutoBalanceCaps, false, nullptr, -1 });
+                    }
+                } else {
+                    MuiRect balRect = { centerBottom.x, centerBottom.y, centerBottom.w, topRowH };
+                    std::u32string balLabel = muiDecodeGameText(muiText(1622, "Balance"));
+                    if (gamepadIsActive()) {
+                        balLabel = gamepadHintLabel(GamepadHintButton::Select) + U" " + balLabel;
+                    }
+                    bool balTapped = ui.button("barter.balance_caps", balRect, balLabel, MuiButtonStyle::Normal);
+                    if (balTapped || (ui.interactive() && muiFocusPollUiButton(MuiFocusAction::Select))) {
+                        barterQueueAction({ BarterActionType::AutoBalanceCaps, false, nullptr, -1 });
+                    }
+                }
+                MuiRect offerRect = { centerBottom.x, centerBottom.bottom() - offerRowH, centerBottom.w, offerRowH };
+                bool offerPressed = false;
+                bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
+                bool offerFocused = ui.isFocused("barter.offer.button");
+                if (retro) {
+                    muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(13.5f), offerPressed, true, offerFocused);
+                } else {
+                    muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
+                    muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? pal.focusBracket : theme.accent);
+                    float offerFont = muiFitTextSize(offerLabel, std::max(0.0f, offerRect.w - ui.dp(8.0f)), ui.dp(14.0f), minTextPx);
+                    muiDrawTextAligned(offerLabel, offerRect, offerFont, theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
+                }
+                if (offerTapped) {
+                    muiSkinPlayButtonSound(true);
+                    barterRequest(BarterRequest::Offer);
+                }
+            } else {
+                float offerRowH = muiMinTouchPx(ui, 38.0f);
+                MuiRect offerRect = { centerBottom.x, centerBottom.centerY() - offerRowH * 0.5f, centerBottom.w, offerRowH };
+                bool offerPressed = false;
+                bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
+                bool offerFocused = ui.isFocused("barter.offer.button");
+                if (retro) {
+                    muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(13.5f), offerPressed, true, offerFocused);
+                } else {
+                    muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
+                    muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? pal.focusBracket : theme.accent);
+                    float offerFont = muiFitTextSize(offerLabel, std::max(0.0f, offerRect.w - ui.dp(8.0f)), ui.dp(14.0f), minTextPx);
+                    muiDrawTextAligned(offerLabel, offerRect, offerFont, theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
+                }
+                if (offerTapped) {
+                    muiSkinPlayButtonSound(true);
+                    barterRequest(BarterRequest::Offer);
+                }
+            }
+
+            handleDrop(ui, view);
+            drawDragged(ui, view);
+            return;
+        }
+
         float cellGap = ui.dp(tall ? 5.0f : 4.0f);
         float groupGap = ui.dp(tall ? 10.0f : 8.0f);
         auto cellFor = [&](int sideColumns) {
@@ -385,7 +621,7 @@ namespace {
         float filterHeight = ui.dp(tall ? 38.0f : 28.0f);
         float gap = ui.dp(tall ? 7.0f : 5.0f);
         float inspectorHeight = ui.dp(22.0f);
-        float bottomHeight = ui.dp(tall ? 60.0f : 56.0f);
+        float bottomHeight = ui.dp(tall ? 60.0f : 76.0f);
         float headerY = content.y;
         float filterY = headerY + rowHeight + gap;
         float listY = filterY + filterHeight + gap;
@@ -395,7 +631,7 @@ namespace {
 
         // Top Left: Player portrait + party tabs / name.
         float portraitSize = rowHeight;
-        drawCritterPortrait({ playerX, headerY, portraitSize, portraitSize }, view.dude, skin, ui.pixelsPerDp);
+        drawCritterPortrait({ playerX, headerY, portraitSize, portraitSize }, view.dude, retro, ui.pixelsPerDp);
         buildPartyTabs(ui, view, { playerX + portraitSize + ui.dp(5.0f), headerY, sideWidth - portraitSize - ui.dp(5.0f), rowHeight });
 
         // Top Right: Barterer name + caps + portrait.
@@ -404,12 +640,12 @@ namespace {
         if (!view.partyMemberBarter) {
             bartererName += U"  $" + number(itemGetTotalCaps(view.barterer));
         }
-        drawCritterPortrait({ bartererX + sideWidth - portraitSize, headerY, portraitSize, portraitSize }, view.barterer, skin, ui.pixelsPerDp);
-        muiDrawTextAligned(bartererName, { bartererX, headerY, sideWidth - portraitSize - ui.dp(5.0f), rowHeight }, muiFitTextSize(bartererName, sideWidth - portraitSize - ui.dp(6.0f), nameSize, ui.dp(10.0f)), skin ? kSkinAmber : theme.accent, MuiAlign::End, MuiAlign::Center);
+        drawCritterPortrait({ bartererX + sideWidth - portraitSize, headerY, portraitSize, portraitSize }, view.barterer, retro, ui.pixelsPerDp);
+        muiDrawTextAligned(bartererName, { bartererX, headerY, sideWidth - portraitSize - ui.dp(5.0f), rowHeight }, muiFitTextSize(bartererName, sideWidth - portraitSize - ui.dp(6.0f), nameSize, ui.dp(10.0f)), retro ? pal.warningAccent : theme.accent, MuiAlign::End, MuiAlign::Center);
 
         // Top Center: 7-segment LED total price comparison bar above Offer & Request tables.
         MuiRect ledHeaderRect = { offerX, headerY, requestX + unit - offerX, rowHeight };
-        if (skin) {
+        if (retro) {
             muiSkinDrawMetalPanel(ledHeaderRect, ui.pixelsPerDp, false, false);
         }
         float ledPad = ui.dp(4.0f);
@@ -419,8 +655,8 @@ namespace {
         MuiRect reqLedBox = { offerLedBox.right() + ledPad, offerLedBox.y, halfLedW, offerLedBox.h };
         std::u32string offerTitle = muiDecodeGameText(text(kTextYourOffer, "OFFER"));
         std::u32string requestTitle = muiDecodeGameText(text(kTextRequest, "REQUEST"));
-        muiDrawTextAligned(offerTitle, { offerLedBox.x, ledHeaderRect.y + ui.dp(1.0f), offerLedBox.w, ledTitleH }, ui.dp(9.0f), skin ? kSkinAmber : theme.textDim, MuiAlign::Center, MuiAlign::Center);
-        muiDrawTextAligned(requestTitle, { reqLedBox.x, ledHeaderRect.y + ui.dp(1.0f), reqLedBox.w, ledTitleH }, ui.dp(9.0f), skin ? kSkinAmber : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+        muiDrawTextAligned(offerTitle, { offerLedBox.x, ledHeaderRect.y + ui.dp(1.0f), offerLedBox.w, ledTitleH }, ui.dp(9.0f), retro ? pal.warningAccent : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+        muiDrawTextAligned(requestTitle, { reqLedBox.x, ledHeaderRect.y + ui.dp(1.0f), reqLedBox.w, ledTitleH }, ui.dp(9.0f), retro ? pal.warningAccent : theme.textDim, MuiAlign::Center, MuiAlign::Center);
         bool offerShort = !view.partyMemberBarter && view.offerValue < view.requestValue;
         muiSkinDrawLedNumber(offerLedBox, ui.pixelsPerDp, std::to_string(view.offerValue), offerShort);
         muiSkinDrawLedNumber(reqLedBox, ui.pixelsPerDp, std::to_string(view.requestValue), false);
@@ -431,7 +667,7 @@ namespace {
 
         // Table balance indicator / scale icon in center filter row.
         MuiRect midFilterRect = { offerX, filterY, requestX + unit - offerX, filterHeight };
-        if (skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(midFilterRect, ui.pixelsPerDp, false);
         }
         MuiRect midInner = midFilterRect.inset(ui.dp(4.0f), ui.dp(2.0f));
@@ -440,14 +676,14 @@ namespace {
         drawBalanceScale(scaleRect, ui.pixelsPerDp, view.offerValue, view.requestValue, view.partyMemberBarter);
 
         std::u32string diffStr;
-        MuiColor diffColor = kSkinCrtGreen;
+        MuiColor diffColor = pal.phosphorPrimary;
         if (view.partyMemberBarter) {
             diffStr = number(view.offerValue) + U" lb / " + number(view.requestValue) + U" lb";
         } else {
             int64_t delta = static_cast<int64_t>(view.offerValue) - static_cast<int64_t>(view.requestValue);
             int64_t absDelta = delta < 0 ? -delta : delta;
             diffStr = (delta >= 0 ? U"+$" : U"-$") + number(absDelta);
-            diffColor = delta >= 0 ? kSkinCrtGreenBright : kSkinLedRed;
+            diffColor = delta >= 0 ? pal.phosphorBright : pal.dangerBorder;
         }
         MuiRect diffTextRect = { scaleRect.right() + ui.dp(4.0f), midInner.y, std::max(0.0f, midInner.right() - (scaleRect.right() + ui.dp(4.0f))), midInner.h };
         float diffFont = muiFitTextSize(diffStr, diffTextRect.w, ui.dp(tall ? 14.0f : 12.0f), ui.dp(8.5f));
@@ -475,7 +711,7 @@ namespace {
         if (playerFilter.filter != MuiItemFilter::All) {
             playerInfo += U"  (" + number(muiItemsWeight(lists[LIST_PLAYER])) + U")";
         }
-        drawWeight(ui, playerInfo, { playerX, buttonY, sideWidth, bottomHeight }, infoSize, weight > carry ? kMuiOverLimit : (skin ? kSkinCrtGreen : theme.textDim), MuiAlign::Start);
+        drawWeight(ui, playerInfo, { playerX, buttonY, sideWidth, bottomHeight }, infoSize, weight > carry ? kMuiOverLimit : (retro ? pal.phosphorPrimary : theme.textDim), MuiAlign::Start);
 
         // Bottom Right: Barterer weight / carry.
         bool over = false;
@@ -483,18 +719,18 @@ namespace {
         if (bartererFilter.filter != MuiItemFilter::All) {
             bartererInfo += U"  (" + number(muiItemsWeight(lists[LIST_BARTERER])) + U")";
         }
-        drawWeight(ui, bartererInfo, { bartererX, buttonY, sideWidth, bottomHeight }, infoSize, over ? kMuiOverLimit : (skin ? kSkinCrtGreen : theme.textDim), MuiAlign::End);
+        drawWeight(ui, bartererInfo, { bartererX, buttonY, sideWidth, bottomHeight }, infoSize, over ? kMuiOverLimit : (retro ? pal.phosphorPrimary : theme.textDim), MuiAlign::End);
 
         // Bottom Center: 2 rows over full center width (~140-156 dp).
-        // Top row (24 dp): [Offer Junk (1588)] + [Balance (1622)]
-        // Bottom row (28 dp): full-width red primary [OFFER (1623)]
+        // Top row (36 dp): [Offer Junk (1588)] + [Balance (1622)]
+        // Bottom row (36 dp): full-width red primary [OFFER (1623)]
         MuiRect centerBottom = { offerX, buttonY, requestX + unit - offerX, bottomHeight };
         std::u32string offerLabel = muiDecodeGameText(muiText(1623, text(kTextOffer, "OFFER")));
 
         if (!view.partyMemberBarter) {
             bool showJunkBtn = settings.handheld.item_lock_junk;
-            float topRowH = ui.dp(tall ? 26.0f : 24.0f);
-            float offerRowH = ui.dp(tall ? 30.0f : 28.0f);
+            float topRowH = ui.dp(tall ? 26.0f : 36.0f);
+            float offerRowH = ui.dp(tall ? 30.0f : 36.0f);
             float btnGap = ui.dp(4.0f);
 
             if (showJunkBtn) {
@@ -543,11 +779,11 @@ namespace {
             bool offerPressed = false;
             bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
             bool offerFocused = ui.isFocused("barter.offer.button");
-            if (skin) {
+            if (retro) {
                 muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.5f), offerPressed, true, offerFocused);
             } else {
                 muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
-                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? kSkinFocusGold : theme.accent);
+                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? pal.focusBracket : theme.accent);
                 float offerFont = muiFitTextSize(offerLabel, std::max(0.0f, offerRect.w - ui.dp(8.0f)), ui.dp(14.0f), ui.dp(9.0f));
                 muiDrawTextAligned(offerLabel, offerRect, offerFont, theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
             }
@@ -556,16 +792,16 @@ namespace {
                 barterRequest(BarterRequest::Offer);
             }
         } else {
-            float offerRowH = ui.dp(tall ? 34.0f : 32.0f);
+            float offerRowH = ui.dp(tall ? 34.0f : 36.0f);
             MuiRect offerRect = { centerBottom.x, centerBottom.centerY() - offerRowH * 0.5f, centerBottom.w, offerRowH };
             bool offerPressed = false;
             bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
             bool offerFocused = ui.isFocused("barter.offer.button");
-            if (skin) {
+            if (retro) {
                 muiSkinDrawRedButton(offerRect, ui.pixelsPerDp, offerLabel, ui.dp(tall ? 15.0f : 13.5f), offerPressed, true, offerFocused);
             } else {
                 muiFillRoundRect(offerRect, ui.dp(theme.radius), offerPressed ? theme.buttonPressed : theme.buttonPrimary);
-                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? kSkinFocusGold : theme.accent);
+                muiStrokeRoundRect(offerRect, ui.dp(theme.radius), ui.dp(theme.borderWidth), offerFocused ? pal.focusBracket : theme.accent);
                 muiDrawTextAligned(offerLabel, offerRect, ui.dp(14.0f), theme.buttonPrimaryText, MuiAlign::Center, MuiAlign::Center);
             }
             if (offerTapped) {
@@ -581,20 +817,22 @@ namespace {
     void BarterScreen::buildInspectorStrip(MuiContext& ui, const BarterView& view, const MuiRect& rect)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
-        if (skin) {
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
+        if (retro) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
         } else {
-            muiFillRoundRect(rect, ui.dp(4.0f), muiRgb(0x0B120D));
+            muiFillRoundRect(rect, ui.dp(4.0f), pal.crtBg);
             muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(1.0f), theme.panelBorder);
         }
 
         MuiRect inner = rect.inset(ui.dp(8.0f), ui.dp(1.0f));
+        float minTextPx = muiMinCjkTextPx(ui, 10.5f);
         if (focusedItem == nullptr) {
             std::u32string hint = muiDecodeGameText(muiText(1629, "Select an item to inspect"));
-            float font = muiFitTextSize(hint, inner.w, ui.dp(tall ? 12.5f : 11.0f), ui.dp(8.5f));
+            float font = muiFitTextSize(hint, inner.w, ui.dp(tall ? 12.5f : 11.0f), compact ? minTextPx : ui.dp(8.5f));
             muiPushClip(inner);
-            muiDrawTextAligned(hint, inner, font, skin ? kSkinCrtGreenDim : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(hint, inner, font, retro ? pal.phosphorDim : theme.textDim, MuiAlign::Center, MuiAlign::Center);
             muiPopClip();
             return;
         }
@@ -649,9 +887,9 @@ namespace {
             }
         }
 
-        float font = muiFitTextSize(line, inner.w, ui.dp(tall ? 13.0f : 11.5f), ui.dp(8.5f));
+        float font = muiFitTextSize(line, inner.w, ui.dp(tall ? 13.0f : 11.5f), compact ? minTextPx : ui.dp(8.5f));
         muiPushClip(inner);
-        muiDrawTextAligned(line, inner, font, skin ? kSkinCrtGreenBright : theme.accent, MuiAlign::Start, MuiAlign::Center);
+        muiDrawTextAligned(line, inner, font, retro ? pal.phosphorBright : theme.accent, MuiAlign::Start, MuiAlign::Center);
         muiPopClip();
     }
 
@@ -709,7 +947,8 @@ namespace {
     void BarterScreen::buildList(MuiContext& ui, const BarterView& view, int list, int columns, const MuiRect& rect, bool suppressFocus)
     {
         const MuiTheme& theme = muiTheme();
-        bool skin = settings.handheld.industrial_skin;
+        const MuiThemePalette& pal = muiSkinPalette();
+        bool retro = muiSkinIsRetroTheme();
         listRects[list] = rect;
         bool playerSide = list == LIST_PLAYER || list == LIST_PLAYER_TABLE;
 
@@ -722,20 +961,20 @@ namespace {
             || (list == LIST_BARTERER_TABLE && dragList == LIST_BARTERER)
             || (list == LIST_BARTERER && dragList == LIST_BARTERER_TABLE);
 
-        if (skin) {
+        if (retro) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
             if (target) {
-                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), kSkinFocusGold);
+                muiStrokeRoundRect(rect, ui.dp(4.0f), ui.dp(2.0f), pal.focusBracket);
             }
         } else {
-            muiFillRoundRect(rect, ui.dp(6.0f), muiRgb(0x0B120D));
+            muiFillRoundRect(rect, ui.dp(6.0f), pal.crtBg);
             muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(target ? 2.0f : 1.0f), target ? theme.accent : theme.panelBorder);
         }
 
         float gap = ui.dp(4.0f);
         MuiRect area = rect.inset(gap);
-        float cell = cellSize;
-        float cellHeight = cellSize;
+        float cell = compact ? (area.w - gap * (columns - 1)) / columns : cellSize;
+        float cellHeight = cell;
         const std::vector<MuiListItem>& items = lists[list];
         int rows = (static_cast<int>(items.size()) + columns - 1) / columns;
         float contentHeight = rows * (cellHeight + gap);
@@ -802,9 +1041,9 @@ namespace {
                     float fSz = ui.dp(9.0f);
                     float bw = std::max(ui.dp(17.0f), muiTextWidth(bLbl, fSz) + ui.dp(5.0f));
                     MuiRect badge = { cellRect.x + ui.dp(2.5f), cellRect.y + ui.dp(2.5f), bw, ui.dp(13.0f) };
-                    muiFillRoundRect(badge, ui.dp(3.0f), locked ? muiRgb(0x3D2B07, 232) : muiRgb(0x16291A, 228));
-                    muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), locked ? kSkinFocusGold : kSkinCrtGreenDim);
-                    muiDrawTextAligned(bLbl, badge, fSz, locked ? kSkinAmber : kSkinCrtGreenBright, MuiAlign::Center, MuiAlign::Center);
+                    muiFillRoundRect(badge, ui.dp(3.0f), locked ? pal.crtBg.withAlpha(232) : pal.crtShadow.withAlpha(228));
+                    muiStrokeRoundRect(badge, ui.dp(3.0f), ui.dp(1.0f), locked ? pal.focusBracket : pal.phosphorDim);
+                    muiDrawTextAligned(bLbl, badge, fSz, locked ? pal.warningAccent : pal.phosphorBright, MuiAlign::Center, MuiAlign::Center);
                 }
             }
 

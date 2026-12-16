@@ -217,6 +217,23 @@ static void gameConfigRecordCommandLineOverride(const char* section, const char*
     commandLineOverrides.push_back(std::move(override));
 }
 
+// Migrates legacy `[handheld] industrial_skin=0|1` into `handheld_theme=0|1`
+// before `settingsWriteToConfig(true)` populates the default `handheld_theme=1`.
+static void gameConfigMigrateLegacyHandheldKeys(Config* config)
+{
+    if (config == nullptr) {
+        return;
+    }
+    char* existingTheme = nullptr;
+    if (configGetString(config, "handheld", "handheld_theme", &existingTheme)) {
+        return;
+    }
+    bool legacyIndustrial = true;
+    if (configGetBool(config, "handheld", "industrial_skin", &legacyIndustrial)) {
+        configSetInt(config, "handheld", "handheld_theme", legacyIndustrial ? 1 : 0);
+    }
+}
+
 // Inits main game config.
 //
 // [isMapper] is a flag indicating whether we're initing config for a main
@@ -318,6 +335,11 @@ bool gameConfigInit(bool isMapper, int argc, char** argv)
     // Add key-values from command line, which overrides both defaults and
     // whatever was loaded from `fallout2.cfg`.
     configParseCommandLineArguments(&gGameConfig, argc, argv, gameConfigRecordCommandLineOverride);
+
+    // Migrate legacy `[handheld] industrial_skin` before defaults are written.
+    if (!isMapper) {
+        gameConfigMigrateLegacyHandheldKeys(&gGameConfig);
+    }
 
     // Writes default values to config, skipping keys that were already loaded.
     settingsWriteToConfig(true);

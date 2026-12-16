@@ -4,6 +4,50 @@
 
 ---
 
+## v1.3.0 (2026-12-15)
+
+本版本围绕 **复古 Pip-Boy 2000 CRT 视觉主题、4:3 / 3:2 紧凑小屏掌机适配、存档直接覆盖二次确认、控制中心内置金手指系统** 以及 **2–4 GiB Zip64 导包修复与导入完成引导** 五大核心方向完成系统级升级，并在本地 **Android 15（`zh-Hans-CN`，高 DPI `1080×2400 @ 420dpi` / `1440×960 @ 400dpi` / `960×720 @ 320dpi` / `640×480 @ 240dpi`）模拟器全链路实测** 与 **WSL2 `ASan+UBSan` 全量自动化回归** 中全部跑通验收。
+
+### 核心更新与修复
+
+1. **Pip-Boy 2000 复古磷光绿 CRT 主题与三主题实时切换（`mui_skin.{h,cc}` / `mui_draw.{h,cc}` / `mui.cc` / `mui_radial.cc` / `settings.{h,cc}` / `game_config.cc`）**
+   - 控制中心新增三档 **界面视觉主题**（`现代简绿 Classic` / `1998 工业风 Industrial` / `Pip-Boy 复古绿 Pip-Boy CRT`），实时切换全部菜单、HUD 与双轮盘外观；`game_config.cc` 自动将旧配置 `[handheld] industrial_skin=0|1` 迁移至 `handheld_theme=0|1`（全仓移除 `settings.handheld.industrial_skin` 旧引用）。
+   - 新增 `MuiThemePalette` 统一语义色板、`muiSkinDrawSurfacePanel()` 与单批 `SDL_RenderGeometry` 扫描线绘制 `muiDrawScanlines()`；`mui_radial.cc` 在 Pip-Boy 模式下渲染 `#041006` 声纳雷达同心环、`#28F05A` 发光扇区与 `#FFB642` 焦点准星。
+
+2. **4:3 / 3:2 紧凑掌机布局、Android 动态密度保底与三档 UI 缩放预设（`MainActivity.java` / `hud_layout.cc` / `mui_screen_plan.{h,cc}` / `mui_inventory.cc` / `mui_barter.cc` / `mui_character.cc` / `mui_game_dialog.cc` / `mui_options.cc` / `touch_hud.cc` / `exploration_ux.cc`）**
+   - **Android 实时 `DisplayMetrics` 密度与 `320 dp` 短边保底**：`MainActivity.java` 在 `onCreate` / `onConfigurationChanged` 缓存 `DisplayMetrics.density` 并经 JNI 暴露给 `hudGetScreenDensity()`，同时按渲染短边像素钳制 `density <= shortPx / 320.0f` 且强化物理像素保底约束 `muiMinTouchPx` / `muiMinCjkTextPx`（>= `36 dp` 触控热区、>= `10.5 dp` CJK 字高），确保高 DPI 手机与 `640×480 @ 240dpi` 小屏文字与按键均不缩水失真；控制中心「5.5 寸显示与字体」保留 **三档 `UI Scale Preset`**（`紧凑 85%` / `标准 100%` / `大号 115%`）。
+   - **背包与交易 2 栏重构**：4:3/3:2 紧凑模式下，背包折叠为左侧大格列表 + 右侧 `[装备 | 详情]` 切换区（含 `MuiIcon::Rotate` 矢量旋转按钮、过滤栏窄屏居中文字防粘连、`640×480` 装备栏与手部槽防底溢约束）；交易台折叠为 `[背包 | 商人]` 切换区 + 右侧上下摆台与 `>= 36 dp` 底部双层按钮。
+   - **对话、角色、页签与小屏 HUD 零重叠**：`mui_game_dialog.cc` 自适应压缩右侧第 5 颗页签间隙确保 `640×480` 完整不裁边；`mui_character.cc` 折叠立绘为 `[详情]` 抽屉并先测右栏数值宽度防止 `最大负重` 与 `99999` 重叠；`touch_hud.cc` 与 `exploration_ux.cc` 在窄矮横屏下收窄按钮至 `36 dp`、自动切换 `2×2` 工具栏并收窄/避让悬浮小地图，实现 `640×480` / `960×720` 全区零重叠。
+
+3. **存档直接覆盖与安全对比确认弹窗（`mui_loadsave.cc` / `loadsave.{h,cc}` / `quest_tracker.{h,cc}`）**
+   - 存档界面的「储存」模式开放直接覆盖现有手动存档与快速/自动存档槽位（支持快速/自动槽位转正至手动槽位，标题预填并支持覆盖前中文编辑）。
+   - 新增居中 **对比二次确认弹窗 `OverwriteConfirmScreen`**：并排展示 **原存档 vs 新存档** 的槽位、标题、角色与等级（`questTrackerReadSlotPlayerLevel`）、所在地图与时间；**默认将 `[取消]` 注册为手柄首选焦点**、`[确认覆盖]` 标为 `Danger` 危险警示红，支持 `B` / `ESC` / 弹窗外点击安全取消。
+
+4. **控制中心内置金手指系统（`cheat_controller.{h,cc}` / `mui_cheats.{h,cc}` / `mui_preferences.cc` / 引擎安全钩子）**
+   - 严格保持探索与战斗界面纯净：**内置金手指入口仅位于「掌机与 Mod 控制中心 → 手柄与操控」**（默认关闭，不向 `LB/RB` 轮盘或暂停菜单添加入口）。
+   - 提供 **战斗 / 属性 / 物资 / 持续** 四页签面板（支持回满生命治愈残废、清毒清辐、经验/技能点/SPECIAL `[1..10]` 调整、瓶盖与医疗/科技/动力套装发放，以及 **无限负重 / 无限 AP / 上帝模式 / 95% 必中** 四项仅存于配置文件、零污染 `SAVE.DAT` 的持续开关与一键重置）；所有世界修改通过命令队列在主循环与战斗安全帧边界刷新执行。
+
+5. **2–4 GiB Zip64 导包修复、导入完成引导与自动化验收扩展（`import_archive.cc` / `ImportActivity.java` / `activity_import.xml` / `ce.msg` / `dev_autotest.cc`）**
+   - **修复 2–4 GiB 官方整合包 `broken zip directory`（`import_archive.cc`）**：`ZipArchive::findEnd` 在 32 位 EOCD 尚未溢出 `0xFFFF / 0xFFFFFFFF` 时主动识别前置 Zip64 EOCD Locator（`0x07064B50`）与 Zip64 EOCD（`0x06064B50`），校准 `recordOffset` 与目录偏移（实测 `3.05 GB` / `8,971` 条目官方整合包直接导入成功）。
+   - **导入完成持久化引导与矮屏自适应**：安卓 `ImportActivity` 导入完成后保持 **`导入完成`** 持久化摘要页（显示写入体积、目标路径、`Fallout2_HF162D_Package.zip` 可安全删除提示、切勿卸载提醒，按 `B` / 返回直接启动进入游戏 `MainActivity`）；`ImportActivity.java` + `activity_import.xml` 新增 `adaptPanelForViewport()`，解决 `640×480 @ 240dpi` 矮横屏下滚动区塌缩遮挡正文的问题。
+   - 简/繁/英三语 `ce.msg` 对齐新增 `1675..1745`（总计 **797** 条全对齐，`MiSans-Medium.ttf` 零缺字）；`ce_unit_tests` 扩充至 **22 项**；`dev_autotest` 新增 `handheld_v130_16x9`、`handheld_v130_4x3_inv`、`handheld_v130_3x2_barter`、`handheld_v130_functional_e2e`、`handheld_v130_4x3_e2e` 与 `handheld_v130_cfg_mig` 实景自动化验收剧本。
+
+### `v1.3.0` 多分辨率实景仿真验收截图（WSLg Offscreen `ASan+UBSan` · HF 1.6.2D）
+
+| Pip-Boy CRT 控制中心（三主题 & 缩放预设） | 内置金手指四页签面板（Pip-Boy CRT） |
+| :---: | :---: |
+| ![v1.3.0 Pip-Boy CRT 控制中心](docs/screenshots/v1.3.0/01_pipboy_crt_control_center_v130.png) | ![v1.3.0 内置金手指面板](docs/screenshots/v1.3.0/02_builtin_cheats_panel_v130.png) |
+
+| 存档直接覆盖对比二次确认弹窗 | 探索 HUD 与 Pip-Boy 声纳雷达轮盘 |
+| :---: | :---: |
+| ![v1.3.0 存档覆盖确认弹窗](docs/screenshots/v1.3.0/03_save_overwrite_confirm_v130.png) | ![v1.3.0 Pip-Boy HUD 与轮盘](docs/screenshots/v1.3.0/04_pipboy_crt_hud_and_radial_v130.png) |
+
+| `4:3`（`960×720`）紧凑 2 栏背包（`[装备｜详情]`） | `3:2`（`1440×960`）紧凑 2 栏交易（`[背包｜商人]`） |
+| :---: | :---: |
+| ![v1.3.0 4:3 紧凑背包](docs/screenshots/v1.3.0/05_compact_4x3_inventory_v130.png) | ![v1.3.0 3:2 紧凑交易](docs/screenshots/v1.3.0/06_compact_3x2_barter_v130.png) |
+
+---
+
 ## v1.2.1 (2026-12-15)
 
 本版本为面向社区实机反馈与崩溃邮件的 **P0 专项修复与系统优化小版本**，重点解决 HF 1.6.2D 玩家长时交易崩溃、直装原版整合包闪退、背包无法阅读书籍、跨图定时炸药误伤与跨图进战、双通道手柄按 `B` 退回主菜单误穿透、纯触屏缺少取消/返回按钮、以及高分辨率/新架构平板 GPU 掉帧与 FBO 溢出隐患。

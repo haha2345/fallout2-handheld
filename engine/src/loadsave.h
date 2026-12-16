@@ -82,6 +82,10 @@ bool lsgMobileDeleteSlot(int slot);
 // Makes quick save [slot] a manual one (moved to a free manual slot with
 // all its files, its place in the list stays). Returns its slot or -1.
 int lsgMakeQuickSavePermanent(int slot);
+// Overwrites quick save [quickSlot] by saving the current game into
+// [manualSlot] first and removing [quickSlot] only after [manualSlot] commits.
+// Returns [manualSlot] on success or -1 on failure (leaving [quickSlot] intact).
+int lsgMobileOverwriteQuickAsManual(int quickSlot, int manualSlot, const char* description);
 
 // Quick saves (`[ui] auto_quick_save` pages of 10), 0 - none: the quick save
 // button opens the save screen.

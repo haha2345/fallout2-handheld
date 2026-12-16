@@ -403,6 +403,8 @@ set(FALLOUT_PLATFORM_SOURCES
     "src/autosave_ring.h"
     "src/autosave_ring_policy.cc"
     "src/autosave_ring_policy.h"
+    "src/cheat_controller.cc"
+    "src/cheat_controller.h"
     "src/combat_tactics.cc"
     "src/combat_tactics.h"
     "src/combat_tactics_logic.cc"
@@ -479,6 +481,8 @@ set(FALLOUT_PLATFORM_SOURCES
     "src/mui_barter.cc"
     "src/mui_called_shot.cc"
     "src/mui_character.cc"
+    "src/mui_cheats.cc"
+    "src/mui_cheats.h"
     "src/mui_game_dialog.cc"
     "src/mui_icons.cc"
     "src/mui_icons.h"
@@ -1011,6 +1015,8 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     ce_add_test(combat_tactics_logic_test "src/combat_tactics_logic.cc")
     ce_add_test(crash_archive_policy_test "src/crash_archive_policy.cc")
     ce_add_test(exploration_ux_policy_test "src/exploration_ux_policy.cc")
+    ce_add_test(cheat_controller_test "src/cheat_controller.cc")
+    target_compile_definitions(cheat_controller_test PRIVATE CHEAT_CONTROLLER_LOGIC_ONLY)
     ce_add_test(sfall_global_vars_test "src/sfall_global_vars.cc")
     target_compile_options(sfall_global_vars_test PRIVATE -fsanitize=alignment -fno-sanitize-recover=alignment)
     target_link_options(sfall_global_vars_test PRIVATE -fsanitize=alignment)
@@ -1071,6 +1077,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             combat_tactics_logic_test
             crash_archive_policy_test
             exploration_ux_policy_test
+            cheat_controller_test
             sfall_global_vars_test
             message_dbcs_test
             quest_tracker_test

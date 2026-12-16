@@ -70,8 +70,9 @@ public:
     // auto-unpins completed quests, and queues transition toasts.
     void pollTransitions(const std::vector<QuestDefInput>& defs);
 
-    std::string serializeMetaIni() const;
+    std::string serializeMetaIni(int playerLevel = -1) const;
     bool deserializeMetaIni(const std::string& iniText);
+    static int parsePlayerLevelFromMetaIni(const std::string& iniText);
 
     std::vector<QuestItemView> getItems(QuestFilterTab tab) const;
     void getCounts(int* outActive, int* outCompleted, int* outTotal) const;
@@ -103,6 +104,7 @@ void questTrackerPollTransitions(bool forceImmediate = false);
 
 bool questTrackerLoadSlotMeta(const std::string& slotDirPath);
 bool questTrackerSaveSlotMeta(const std::string& slotDirPath);
+int questTrackerReadSlotPlayerLevel(int slotIndex);
 std::string questTrackerSerializeMetaIni();
 bool questTrackerDeserializeMetaIni(const std::string& iniText);
 

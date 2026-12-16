@@ -1919,7 +1919,8 @@ namespace {
         void build(MuiContext& ui) override
         {
             const MuiTheme& theme = muiTheme();
-            bool skin = settings.handheld.industrial_skin;
+            const MuiThemePalette& pal = muiSkinPalette();
+            bool skin = muiSkinIsRetroTheme();
             ui.dim();
 
             MuiRect safe = ui.safeRect();
@@ -1940,7 +1941,7 @@ namespace {
 
             // White quiet-zone card for instant camera QR scanning
             muiFillRoundRect(qrBox, ui.dp(6.0f), muiRgb(0xF6F8F6));
-            muiStrokeRoundRect(qrBox, ui.dp(6.0f), ui.dp(1.5f), kSkinAmber);
+            muiStrokeRoundRect(qrBox, ui.dp(6.0f), ui.dp(1.5f), pal.warningAccent);
 
             if (qrSize > 0 && qrModules.size() == static_cast<std::size_t>(qrSize * qrSize)) {
                 int quietModules = qrSize + 6;
@@ -1966,22 +1967,22 @@ namespace {
             float y = inner.y + ui.dp(2.0f);
 
             std::u32string title = muiDecodeGameText(muiText(1604, "LAN QR Save Transfer"));
-            muiDrawTextAligned(title, { rightX, y, rightW, ui.dp(26.0f) }, muiFitTextSize(title, rightW, ui.dp(18.0f), ui.dp(13.0f)), skin ? kSkinAmber : theme.accent, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(title, { rightX, y, rightW, ui.dp(26.0f) }, muiFitTextSize(title, rightW, ui.dp(18.0f), ui.dp(13.0f)), skin ? pal.warningAccent : theme.accent, MuiAlign::Start, MuiAlign::Center);
             y += ui.dp(30.0f);
 
             std::u32string hint = muiDecodeGameText(muiText(1607, "Same Wi-Fi: scan QR or open URL in browser"));
             float hintSz = ui.dp(12.0f);
             for (const std::u32string& ln : muiWrapText(hint, rightW, hintSz)) {
-                muiDrawText(ln, rightX, y, hintSz, skin ? kSkinCrtGreen : theme.text);
+                muiDrawText(ln, rightX, y, hintSz, skin ? pal.phosphorPrimary : theme.text);
                 y += muiLineHeight(hintSz);
             }
             y += ui.dp(6.0f);
 
             MuiRect urlBox = { rightX, y, rightW, ui.dp(38.0f) };
-            muiFillRoundRect(urlBox, ui.dp(5.0f), muiRgb(0x061009, 235));
-            muiStrokeRoundRect(urlBox, ui.dp(5.0f), ui.dp(1.3f), kSkinFocusGold);
+            muiFillRoundRect(urlBox, ui.dp(5.0f), pal.crtBg);
+            muiStrokeRoundRect(urlBox, ui.dp(5.0f), ui.dp(1.3f), pal.focusBracket);
             std::u32string urlText = muiDecodeUtf8(listenFd != kInvalidSocket ? url.c_str() : "---");
-            muiDrawTextAligned(urlText, urlBox.inset(ui.dp(8.0f), 0.0f), muiFitTextSize(urlText, urlBox.w - ui.dp(16.0f), ui.dp(14.5f), ui.dp(10.0f)), kSkinAmber, MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(urlText, urlBox.inset(ui.dp(8.0f), 0.0f), muiFitTextSize(urlText, urlBox.w - ui.dp(16.0f), ui.dp(14.5f), ui.dp(10.0f)), pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
             y = urlBox.bottom() + ui.dp(10.0f);
 
             int saveCount = getCachedSaveCount(static_cast<std::uint32_t>(SDL_GetTicks()));
@@ -1990,14 +1991,14 @@ namespace {
                 { pin.c_str() },
                 { saveCount });
             std::u32string pinU32 = muiDecodeGameText(pinLine.c_str());
-            muiDrawTextAligned(pinU32, { rightX, y, rightW, ui.dp(22.0f) }, muiFitTextSize(pinU32, rightW, ui.dp(12.5f), ui.dp(10.0f)), skin ? kSkinCrtGreenBright : theme.text, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(pinU32, { rightX, y, rightW, ui.dp(22.0f) }, muiFitTextSize(pinU32, rightW, ui.dp(12.5f), ui.dp(10.0f)), skin ? pal.phosphorBright : theme.text, MuiAlign::Start, MuiAlign::Center);
             y += ui.dp(26.0f);
 
             std::u32string statusU32;
-            MuiColor statusCol = skin ? kSkinCrtGreen : theme.textDim;
+            MuiColor statusCol = skin ? pal.phosphorPrimary : theme.textDim;
             if (listenFd == kInvalidSocket) {
                 statusU32 = muiDecodeGameText(muiText(1611, "Status: Failed to start local server"));
-                statusCol = kSkinDangerRed;
+                statusCol = pal.dangerBorder;
             } else if (handledRequests == 0) {
                 statusU32 = muiDecodeGameText(muiText(1609, "Status: Waiting for browser connection..."));
             } else {
@@ -2006,7 +2007,7 @@ namespace {
                     { lastEvent.c_str() },
                     { handledRequests });
                 statusU32 = muiDecodeGameText(stBuf.c_str());
-                statusCol = kSkinAmber;
+                statusCol = pal.warningAccent;
             }
             for (const std::u32string& ln : muiWrapText(statusU32, rightW, ui.dp(12.0f))) {
                 muiDrawText(ln, rightX, y, ui.dp(12.0f), statusCol);

@@ -67,6 +67,16 @@ MuiScreenFrame muiScreenFrameLayout(MuiContext& ui);
 // (`muiScreenPlan`), in a window or not.
 bool muiIsTallContent(MuiContext& ui);
 
+// Compact landscape layouts (4:3 / 3:2 and narrow handhelds whose content area
+// is narrower than `screen_plan::kCompactMaxContentWidthDp`): collapses crowded
+// multi-column panes into 2-pane / tabbed layouts.
+bool muiIsCompactContent(MuiContext& ui);
+
+// Minimum physical-pixel size guarding touch targets (>= 36 dp) and CJK text
+// legibility (>= 10.5 dp) even when UI scale or `plan.scale` < 1.0.
+float muiMinTouchPx(const MuiContext& ui, float wantedDp = 36.0f);
+float muiMinCjkTextPx(const MuiContext& ui, float wantedDp = 10.5f);
+
 // Tab column outside [rect] at its top right (screens with a card of their
 // own size, the elevator).
 MuiRect muiTabsBeside(MuiContext& ui, const MuiRect& rect);
@@ -267,6 +277,9 @@ void muiNotifyPartyMemberOutOfReach(Object* critter);
 // Records [optionText] as visited in the active mobile TalkScreen so keyboard
 // digit shortcuts (1-9) share visited dimming with touch/gamepad clicks.
 void muiGameDialogRecordVisitedOption(const char* optionText);
+
+// Built-in cheats drawer (mui_cheats.cc), opened from the Handheld Control Center.
+void muiCheatsScreenRun();
 
 } // namespace fallout
 

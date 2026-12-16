@@ -88,7 +88,7 @@ namespace {
         bool pressed;
         bool tapped = ui.touchable(id, rect, &pressed);
         float size = muiFitTextSize(label, rect.w - ui.dp(12.0f), ui.dp(tall ? 16.0f : 14.0f), ui.dp(10.0f));
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawRedButton(rect, ui.pixelsPerDp, label, size, pressed || on, false, ui.isFocused(id));
             if (!enabled && !on) {
                 muiFillRect(rect.inset(ui.dp(2.0f)), muiRgb(0x000000, 90));
@@ -109,8 +109,10 @@ namespace {
     void AutomapScreen::build(MuiContext& ui)
     {
         const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
+        const bool retro = muiSkinIsRetroTheme();
         // Opaque over the map, or a window over it.
-        MuiScreenFrame frame = muiScreenFrame(ui, kBackground);
+        MuiScreenFrame frame = muiScreenFrame(ui, retro ? pal.screenBg : kBackground);
         const MuiRect& content = frame.content;
 
         MuiGameScreenTab tab = muiGameScreenTabs(ui, frame.tabs, "automap", MuiGameScreenTab::Map, true);
@@ -245,7 +247,7 @@ namespace {
             body.h = std::max(ui.dp(40.0f), body.h - pinBarH - ui.dp(6.0f));
         }
 
-        if (settings.handheld.industrial_skin) {
+        if (retro) {
             ui.region(body);
             muiSkinDrawMetalPanel(body, ui.pixelsPerDp, true, false);
             muiSkinDrawCrtPanel(body.inset(ui.dp(4.0f)), ui.pixelsPerDp, true);
@@ -280,7 +282,7 @@ namespace {
         for (const HandheldMapPin& pin : handheldPinsGetAll()) {
             if (pin.mapId == static_cast<int>(map) && pin.elevation == static_cast<int>(gElevation)) {
                 MuiColor col = pin.type == HandheldPinType::Lock ? muiRgb(0xFF7043)
-                    : (pin.type == HandheldPinType::Stash ? muiRgb(0x4FC3F7) : kSkinAmber);
+                    : (pin.type == HandheldPinType::Stash ? muiRgb(0x4FC3F7) : pal.warningAccent);
                 markers.push_back({ pin.x, pin.y, col, 4.0f });
             }
         }
@@ -288,7 +290,7 @@ namespace {
             markers.push_back({ static_cast<float>(view.dudeX), static_cast<float>(view.dudeY), kDude, 4.0f });
         }
 
-        MuiRect mapArea = body.inset(ui.dp(settings.handheld.industrial_skin ? 7.0f : 4.0f));
+        MuiRect mapArea = body.inset(ui.dp(retro ? 7.0f : 4.0f));
         if (settings.handheld.automap_rich_markers) {
             float barH = ui.dp(tall ? 32.0f : 26.0f);
             MuiRect filterBar = { mapArea.x, mapArea.bottom() - barH, mapArea.w, barH };
@@ -316,11 +318,11 @@ namespace {
                     *(filters[i].flag) = !on;
                 }
                 muiFillRoundRect(chip, ui.dp(4.0f), pressed ? muiRgb(0x234227) : (on ? muiRgb(0x112617) : muiRgb(0x080F0A)));
-                muiStrokeRoundRect(chip, ui.dp(4.0f), ui.dp(1.0f), on ? filters[i].dotCol : kSkinCrtGreenDim.withAlpha(110));
+                muiStrokeRoundRect(chip, ui.dp(4.0f), ui.dp(1.0f), on ? filters[i].dotCol : pal.phosphorDim.withAlpha(110));
                 muiFillCircle(chip.x + ui.dp(10.0f), chip.centerY(), ui.dp(3.5f), on ? filters[i].dotCol : filters[i].dotCol.withAlpha(70));
                 std::u32string flabel = muiDecodeGameText(muiText(filters[i].msgId, filters[i].fallback));
                 MuiRect txtR = { chip.x + ui.dp(18.0f), chip.y, std::max(ui.dp(16.0f), chip.w - ui.dp(22.0f)), chip.h };
-                muiDrawTextAligned(flabel, txtR, muiFitTextSize(flabel, txtR.w, ui.dp(11.5f), ui.dp(8.5f)), on ? kSkinCrtGreenBright : kSkinCrtGreenDim, MuiAlign::Start, MuiAlign::Center);
+                muiDrawTextAligned(flabel, txtR, muiFitTextSize(flabel, txtR.w, ui.dp(11.5f), ui.dp(8.5f)), on ? pal.phosphorBright : pal.phosphorDim, MuiAlign::Start, MuiAlign::Center);
             }
         }
 

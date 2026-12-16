@@ -8,6 +8,7 @@
 #include "animation_defs.h"
 #include "art.h"
 #include "character_editor.h"
+#include "cheat_controller.h"
 #include "combat.h"
 #include "combat_defs.h"
 #include "debug.h"
@@ -282,6 +283,10 @@ int critterAdjustHitPoints(Object* critter, int hp)
         return 0;
     }
 
+    if (critter == gDude && hp < 0 && cheatGodModeActive()) {
+        return 0;
+    }
+
     int maximumHp = critterGetStat(critter, STAT_MAXIMUM_HIT_POINTS);
     int newHp = critter->data.critter.hp + hp;
 
@@ -365,6 +370,10 @@ int critterAdjustPoison(Object* critter, int amount)
 int poisonEventProcess(Object* obj, void* data)
 {
     if (obj != gDude) {
+        return 0;
+    }
+
+    if (cheatGodModeActive()) {
         return 0;
     }
 
@@ -478,6 +487,10 @@ int critterCheckRadiationEvent(Object* obj)
         return 0;
     }
 
+    if (cheatGodModeActive()) {
+        return 0;
+    }
+
     Proto* proto;
     protoGetProto(obj, &proto);
     if ((proto->critter.data.flags & CRITTER_DUDE_RADIATED) == CRITTER_NONE) {
@@ -556,6 +569,10 @@ void radiationProcess(Object* obj, RadiationLevel radiationLevel, bool isHealing
     MessageListItem messageListItem;
 
     if (radiationLevel == RADIATION_LEVEL_NONE) {
+        return;
+    }
+
+    if (obj == gDude && !isHealing && cheatGodModeActive()) {
         return;
     }
 

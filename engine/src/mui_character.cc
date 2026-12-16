@@ -113,27 +113,28 @@ namespace {
         if (rect.w <= 4.0f || rect.h <= 4.0f) {
             return;
         }
+        const MuiThemePalette& pal = muiSkinPalette();
         float s = ui.pixelsPerDp;
         MuiRect housing = rect.inset(ui.dp(1.0f), ui.dp(2.0f));
-        muiFillRoundRect(housing, ui.dp(3.0f), kSkinSteelDark);
-        muiStrokeRoundRect(housing, ui.dp(3.0f), std::max(1.0f, 1.2f * s), kSkinHazardYellow);
+        muiFillRoundRect(housing, ui.dp(3.0f), pal.bezelInner);
+        muiStrokeRoundRect(housing, ui.dp(3.0f), std::max(1.0f, 1.2f * s), pal.warningAccent);
 
         // Two-digit or one-digit mechanical drum slot.
         MuiRect drum = housing.inset(ui.dp(2.0f));
-        muiFillRect(drum, muiRgb(0x11120E));
+        muiFillRect(drum, pal.crtBg);
         // Subtle top card sheen + split-flap middle hinge crease.
-        muiFillRect({ drum.x, drum.y, drum.w, drum.h * 0.5f }, muiRgb(0x1C1D16));
-        muiDrawLine(drum.x, drum.centerY(), drum.right(), drum.centerY(), std::max(1.0f, 1.1f * s), muiRgb(0x050504));
-        muiDrawLine(drum.x, drum.y, drum.right(), drum.y, std::max(1.0f, 1.0f * s), kSkinSteelDark);
+        muiFillRect({ drum.x, drum.y, drum.w, drum.h * 0.5f }, pal.panelBg.withAlpha(110));
+        muiDrawLine(drum.x, drum.centerY(), drum.right(), drum.centerY(), std::max(1.0f, 1.1f * s), pal.crtShadow);
+        muiDrawLine(drum.x, drum.y, drum.right(), drum.y, std::max(1.0f, 1.0f * s), pal.bezelInner);
 
-        // Yellow-black side hinge pins.
+        // Side hinge pins.
         float pinR = std::max(1.2f, ui.dp(1.4f));
-        muiFillCircle(drum.x + pinR + ui.dp(1.0f), drum.centerY(), pinR, kSkinHazardYellow);
-        muiFillCircle(drum.right() - pinR - ui.dp(1.0f), drum.centerY(), pinR, kSkinHazardYellow);
+        muiFillCircle(drum.x + pinR + ui.dp(1.0f), drum.centerY(), pinR, pal.warningAccent);
+        muiFillCircle(drum.right() - pinR - ui.dp(1.0f), drum.centerY(), pinR, pal.warningAccent);
 
         std::u32string text = value < 10 ? (U"0" + number(value)) : number(value);
         float digitSize = std::clamp(drum.h * 0.72f, ui.dp(11.0f), ui.dp(20.0f));
-        MuiColor numColor = warning ? kSkinDangerRed : kSkinAmber;
+        MuiColor numColor = warning ? pal.dangerBorder : pal.phosphorBright;
         muiDrawTextAligned(text, drum, digitSize, numColor, MuiAlign::Center, MuiAlign::Center);
     }
 
@@ -226,6 +227,10 @@ namespace {
         bool appearance = false;
         // Tablet windows: the roomy layout (`muiIsTallContent`).
         bool tall = false;
+        // Compact 4:3/3:2 layout (`muiIsCompactContent`).
+        bool compact = false;
+        bool compactDrawer = false;
+        bool compactCardOpen = false;
         // Its header's sizes (they fit the width).
         bool roomyHeader = false;
         Tab tab = Tab::Stats;
@@ -312,6 +317,7 @@ namespace {
         perkChoice = 0;
         perksOffered = false;
         nameOpen = false;
+        compactCardOpen = false;
         cardKey.clear();
         perkCardKey.clear();
         select(Item::PrimaryStat, STAT_STRENGTH);
@@ -416,39 +422,75 @@ namespace {
         // while creating).
         MuiScreenFrame frame = muiScreenFrame(ui, kBackground, creating);
 
-        // Under the perk panel and the name field nothing takes touches (they
-        // are parts of this screen, the first widget under the finger would
-        // get them).
+        // Under the perk panel, compact card drawer, and name field nothing takes touches.
         bool interactive = ui.isInteractive;
-        ui.isInteractive = interactive && perkStep == PerkStep::Closed && !nameOpen;
+        ui.isInteractive = interactive && perkStep == PerkStep::Closed && !nameOpen && !compactCardOpen;
 
         const MuiRect& content = frame.content;
         const MuiRect& tabs = frame.tabs;
 
-        // A tap outside is Back in game (Done), not under the perk panel or the
-        // name field; creating it would be Cancel.
-        if (frame.tappedOutside && !creating && perkStep == PerkStep::Closed && !nameOpen) {
+        // A tap outside is Back in game (Done), not under modals; creating it would be Cancel.
+        if (frame.tappedOutside && !creating && perkStep == PerkStep::Closed && !nameOpen && !compactCardOpen) {
             back();
         }
 
         tall = muiIsTallContent(ui);
+        compact = !tall && muiIsCompactContent(ui);
         float gap = ui.dp(tall ? 10.0f : 8.0f);
-        float headerHeight = ui.dp(tall ? 44.0f : 32.0f);
+        float headerHeight = tall ? ui.dp(44.0f) : (compact ? muiMinTouchPx(ui, 36.0f) : ui.dp(32.0f));
         buildHeader(ui, { content.x, content.y, content.w, headerHeight });
 
         MuiRect body = { content.x, content.y + headerHeight + gap, content.w, content.h - headerHeight - gap };
-        float cardWidth = tall ? std::clamp(body.w * 0.364f, ui.dp(260.0f), ui.dp(340.0f)) : std::clamp(body.w * 0.35f, ui.dp(220.0f), ui.dp(300.0f));
-        MuiRect main = { body.x, body.y, body.w - cardWidth - gap, body.h };
-        MuiRect cardRect = { main.right() + gap, body.y, cardWidth, body.h };
+        compactDrawer = compact && body.w < ui.dp(500.0f);
+        if (!compactDrawer) {
+            compactCardOpen = false;
+        } else if (interactive && perkStep == PerkStep::Closed && !nameOpen && muiFocusPollUiButton(MuiFocusAction::Y)) {
+            muiSkinPlayButtonSound(false);
+            compactCardOpen = !compactCardOpen;
+        }
 
-        buildMain(ui, main);
+        if (compactDrawer) {
+            buildMain(ui, body);
+        } else {
+            float cardWidth = tall
+                ? std::clamp(body.w * 0.364f, ui.dp(260.0f), ui.dp(340.0f))
+                : (compact
+                    ? std::clamp(body.w * 0.34f, ui.dp(175.0f), ui.dp(210.0f))
+                    : std::clamp(body.w * 0.35f, ui.dp(220.0f), ui.dp(300.0f)));
+            MuiRect main = { body.x, body.y, body.w - cardWidth - gap, body.h };
+            MuiRect cardRect = { main.right() + gap, body.y, cardWidth, body.h };
 
-        CharacterEditorCard card = currentCard();
-        buildCard(ui, cardRect, card, "character.card", &cardKey, item == Item::Appearance);
+            buildMain(ui, main);
+
+            CharacterEditorCard card = currentCard();
+            buildCard(ui, cardRect, card, "character.card", &cardKey, item == Item::Appearance);
+        }
 
         buildTabs(ui, tabs);
 
         ui.isInteractive = interactive;
+
+        if (compactCardOpen && perkStep == PerkStep::Closed && !nameOpen) {
+            ui.dim();
+            MuiRect safe = ui.safeRect().inset(ui.dp(12.0f));
+            float dw = std::min(safe.w, ui.dp(420.0f));
+            float dh = std::min(safe.h, ui.dp(340.0f));
+            MuiRect drawerRect = { safe.centerX() - dw * 0.5f, safe.centerY() - dh * 0.5f, dw, dh };
+            if (ui.tappedOutside(drawerRect)) {
+                compactCardOpen = false;
+            } else {
+                float closeSz = muiMinTouchPx(ui, 36.0f);
+                float headerGap = ui.dp(6.0f);
+                MuiRect closeRect = { drawerRect.right() - closeSz, drawerRect.y, closeSz, closeSz };
+                if (smallButton(ui, "character.card.close", closeRect, MuiIcon::Back, true)) {
+                    muiSkinPlayButtonSound(false);
+                    compactCardOpen = false;
+                }
+                MuiRect cardRect = { drawerRect.x, drawerRect.y + closeSz + headerGap, drawerRect.w, std::max(ui.dp(120.0f), drawerRect.h - closeSz - headerGap) };
+                CharacterEditorCard card = currentCard();
+                buildCard(ui, cardRect, card, "character.card", &cardKey, item == Item::Appearance);
+            }
+        }
 
         if (perkStep != PerkStep::Closed) {
             buildPerkPanel(ui);
@@ -463,6 +505,11 @@ namespace {
     {
         if (nameOpen) {
             closeName(false);
+            return;
+        }
+
+        if (compactCardOpen) {
+            compactCardOpen = false;
             return;
         }
 
@@ -549,7 +596,7 @@ namespace {
         const MuiTheme& theme = muiTheme();
         bool pressed;
         bool tapped = ui.touchable(id, rect, &pressed);
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             std::u32string glyph = (icon == MuiIcon::Minus) ? U"-" : (icon == MuiIcon::Plus ? U"+" : U"");
             muiSkinDrawRedButton(rect, ui.pixelsPerDp, glyph, rect.h * 0.55f, pressed, false, ui.isFocused(id));
             if (!enabled) {
@@ -569,8 +616,8 @@ namespace {
         const MuiTheme& theme = muiTheme();
         bool pressed;
         bool tapped = ui.touchable(id, rect, &pressed);
-        if (settings.handheld.industrial_skin) {
-            float size = muiFitTextSize(label, rect.w - ui.dp(12.0f), ui.dp(tall ? 16.0f : 14.0f), ui.dp(10.0f));
+        if (muiSkinIsRetroTheme()) {
+            float size = muiFitTextSize(label, rect.w - ui.dp(12.0f), ui.dp(tall ? 16.0f : 14.0f), muiMinCjkTextPx(ui, 10.5f));
             if (primary) {
                 muiSkinDrawRedButton(rect, ui.pixelsPerDp, label, size, pressed, true, ui.isFocused(id));
             } else {
@@ -588,7 +635,7 @@ namespace {
         }
         muiFillRoundRect(rect, ui.dp(6.0f), fill);
         muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(1.0f), pressed ? theme.accent : theme.buttonBorder);
-        float size = muiFitTextSize(label, rect.w - ui.dp(12.0f), ui.dp(tall ? 16.0f : 14.0f), ui.dp(10.0f));
+        float size = muiFitTextSize(label, rect.w - ui.dp(12.0f), ui.dp(tall ? 16.0f : 14.0f), muiMinCjkTextPx(ui, 10.5f));
         muiDrawTextAligned(label, rect, size, textColor, MuiAlign::Center, MuiAlign::Center);
         return tapped && enabled;
     }
@@ -597,9 +644,10 @@ namespace {
     float CharacterScreen::chip(MuiContext& ui, const std::string& id, float x, const MuiRect& bar, const std::u32string& text, MuiColor color, MuiIcon icon, bool hasIcon, bool* tapped)
     {
         const MuiTheme& theme = muiTheme();
-        float size = ui.dp(roomyHeader ? 16.0f : 14.0f);
-        float padding = ui.dp(roomyHeader ? 14.0f : 9.0f);
-        float iconSize = ui.dp(roomyHeader ? 18.0f : 15.0f);
+        const MuiThemePalette& pal = muiSkinPalette();
+        float size = roomyHeader ? ui.dp(16.0f) : (compact ? std::max(ui.dp(12.5f), muiMinCjkTextPx(ui, 10.5f)) : ui.dp(14.0f));
+        float padding = ui.dp(roomyHeader ? 14.0f : (compact ? 6.0f : 9.0f));
+        float iconSize = ui.dp(roomyHeader ? 18.0f : (compact ? 14.0f : 15.0f));
         float width = padding * 2.0f + muiTextWidth(text, size) + (hasIcon ? iconSize + ui.dp(5.0f) : 0.0f);
         MuiRect rect = { x, bar.y, width, bar.h };
 
@@ -609,9 +657,9 @@ namespace {
             *tapped = wasTapped;
         }
 
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawCrtPanel(rect, ui.pixelsPerDp, false);
-            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), pressed ? kSkinAmber : kSkinBronze);
+            muiStrokeRoundRect(rect, ui.dp(2.5f), ui.dp(1.0f), pressed ? pal.warningAccent : pal.bezelOuter);
         } else {
             muiFillRoundRect(rect, ui.dp(6.0f), pressed ? theme.buttonPressed : kListBackground);
             muiStrokeRoundRect(rect, ui.dp(6.0f), ui.dp(1.0f), pressed ? theme.accent : theme.panelBorder);
@@ -630,11 +678,11 @@ namespace {
     // `buildHeader` lays them out.
     float CharacterScreen::headerWidth(MuiContext& ui, float height, bool roomy)
     {
-        float size = ui.dp(roomy ? 16.0f : 14.0f);
-        float padding = ui.dp(roomy ? 14.0f : 9.0f);
-        float iconSize = ui.dp(roomy ? 18.0f : 15.0f);
-        float gap = ui.dp(roomy ? 8.0f : 6.0f);
-        float buttonWidth = ui.dp(roomy ? 130.0f : 110.0f);
+        float size = roomy ? ui.dp(16.0f) : (compact ? std::max(ui.dp(12.5f), muiMinCjkTextPx(ui, 10.5f)) : ui.dp(14.0f));
+        float padding = ui.dp(roomy ? 14.0f : (compact ? 6.0f : 9.0f));
+        float iconSize = ui.dp(roomy ? 18.0f : (compact ? 14.0f : 15.0f));
+        float gap = ui.dp(roomy ? 8.0f : (compact ? 4.0f : 6.0f));
+        float buttonWidth = ui.dp(compact ? 92.0f : (roomy ? 130.0f : 110.0f));
         auto chipWidth = [&](const std::u32string& text, bool hasIcon) {
             return padding * 2.0f + muiTextWidth(text, size) + (hasIcon ? iconSize + ui.dp(5.0f) : 0.0f) + gap;
         };
@@ -675,10 +723,16 @@ namespace {
         const MuiTheme& theme = muiTheme();
         // Tall: the mockup's sizes while everything fits the width.
         roomyHeader = tall && headerWidth(ui, rect.h, true) <= rect.w;
-        float gap = ui.dp(roomyHeader ? 8.0f : 6.0f);
-        float x = rect.x;
+        float gap = ui.dp(roomyHeader ? 8.0f : (compact ? 4.0f : 6.0f));
+        bool hasRightButton = creating || characterEditorHasChanges();
+        float rightWidth = hasRightButton ? ui.dp(compact ? 92.0f : (roomyHeader ? 130.0f : 110.0f)) : 0.0f;
+        MuiRect chipsRect = { rect.x, rect.y, std::max(ui.dp(40.0f), rect.w - (hasRightButton ? rightWidth + gap : 0.0f)), rect.h };
+        float totalChipsW = std::max(0.0f, headerWidth(ui, rect.h, roomyHeader) - (characterEditorHasChanges() || creating ? rightWidth : 0.0f));
+        float offset = totalChipsW > chipsRect.w ? ui.scrollHorizontal("character.header", chipsRect, totalChipsW, false) : 0.0f;
+        float x = chipsRect.x - offset;
         bool tapped;
 
+        muiPushClip(chipsRect.inset(0.0f, -ui.dp(1.0f)));
         if (creating) {
             // Name (tap edits), age, gender, character points; done at the
             // right.
@@ -724,9 +778,9 @@ namespace {
             if (tapped) {
                 select(Item::Level, 0);
             }
+            muiPopClip();
 
-            float doneWidth = ui.dp(roomyHeader ? 130.0f : 110.0f);
-            MuiRect done = { rect.right() - doneWidth, rect.y, doneWidth, rect.h };
+            MuiRect done = { rect.right() - rightWidth, rect.y, rightWidth, rect.h };
             if (textButton(ui, "character.done", done, ceText(kTextDone, "DONE"), true, true)) {
                 pending = Pending::Done;
             }
@@ -765,11 +819,11 @@ namespace {
                 select(Item::SkillPoints, 0);
             }
         }
+        muiPopClip();
 
         // Puts back what was changed here (the game's Cancel).
-        if (characterEditorHasChanges()) {
-            float resetWidth = ui.dp(roomyHeader ? 130.0f : 110.0f);
-            MuiRect reset = { rect.right() - resetWidth, rect.y, resetWidth, rect.h };
+        if (hasRightButton) {
+            MuiRect reset = { rect.right() - rightWidth, rect.y, rightWidth, rect.h };
             if (textButton(ui, "character.reset", reset, ceText(kTextReset, "Reset"), false, true)) {
                 _gsound_red_butt_press(-1, 0);
                 characterEditorRevert();
@@ -810,7 +864,7 @@ namespace {
         } else {
             ui.panel(rect);
             inner = rect.inset(ui.dp(6.0f));
-            tabHeight = ui.dp(34.0f);
+            tabHeight = compact ? muiMinTouchPx(ui, 36.0f) : ui.dp(34.0f);
             gap = ui.dp(4.0f);
         }
 
@@ -862,7 +916,15 @@ namespace {
             widestLabels[1] = widest(editorText(kEditorSkills), { U"1", U"2", U"3" });
             widestLabels[2] = widest(ceText(kTextTraits, "Traits"), { U"0/2", U"1/2", U"2/2" });
         }
-        MuiTabRow tabRow = muiLayoutTabRow({ inner.x, inner.y, inner.w, tabHeight }, widestLabels, gap, ui.dp(10.0f), textSize, ui.dp(10.0f));
+        float detailsW = compactDrawer ? std::clamp(inner.w * 0.24f, ui.dp(74.0f), ui.dp(92.0f)) : 0.0f;
+        float tabRowW = compactDrawer ? std::max(ui.dp(120.0f), inner.w - detailsW - gap) : inner.w;
+        MuiTabRow tabRow = muiLayoutTabRow({ inner.x, inner.y, tabRowW, tabHeight }, widestLabels, gap, ui.dp(10.0f), textSize, ui.dp(10.0f));
+        if (compactDrawer) {
+            MuiRect detailsRect = { inner.right() - detailsW, inner.y, detailsW, tabHeight };
+            if (ui.button("character.details", detailsRect, ceText(1689, "Details"), compactCardOpen ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                compactCardOpen = !compactCardOpen;
+            }
+        }
 
         int requestedTabOffset = 0;
         if (ui.interactive() && perkStep == PerkStep::Closed) {
@@ -892,7 +954,7 @@ namespace {
             bool pressed;
             bool tapped = ui.touchable(info.id, tabRect, &pressed);
             float size = muiFitTextSize(info.label, tabRect.w - ui.dp(10.0f), tabRow.textSize, ui.dp(10.0f));
-            if (settings.handheld.industrial_skin) {
+            if (muiSkinIsRetroTheme()) {
                 muiSkinDrawIndustrialButton(tabRect, ui.pixelsPerDp, info.label, size, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, pressed, ui.isFocused(info.id));
             } else {
                 muiFillRoundRect(tabRect, ui.dp(6.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
@@ -965,10 +1027,11 @@ namespace {
     {
         const MuiTheme& theme = muiTheme();
         float gap = ui.dp(8.0f);
-        MuiRect left = { rect.x, rect.y, (rect.w - gap) * 0.54f, rect.h };
+        float leftRatio = (creating && rect.w < ui.dp(360.0f)) ? 0.62f : 0.54f;
+        MuiRect left = { rect.x, rect.y, (rect.w - gap) * leftRatio, rect.h };
         MuiRect right = { left.right() + gap, rect.y, rect.right() - left.right() - gap, rect.h };
 
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             muiSkinDrawMetalPanel(left, ui.pixelsPerDp, true, false);
             muiSkinDrawCrtPanel(right, ui.pixelsPerDp, true);
             left = left.inset(ui.dp(4.0f));
@@ -1003,7 +1066,7 @@ namespace {
 
                 float labelSize = muiFitTextSize(label, minus.x - rowRect.x - padding * 2.0f, size, ui.dp(10.0f));
                 muiDrawTextAligned(label, { rowRect.x + padding, rowRect.y, minus.x - rowRect.x, rowRect.h }, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
-                if (settings.handheld.industrial_skin) {
+                if (muiSkinIsRetroTheme()) {
                     drawSpecialFlipCounter(ui, valueRect, value, value > 10);
                 } else {
                     muiDrawTextAligned(number(value), valueRect, size, value > 10 ? kWarning : theme.accent, MuiAlign::Center, MuiAlign::Center);
@@ -1033,12 +1096,12 @@ namespace {
             float descriptionSize = ui.dp(11.5f);
             float descriptionWidth = muiTextWidth(description, descriptionSize);
             MuiRect descriptionRect = { rowRect.right() - padding - descriptionWidth, rowRect.y, descriptionWidth, rowRect.h };
-            float counterW = settings.handheld.industrial_skin ? ui.dp(34.0f) : ui.dp(22.0f);
+            float counterW = muiSkinIsRetroTheme() ? ui.dp(34.0f) : ui.dp(22.0f);
             MuiRect valueRect = { descriptionRect.x - counterW - ui.dp(6.0f), rowRect.y, counterW, rowRect.h };
 
             float labelSize = muiFitTextSize(label, valueRect.x - rowRect.x - padding * 2.0f, size, ui.dp(10.0f));
             muiDrawTextAligned(label, { rowRect.x + padding, rowRect.y, valueRect.x - rowRect.x, rowRect.h }, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
-            if (settings.handheld.industrial_skin) {
+            if (muiSkinIsRetroTheme()) {
                 drawSpecialFlipCounter(ui, valueRect, value, false);
             } else {
                 muiDrawTextAligned(number(value), valueRect, size, theme.accent, MuiAlign::End, MuiAlign::Center);
@@ -1094,11 +1157,16 @@ namespace {
 
             bool warning;
             std::u32string value = gameText(characterEditorFormatDerivedStat(index, &warning).c_str());
-            float valueWidth = muiTextWidth(value, size);
+            float valueSize = muiFitTextSize(value, rowRect.w * 0.44f, size, muiMinCjkTextPx(ui, 10.0f));
+            float valueWidth = muiTextWidth(value, valueSize);
             std::u32string label = gameText(characterEditorGetDerivedStatName(index));
-            float labelSize = muiFitTextSize(label, rowRect.w - valueWidth - padding * 3.0f, size, ui.dp(10.0f));
-            muiDrawTextAligned(label, { rowRect.x + padding, rowRect.y, rowRect.w, rowRect.h }, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
-            muiDrawTextAligned(value, { rowRect.x, rowRect.y, rowRect.w - padding, rowRect.h }, size, warning ? kWarning : theme.accent, MuiAlign::End, MuiAlign::Center);
+            float labelMaxW = std::max(ui.dp(24.0f), rowRect.w - valueWidth - padding * 2.5f);
+            float labelSize = muiFitTextSize(label, labelMaxW, size, muiMinCjkTextPx(ui, 10.0f));
+            MuiRect labelRect = { rowRect.x + padding, rowRect.y, labelMaxW, rowRect.h };
+            muiPushClip(labelRect);
+            muiDrawTextAligned(label, labelRect, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
+            muiPopClip();
+            muiDrawTextAligned(value, { rowRect.x, rowRect.y, rowRect.w - padding, rowRect.h }, valueSize, warning ? kWarning : theme.accent, MuiAlign::End, MuiAlign::Center);
         }
     }
 
@@ -1178,7 +1246,7 @@ namespace {
                 float labelSize = muiFitTextSize(label, rankRect.x - rowRect.x - padding * 2.0f, size, ui.dp(11.0f));
                 muiDrawTextAligned(label, { rowRect.x + padding, rowRect.y, rankRect.x - rowRect.x, rowRect.h }, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
                 muiDrawTextAligned(rank, rankRect, muiFitTextSize(rank, rankRect.w, rankSize, ui.dp(10.0f)), theme.textDim, MuiAlign::End, MuiAlign::Center);
-                if (settings.handheld.industrial_skin) {
+                if (muiSkinIsRetroTheme()) {
                     drawSpecialFlipCounter(ui, valueRect, value, value > 10);
                 } else {
                     muiDrawTextAligned(number(value), valueRect, size, value > 10 ? kWarning : theme.accent, MuiAlign::Center, MuiAlign::Center);
@@ -1210,11 +1278,11 @@ namespace {
             }
             float rankWidth = muiTextWidth(rank, rankSize);
             MuiRect rankRect = { rowRect.right() - padding - rankWidth, rowRect.y, rankWidth, rowRect.h };
-            float counterW = settings.handheld.industrial_skin ? ui.dp(38.0f) : ui.dp(30.0f);
+            float counterW = muiSkinIsRetroTheme() ? ui.dp(38.0f) : ui.dp(30.0f);
             MuiRect valueRect = { rankRect.x - ui.dp(8.0f) - counterW, rowRect.y, counterW, rowRect.h };
             float labelSize = muiFitTextSize(label, valueRect.x - rowRect.x - padding * 2.0f, size, ui.dp(11.0f));
             muiDrawTextAligned(label, { rowRect.x + padding, rowRect.y, valueRect.x - rowRect.x, rowRect.h }, labelSize, theme.text, MuiAlign::Start, MuiAlign::Center);
-            if (settings.handheld.industrial_skin) {
+            if (muiSkinIsRetroTheme()) {
                 drawSpecialFlipCounter(ui, valueRect, value, false);
             } else {
                 muiDrawTextAligned(number(value), valueRect, size, theme.accent, MuiAlign::End, MuiAlign::Center);
@@ -1256,7 +1324,7 @@ namespace {
         };
         float columnGap = ui.dp(10.0f);
         float columnWidth = (rect.w - columnGap) / 2.0f;
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             float derivedBoxH = std::max(ui.dp(12.0f), derivedHeight * derivedRows + ui.dp(8.0f));
             for (int column = 0; column < 2; column++) {
                 MuiRect colBox = { rect.x + column * (columnWidth + columnGap), y - ui.dp(4.0f), columnWidth, derivedBoxH };
@@ -1673,7 +1741,7 @@ namespace {
     void CharacterScreen::buildCard(MuiContext& ui, const MuiRect& rect, const CharacterEditorCard& card, const std::string& id, std::string* key, bool hero)
     {
         const MuiTheme& theme = muiTheme();
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             ui.region(rect);
             muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, true, true, gameText(card.title.c_str()));
         } else {
@@ -1681,7 +1749,7 @@ namespace {
         }
 
         MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(16.0f)) : rect.inset(ui.dp(12.0f), ui.dp(10.0f));
-        if (settings.handheld.industrial_skin) {
+        if (muiSkinIsRetroTheme()) {
             content.y += ui.dp(14.0f);
             content.h = std::max(ui.dp(20.0f), content.h - ui.dp(14.0f));
         }
@@ -1730,7 +1798,7 @@ namespace {
         }
 
         MuiRect textRect = { content.x, y, content.w, content.bottom() - y };
-        if (settings.handheld.industrial_skin && textRect.w > ui.dp(12.0f) && textRect.h > ui.dp(12.0f)) {
+        if (muiSkinIsRetroTheme() && textRect.w > ui.dp(12.0f) && textRect.h > ui.dp(12.0f)) {
             muiSkinDrawCrtPanel(textRect, ui.pixelsPerDp, true);
             textRect = textRect.inset(ui.dp(6.0f));
         }
@@ -1847,7 +1915,9 @@ namespace {
 
         MuiRect inner = panel.inset(ui.dp(10.0f));
         float gap = ui.dp(10.0f);
-        float cardWidth = std::clamp(inner.w * 0.38f, ui.dp(220.0f), ui.dp(300.0f));
+        float cardWidth = (compact && inner.w < ui.dp(460.0f))
+            ? std::clamp(inner.w * 0.42f, ui.dp(140.0f), ui.dp(220.0f))
+            : std::clamp(inner.w * 0.38f, ui.dp(220.0f), ui.dp(300.0f));
         MuiRect left = { inner.x, inner.y, inner.w - cardWidth - gap, inner.h };
         MuiRect cardRect = { left.right() + gap, inner.y, cardWidth, inner.h };
 

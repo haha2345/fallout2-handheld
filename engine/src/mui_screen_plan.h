@@ -63,6 +63,16 @@ namespace screen_plan {
     constexpr float kPhoneMinHeightDp = 300.0f;
     constexpr float kPhoneShape = 2.05f;
 
+    // Compact landscape handhelds (3.5"-4.5" 4:3 / 3:2, or narrow phones whose
+    // content area is narrower than kCompactMaxContentWidthDp): keep scale near
+    // 1.0 so touch targets (>= 36 dp) and CJK text (>= 10.5 dp) aren't shrunk,
+    // and switch multi-column screens to compact 2-pane / tabbed layouts.
+    constexpr float kCompactMinWidthDp = 352.0f;
+    constexpr float kCompactMinHeightDp = 280.0f;
+    constexpr float kCompactShape = 1.40f;
+    constexpr float kCompactMaxContentWidthDp = 600.0f;
+    constexpr float kCompactTabColumnWidthDp = 44.0f;
+
     // A layout fits when it needs to be at most this much smaller; smaller
     // than the least, the frame isn't drawn (it squeezes instead).
     constexpr float kFitScale = 0.9f;
@@ -74,6 +84,8 @@ struct MuiScreenPlan {
     bool windowed = false;
     // The tablet's layouts (`muiIsTallContent`).
     bool tablet = false;
+    // Narrow/compact landscape layouts (`muiIsCompactContent`).
+    bool compact = false;
     // Of the UI size's dp, for the screen's frame and all inside it.
     float scale = 1.0f;
 };

@@ -66,6 +66,8 @@ SDL_BlendMode muiPremultipliedBlendMode();
 SDL_Renderer* muiDrawGetRenderer();
 
 void muiFillRect(const MuiRect& rect, MuiColor color);
+// Batched horizontal CRT scanlines rendered in a single geometry draw call.
+void muiDrawScanlines(const MuiRect& rect, float step, float lineH, MuiColor color);
 void muiFillRoundRect(const MuiRect& rect, float radius, MuiColor color);
 void muiStrokeRoundRect(const MuiRect& rect, float radius, float thickness, MuiColor color);
 // Corners rounded by [left] at the left, [right] at the right.
