@@ -831,3 +831,8 @@
 {1743}{}{Close dialog, barter, loot, or inventory before editing}
 {1744}{}{Cheat applied}
 {1745}{}{Failed to add item pack (missing proto or world not ready)}
+{1746}{}{Perks}
+{1747}{}{Unequip}
+{1748}{}{Display & Font}
+{1749}{}{Balances density and touch size for your screen}
+{1750}{}{Small radar, collapsed party badge & mutex interactive cards}
