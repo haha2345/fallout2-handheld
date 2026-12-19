@@ -126,6 +126,14 @@ namespace {
         float paddingY = ui.dp(8.0f);
         float lineHeight = muiLineHeight(size);
         float y = safe.y;
+        if (!muiCoversScreen() && touchHudIsEnabled()) {
+            MuiRect statusRect {};
+            if (touchHudGetElementRect(HudElementId::StatusCapsule, &statusRect)
+                && statusRect.w > 0.0f && statusRect.h > 0.0f
+                && statusRect.centerY() < safe.centerY()) {
+                y = std::max(y, statusRect.bottom() + ui.dp(6.0f));
+            }
+        }
 
         for (Notice* notice : notices) {
             float alpha = fade(*notice, ui.now, false);

@@ -2186,6 +2186,65 @@ void combatTacticsDrawOverlay(MuiContext& ui)
 
         // Locked target high-contrast Hit/AP capsule (1348/1349) & Friendly Fire warning (1347).
         if (isLocked) {
+            const MuiRect safeArea = ui.safeRect().inset(ui.dp(4.0f));
+            const bool avoidTopHud = !muiHasModal() && touchHudIsEnabled();
+            const float hudPad = ui.dp(4.0f);
+            const HudElementId kTopHudIds[] = {
+                HudElementId::Menu,
+                HudElementId::QuickSave,
+                HudElementId::QuickLoad,
+                HudElementId::StatusCapsule,
+                HudElementId::Inventory,
+                HudElementId::Character,
+                HudElementId::Pipboy,
+                HudElementId::Map,
+            };
+            auto overlapsTopHud = [&](const MuiRect& pillRect, float* outPushBottom) -> bool {
+                if (!avoidTopHud) {
+                    return false;
+                }
+                bool hit = false;
+                float pushY = pillRect.y;
+                for (HudElementId id : kTopHudIds) {
+                    MuiRect r {};
+                    if (!touchHudGetElementRect(id, &r) || r.w <= 0.0f || r.h <= 0.0f || r.centerY() >= safeArea.centerY()) {
+                        continue;
+                    }
+                    if (pillRect.x < r.right() + hudPad && pillRect.right() > r.x - hudPad
+                        && pillRect.y < r.bottom() + hudPad && pillRect.bottom() > r.y - hudPad) {
+                        pushY = std::max(pushY, r.bottom() + hudPad);
+                        hit = true;
+                    }
+                }
+                if (outPushBottom != nullptr) {
+                    *outPushBottom = pushY;
+                }
+                return hit;
+            };
+            auto drawClampedPill = [&](const std::u32string& text, float centerX, float bottomY, float size, MuiColor fg, MuiColor bg, MuiColor border, float fallbackBelowY) -> MuiRect {
+                float textW = muiTextWidth(text, size);
+                float lineH = muiLineHeight(size);
+                float padX = std::max(6.0f, size * 0.55f);
+                float padY = std::max(3.0f, size * 0.25f);
+                float w = std::round(textW + padX * 2.0f);
+                float h = std::round(lineH + padY * 2.0f);
+                float cx = std::clamp(centerX, safeArea.x + w * 0.5f, std::max(safeArea.x + w * 0.5f, safeArea.right() - w * 0.5f));
+                float py = std::max(bottomY - h, safeArea.y);
+                MuiRect pillRect = { std::round(cx - w * 0.5f), py, w, h };
+
+                float pushY = py;
+                if (overlapsTopHud(pillRect, &pushY)) {
+                    pillRect.y = (fallbackBelowY > 0.0f) ? std::max(fallbackBelowY, pushY) : pushY;
+                    for (int pass = 0; pass < 2 && overlapsTopHud(pillRect, &pushY); pass++) {
+                        pillRect.y = pushY;
+                    }
+                }
+                pillRect.y = std::min(pillRect.y, std::max(safeArea.y, safeArea.bottom() - h));
+                muiDrawTextPill(text, cx, pillRect.y + h, size, fg, bg, border);
+                return pillRect;
+            };
+
+            float hitPillBottom = 0.0f;
             if (settings.handheld.hit_preview) {
                 HitMode hitMode = HIT_MODE_INVALID;
                 bool aiming = false;
@@ -2213,14 +2272,16 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 float pillSize = ui.dp(12.5f);
                 MuiColor textCol = (approachPreview.valid || (canHit && chance >= 0)) ? kSkinCrtGreenBright : kSkinAmber;
                 MuiColor borderCol = hasFriendlyFire ? kSkinDangerRed.withAlpha(friendlyAlpha) : ((approachPreview.valid || (canHit && chance >= 0)) ? kSkinCrtGreen : kSkinAmber);
-                muiDrawTextPill(pillText, objRect.centerX(), topY, pillSize, textCol, kSkinCrtBg.withAlpha(235), borderCol);
-                topY -= muiLineHeight(pillSize) + std::max(3.0f, pillSize * 0.25f) * 2.0f + ui.dp(4.0f);
+
+                MuiRect hitRect = drawClampedPill(pillText, objRect.centerX(), topY, pillSize, textCol, kSkinCrtBg.withAlpha(235), borderCol, 0.0f);
+                topY = hitRect.y - ui.dp(4.0f);
+                hitPillBottom = hitRect.bottom() + ui.dp(4.0f);
             }
 
             if (hasFriendlyFire) {
                 std::u32string warnText = muiDecodeGameText(muiText(1347, "Friendly Fire Risk!"));
                 MuiColor warnBg = muiRgb(0x5B100B, static_cast<Uint8>(155 + 100 * pulse));
-                muiDrawTextPill(warnText, objRect.centerX(), topY, ui.dp(12.0f), muiRgb(0xFFEAE8), warnBg, kSkinDangerRed.withAlpha(friendlyAlpha));
+                drawClampedPill(warnText, objRect.centerX(), topY, ui.dp(12.0f), muiRgb(0xFFEAE8), warnBg, kSkinDangerRed.withAlpha(friendlyAlpha), hitPillBottom);
             }
         }
     }
