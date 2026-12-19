@@ -88,6 +88,9 @@ namespace {
         if (safeHeightDp < 380.0f) {
             return szMode == 0 ? 84.0f : (szMode == 1 ? 104.0f : 124.0f);
         }
+        if (safeWidthDp >= 900.0f && safeHeightDp >= 560.0f) {
+            return szMode == 0 ? 112.0f : (szMode == 1 ? 156.0f : 196.0f);
+        }
         return szMode == 0 ? 108.0f : (szMode == 1 ? 134.0f : 162.0f);
     }
 
@@ -1636,6 +1639,35 @@ namespace {
             float py = std::clamp(anchorY - h * 0.5f, safe.y, std::max(safe.y, safe.bottom() - h));
             MuiRect card = { px, py, w, h };
 
+            if (touchHudIsEnabled() && !gamepadIsActive()) {
+                const HudElementId kTopHudIds[] = {
+                    HudElementId::Menu,
+                    HudElementId::QuickSave,
+                    HudElementId::QuickLoad,
+                    HudElementId::StatusCapsule,
+                    HudElementId::Inventory,
+                    HudElementId::Character,
+                    HudElementId::Pipboy,
+                    HudElementId::Map,
+                };
+                const float hudPad = ui.dp(6.0f);
+                bool shifted = true;
+                for (int pass = 0; pass < 3 && shifted; pass++) {
+                    shifted = false;
+                    for (HudElementId id : kTopHudIds) {
+                        MuiRect r {};
+                        if (!touchHudGetElementRect(id, &r) || r.w <= 0.0f || r.h <= 0.0f || r.centerY() >= safe.centerY()) {
+                            continue;
+                        }
+                        if (rectsOverlapWithPad(card, r, hudPad)) {
+                            card.y = r.bottom() + hudPad;
+                            shifted = true;
+                        }
+                    }
+                }
+                card.y = std::min(card.y, std::max(safe.y, safe.bottom() - h));
+            }
+
             if (ui.tappedOutside(card)) {
                 back();
                 return;
@@ -3011,14 +3043,28 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
     std::sort(hits.begin(), hits.end(), [](const HitCand& a, const HitCand& b) {
         return a.centerDistSq < b.centerDistSq;
     });
-    if (hits.size() > 6) {
-        hits.resize(6);
+
+    // Deduplicate adjacent exit-grid tiles pointing to the same destination map/elevation.
+    std::vector<std::pair<int, int>> seenExitDestinations;
+    std::vector<NearbyEntry> entries;
+    entries.reserve(std::min<size_t>(hits.size(), 6));
+    for (HitCand& h : hits) {
+        Object* obj = h.entry.object;
+        if (obj != nullptr && FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(obj)) {
+            std::pair<int, int> destKey = { static_cast<int>(obj->data.misc.map), obj->data.misc.elevation };
+            if (std::find(seenExitDestinations.begin(), seenExitDestinations.end(), destKey) != seenExitDestinations.end()) {
+                continue;
+            }
+            seenExitDestinations.push_back(destKey);
+        }
+        entries.push_back(std::move(h.entry));
+        if (entries.size() >= 6) {
+            break;
+        }
     }
 
-    std::vector<NearbyEntry> entries;
-    entries.reserve(hits.size());
-    for (HitCand& h : hits) {
-        entries.push_back(std::move(h.entry));
+    if (entries.size() < 2) {
+        return false;
     }
 
     gDisambiguatorScreen.open(entries, screenX * scale, screenY * scale);

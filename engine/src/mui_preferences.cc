@@ -1687,7 +1687,7 @@ namespace {
             } handheldTabs[5] = {
                 { Section::HandheldControls, 1440, "Gamepad & Controls" },
                 { Section::HandheldKeymap, 1502, "Gamepad Keymap" },
-                { Section::HandheldDisplay, 1441, "5.5\" Display & Font" },
+                { Section::HandheldDisplay, tall ? 1748 : 1441, tall ? "Display & Font" : "5.5\" Display & Font" },
                 { Section::HandheldCombat, 1442, "Combat & Exploration" },
                 { Section::HandheldMods, 1443, "Mods & HF 1.6.2D" },
             };
@@ -2732,6 +2732,15 @@ namespace {
             auto resolved = row.dynamicNote(edited);
             noteId = resolved.first;
             noteFallback = resolved.second;
+        }
+        if (tall) {
+            if (noteId == 1684) {
+                noteId = 1749;
+                noteFallback = "Balances density and touch size for your screen";
+            } else if (noteId == 1662) {
+                noteId = 1750;
+                noteFallback = "Small radar, collapsed party badge & mutex interactive cards";
+            }
         }
         if (row.filesAction == FilesAction::OpenCheats && (!inGame || gDude == nullptr)) {
             noteId = 1714;
