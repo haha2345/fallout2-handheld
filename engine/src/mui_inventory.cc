@@ -1116,7 +1116,7 @@ namespace {
         }
         float leftW = std::floor(rect.w * 0.372f);
         float saveBannerH = (showLoadouts && loadoutSaveMode) ? ui.dp(16.0f) : 0.0f;
-        float loadoutH = showLoadouts ? ui.dp(30.0f) : 0.0f;
+        float loadoutH = showLoadouts ? std::max(ui.dp(38.0f), muiMinTouchPx(ui, 38.0f)) : 0.0f;
 
         MuiRect figure = { rect.x, rect.y, leftW, rect.h - (showLoadouts ? loadoutH + saveBannerH + ui.dp(5.0f) : 0.0f) };
         buildFigure(ui, view, figure);
@@ -1581,8 +1581,9 @@ namespace {
 
         if (selected != nullptr) {
             MuiRect btnRect = { content.x, bottomY + actionGap, content.w, actionBtnH };
-            std::u32string actionLabel = muiDecodeGameText(muiText(kTextEquipUse, "Equip / Use"));
-            if (ui.button("inventory.equip_use", btnRect, actionLabel, MuiButtonStyle::Primary)) {
+            bool isEquipped = (selected == view.armor || selected == view.leftHand || selected == view.rightHand);
+            std::u32string actionLabel = muiDecodeGameText(isEquipped ? muiText(1747, "Unequip") : muiText(kTextEquipUse, "Equip / Use"));
+            if (ui.button("inventory.equip_use", btnRect, actionLabel, isEquipped ? MuiButtonStyle::Normal : MuiButtonStyle::Primary)) {
                 muiSkinPlayButtonSound(false);
                 if (selected == view.armor) {
                     move(selected, InventorySlot::Armor, InventoryDropTarget::Backpack, nullptr);

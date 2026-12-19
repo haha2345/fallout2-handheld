@@ -555,12 +555,15 @@ void muiSkinDrawRedButton(const MuiRect& rect, float dpScale, const std::u32stri
         MuiColor domeColor = pressed ? muiRgb(0xB8241C) : kSkinLedRed;
         muiFillCircle(cx, cy, domeR, domeColor);
         if (!pressed) {
-            muiFillCircle(cx - domeR * 0.28f, cy - domeR * 0.28f, domeR * 0.34f, muiRgb(0xFF9E94));
+            // Subtle upper-left specular glint kept clear of centered -/+ glyphs.
+            muiFillCircle(cx - domeR * 0.36f, cy - domeR * 0.36f, domeR * 0.18f, muiRgb(0xFFB8B0, 128));
         }
 
         if (!label.empty()) {
             float fit = muiFitTextSize(label, domeR * 1.7f, textSize > 0.0f ? textSize : 11.0f * s, 8.0f * s);
-            muiDrawTextAligned(label, { rect.x, rect.y + sink, rect.w, rect.h }, fit, muiRgb(0xFFF6EC), MuiAlign::Center, MuiAlign::Center);
+            MuiRect glyphRect = { rect.x, rect.y + sink, rect.w, rect.h };
+            muiDrawTextAligned(label, { glyphRect.x + s * 0.6f, glyphRect.y + s * 0.8f, glyphRect.w, glyphRect.h }, fit, muiRgb(0x3A0906, 190), MuiAlign::Center, MuiAlign::Center);
+            muiDrawTextAligned(label, glyphRect, fit, muiRgb(0xFFF6EC), MuiAlign::Center, MuiAlign::Center);
         }
     }
 

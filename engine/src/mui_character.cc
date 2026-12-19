@@ -881,7 +881,7 @@ namespace {
 
         std::u32string perksLabel = creating
             ? ceText(kTextTraits, "Traits") + U" " + number(2 - characterEditorGetTraitsLeft()) + U"/2"
-            : editorText(kEditorPerks);
+            : ceText(1746, "Perks");
         // Owed perk: dot on the perks tab (as the notice there, only with a
         // perk to choose).
         bool perkOwed = !creating && characterEditorGetPerkOwed() != 0 && !characterEditorGetAvailablePerks().empty();
@@ -1221,6 +1221,15 @@ namespace {
         float statHeight = std::floor(statNominal * scale);
         float derivedHeight = std::floor(derivedNominal * scale);
 
+        // Shared rank column width keeps every SPECIAL numeric box aligned vertically.
+        float sharedRankWidth = ui.dp(44.0f);
+        if (!creating) {
+            for (int stat = 0; stat < PRIMARY_STAT_COUNT; stat++) {
+                std::u32string r = gameText(characterEditorGetPrimaryStatDescription(static_cast<Stat>(stat)));
+                sharedRankWidth = std::max(sharedRankWidth, muiTextWidth(r, rankSize));
+            }
+        }
+
         float y = rect.y;
         for (int stat = 0; stat < PRIMARY_STAT_COUNT; stat++) {
             MuiRect rowRect = { rect.x, y, rect.w, statHeight };
@@ -1231,12 +1240,11 @@ namespace {
             std::u32string rank = gameText(characterEditorGetPrimaryStatDescription(static_cast<Stat>(stat)));
 
             if (creating) {
-                // Name, rank, - value +.
-                float buttonHeight = std::min(ui.dp(40.0f), statHeight - ui.dp(8.0f));
-                float buttonWidth = ui.dp(44.0f);
-                MuiRect plus = { rowRect.right() - ui.dp(6.0f) - buttonWidth, rowRect.centerY() - buttonHeight / 2.0f, buttonWidth, buttonHeight };
-                MuiRect valueRect = { plus.x - ui.dp(40.0f), rowRect.y, ui.dp(40.0f), rowRect.h };
-                MuiRect minus = { valueRect.x - buttonWidth, plus.y, buttonWidth, buttonHeight };
+                // Name, rank, - value +. Keep red dome buttons square with clear row breathing room.
+                float buttonSize = std::min(ui.dp(38.0f), std::max(ui.dp(24.0f), statHeight - ui.dp(10.0f)));
+                MuiRect plus = { rowRect.right() - ui.dp(6.0f) - buttonSize, rowRect.centerY() - buttonSize / 2.0f, buttonSize, buttonSize };
+                MuiRect valueRect = { plus.x - ui.dp(42.0f) - ui.dp(4.0f), rowRect.y, ui.dp(42.0f), rowRect.h };
+                MuiRect minus = { valueRect.x - ui.dp(4.0f) - buttonSize, plus.y, buttonSize, buttonSize };
                 MuiRect rankRect = { minus.x - ui.dp(8.0f) - ui.dp(96.0f), rowRect.y, ui.dp(96.0f), rowRect.h };
 
                 bool pressed;
@@ -1276,8 +1284,7 @@ namespace {
             if (row(ui, id, rowRect, item == Item::PrimaryStat && itemIndex == stat, &pressed)) {
                 select(Item::PrimaryStat, stat);
             }
-            float rankWidth = muiTextWidth(rank, rankSize);
-            MuiRect rankRect = { rowRect.right() - padding - rankWidth, rowRect.y, rankWidth, rowRect.h };
+            MuiRect rankRect = { rowRect.right() - padding - sharedRankWidth, rowRect.y, sharedRankWidth, rowRect.h };
             float counterW = muiSkinIsRetroTheme() ? ui.dp(38.0f) : ui.dp(30.0f);
             MuiRect valueRect = { rankRect.x - ui.dp(8.0f) - counterW, rowRect.y, counterW, rowRect.h };
             float labelSize = muiFitTextSize(label, valueRect.x - rowRect.x - padding * 2.0f, size, ui.dp(11.0f));
@@ -1287,7 +1294,7 @@ namespace {
             } else {
                 muiDrawTextAligned(number(value), valueRect, size, theme.accent, MuiAlign::End, MuiAlign::Center);
             }
-            muiDrawTextAligned(rank, rankRect, rankSize, theme.textDim, MuiAlign::End, MuiAlign::Center);
+            muiDrawTextAligned(rank, rankRect, rankSize, theme.textDim, MuiAlign::Start, MuiAlign::Center);
         }
 
         // Conditions the character has, or that there are none.
@@ -1470,7 +1477,7 @@ namespace {
 
         std::vector<std::u32string> labels;
         for (const auto& info : tabs) {
-            labels.push_back(editorText(info.label));
+            labels.push_back(info.folder == Folder::Perks ? ceText(1746, "Perks") : editorText(info.label));
         }
         MuiTabRow tabRow = muiLayoutTabRow({ rect.x, rect.y, rect.w, tabHeight }, labels, gap, ui.dp(8.0f), ui.dp(tall ? 15.0f : 13.0f), ui.dp(10.0f));
 
