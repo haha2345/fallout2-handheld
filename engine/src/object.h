@@ -61,6 +61,22 @@ int objectEnableOutline(Object* obj, Rect* rect);
 int objectDisableOutline(Object* obj, Rect* rect);
 int _obj_toggle_flat(Object* obj, Rect* rect);
 int objectDestroy(Object* object, Rect* rect);
+
+// Tracks whether a specific Object* is freed by objectDeallocate() within a
+// stack scope (e.g., while executing a script that may destroy its argument).
+class ScopedObjectDestroyWatch {
+public:
+    explicit ScopedObjectDestroyWatch(const Object* obj);
+    ~ScopedObjectDestroyWatch();
+
+    ScopedObjectDestroyWatch(const ScopedObjectDestroyWatch&) = delete;
+    ScopedObjectDestroyWatch& operator=(const ScopedObjectDestroyWatch&) = delete;
+
+    bool destroyed() const;
+
+private:
+    int slot_ = -1;
+};
 int _obj_inven_free(Inventory* inventory);
 bool _obj_action_can_use(Object* obj);
 bool _obj_action_can_talk_to(Object* obj);

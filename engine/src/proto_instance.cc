@@ -1365,9 +1365,16 @@ static UseItemResultCode _protinst_default_use_item(Object* user, Object* target
 // returns 0 on success, -1 on error, 1 to remove item
 UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Object* item)
 {
+    ScopedObjectDestroyWatch itemWatch(item);
+    ScopedObjectDestroyWatch targetWatch(targetObj);
+
     int hookResult = scriptHooks_UseItemOn(critter, targetObj, item);
     if (hookResult != -1) {
         return static_cast<UseItemResultCode>(hookResult);
+    }
+
+    if (itemWatch.destroyed() || targetWatch.destroyed()) {
+        return USE_ITEM_RESULT_ERROR;
     }
 
     int messageId = -1;
@@ -1411,6 +1418,10 @@ UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Ob
             scriptSetObjects(itemSid, critter, targetObj);
             scriptExecProc(itemSid, SCRIPT_PROC_USE_OBJ_ON);
 
+            if (itemWatch.destroyed() || targetWatch.destroyed()) {
+                return USE_ITEM_RESULT_ERROR;
+            }
+
             if (scriptGetScript(itemSid, &itemScript) == -1) {
                 return USE_ITEM_RESULT_ERROR;
             }
@@ -1431,11 +1442,18 @@ UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Ob
         scriptSetObjects(targetSid, critter, item);
         scriptExecProc(targetSid, SCRIPT_PROC_USE_OBJ_ON);
 
+        if (itemWatch.destroyed()) {
+            return USE_ITEM_RESULT_ERROR;
+        }
+
         if (scriptGetScript(targetSid, &targetScript) == -1) {
             return USE_ITEM_RESULT_ERROR;
         }
 
         if (!targetScript->scriptOverrides) {
+            if (targetWatch.destroyed()) {
+                return USE_ITEM_RESULT_ERROR;
+            }
             return _protinst_default_use_item(critter, targetObj, item);
         }
 
@@ -1477,9 +1495,14 @@ UseItemResultCode objectUseItemOnInternal(Object* critter, Object* targetObj, Ob
 // 0x49C5FC
 UseItemResultCode objectUseItemOn(Object* user, Object* targetObj, Object* item)
 {
+    ScopedObjectDestroyWatch itemWatch(item);
     UseItemResultCode rc = objectUseItemOnInternal(user, targetObj, item);
 
     if (rc == USE_ITEM_RESULT_REMOVE) {
+        if (itemWatch.destroyed()) {
+            scriptsExecMapUpdateProc();
+            return USE_ITEM_RESULT_OK;
+        }
         if (user != nullptr) {
             ObjectFlags flags = item->flags & OBJECT_IN_ANY_HAND;
             itemRemoveWithReason(user, item, 1, RemoveInventoryObjectHookReason::UseDrugOn);

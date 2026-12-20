@@ -779,6 +779,10 @@ char* itemGetDescription(Object* obj)
 // 0x477AFC
 ItemType itemGetType(Object* item)
 {
+    if (item == nullptr) {
+        return ITEM_TYPE_MISC;
+    }
+
     const ProtoId protoId = item;
     if (protoId.objectType() != OBJ_TYPE_ITEM) {
         return ITEM_TYPE_MISC;
@@ -788,8 +792,10 @@ ItemType itemGetType(Object* item)
         return ITEM_TYPE_MISC;
     }
 
-    Proto* proto;
-    protoGetProto(protoId, &proto);
+    Proto* proto = nullptr;
+    if (protoGetProto(protoId, &proto) == -1 || proto == nullptr) {
+        return ITEM_TYPE_MISC;
+    }
 
     return proto->item.type;
 }
