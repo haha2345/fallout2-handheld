@@ -170,6 +170,9 @@ void ScriptHookCall::call()
     const auto& hooksOfType = scriptHooks[_hookType];
     for (int i = static_cast<int>(hooksOfType.size()) - 1; i >= 0; --i) {
         const auto& hook = hooksOfType[i];
+        if (hook.program == nullptr || (hook.program->flags & PROGRAM_FLAG_FATAL_ERROR) != 0) {
+            continue;
+        }
         _scriptArgs = 0;
         _scriptRetVals = 0;
         programExecuteProcedure(hook.program, hook.procedureIndex);

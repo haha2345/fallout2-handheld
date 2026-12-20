@@ -2828,7 +2828,9 @@ static void programSetupCallWithReturnVal(Program* program, int address, int ret
 
     programStackPushInteger(program, program->windowId);
 
-    program->flags &= ~0xFFFF;
+    // Preserve PROGRAM_FLAG_FATAL_ERROR so a dead script cannot be revived
+    // by a subsequent procedure call (which would also leak stack frames).
+    program->flags = (program->flags & ~0xFFFF) | (program->flags & PROGRAM_FLAG_FATAL_ERROR);
     program->instructionPointer = address;
 }
 
@@ -2893,6 +2895,9 @@ void programExecuteProcedureAsync(Program* program, int procedureIndex)
         procedureIdentifier = programGetIdentifier(program, stackReadInt32(procedurePtr, offsetof(Procedure, nameOffset)));
         externalProgram = externalProcedureGetProgram(procedureIdentifier, &externalProcedureAddress, &externalProcedureArgumentCount);
         if (externalProgram != nullptr) {
+            if ((externalProgram->flags & PROGRAM_FLAG_FATAL_ERROR) != 0) {
+                return;
+            }
             if (externalProcedureArgumentCount == 0) {
             } else {
                 _interpretOutput("External procedure cannot take arguments in interrupt context");
@@ -2952,6 +2957,10 @@ int programFindProcedure(Program* program, const char* name)
 // 0x46DD2C
 void programExecuteProcedure(Program* program, int procedureIndex)
 {
+    if (program == nullptr || (program->flags & PROGRAM_FLAG_FATAL_ERROR) != 0) {
+        return;
+    }
+
     unsigned char* procedurePtr;
     char* procedureIdentifier;
     int procedureAddress;
@@ -2968,6 +2977,9 @@ void programExecuteProcedure(Program* program, int procedureIndex)
         procedureIdentifier = programGetIdentifier(program, stackReadInt32(procedurePtr, offsetof(Procedure, nameOffset)));
         externalProgram = externalProcedureGetProgram(procedureIdentifier, &externalProcedureAddress, &externalProcedureArgumentCount);
         if (externalProgram != nullptr) {
+            if ((externalProgram->flags & PROGRAM_FLAG_FATAL_ERROR) != 0) {
+                return;
+            }
             if (externalProcedureArgumentCount == 0) {
                 // NOTE: Uninline.
                 setupExternalCall(program, externalProgram, externalProcedureAddress, 32);
@@ -3016,7 +3028,7 @@ void programProcessProcedureEvents(Program* program)
     int data;
     jmp_buf env;
 
-    if (interpreterEventsSuspended) {
+    if (interpreterEventsSuspended || program == nullptr || (program->flags & PROGRAM_FLAG_FATAL_ERROR) != 0) {
         return;
     }
 
