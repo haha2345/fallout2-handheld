@@ -1837,6 +1837,10 @@ int _make_path(Object* object, int from, int to, unsigned char* rotations, int r
 // 0x415EFC
 int pathfinderFindPath(Object* object, int from, int to, unsigned char* rotations, int requireEmptyDest, PathBuilderCallback* callback)
 {
+    if (object == nullptr || from < 0 || from >= HEX_GRID_SIZE || to < 0 || to >= HEX_GRID_SIZE) {
+        return 0;
+    }
+
     if (requireEmptyDest) {
         if (callback(object, to, object->elevation) != nullptr) {
             return 0;
@@ -1886,7 +1890,7 @@ int pathfinderFindPath(Object* object, int from, int to, unsigned char* rotation
 
         PathNode* prev = nullptr;
         int v12 = 0;
-        for (int index = 0; v12 < openPathNodeListLength; index += 1) {
+        for (int index = 0; index < PATH_NODE_CAPACITY && v12 < openPathNodeListLength; index += 1) {
             PathNode* curr = &(gOpenPathNodeList[index]);
             if (curr->tile != -1) {
                 v12++;
@@ -1895,6 +1899,10 @@ int pathfinderFindPath(Object* object, int from, int to, unsigned char* rotation
                     v63 = index;
                 }
             }
+        }
+
+        if (v63 == -1) {
+            return 0;
         }
 
         PathNode* curr = &(gOpenPathNodeList[v63]);
