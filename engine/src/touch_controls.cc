@@ -1425,6 +1425,16 @@ static void radialMenuClose()
     gRadialMenu.highlightedItem = -1;
 }
 
+bool touchControlsIsRadialMenuOpen()
+{
+    return gRadialMenu.open;
+}
+
+void touchControlsCloseRadialMenu()
+{
+    radialMenuClose();
+}
+
 // The map's menu lasts as long as the map takes input: what starts under it
 // (a talk the dude walked to, a window) would stay behind the menu, which is
 // the top screen and takes the touches. A combat offers other actions, another

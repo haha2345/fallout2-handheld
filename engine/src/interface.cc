@@ -19,6 +19,7 @@
 #include "display_monitor.h"
 #include "draw.h"
 #include "endgame.h"
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_mouse.h"
 #include "game_sound.h"
@@ -1680,6 +1681,9 @@ static void interfaceReloadSpendingActionPoints()
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
                 cheatRestoreDudeApIfEnabled();
             }
+        } else {
+            soundPlayFile("iisxxxx1");
+            explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
         }
     } else {
         _intface_item_reload();
@@ -1743,6 +1747,9 @@ void _intface_use_item()
 
                 interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
                 cheatRestoreDudeApIfEnabled();
+            } else {
+                soundPlayFile("iisxxxx1");
+                explorationUxShowWorldFeedback(gDude, -1, WorldFeedbackKind::Blocked, 1497, "Not enough AP");
             }
         } else {
             objectUseItem(gDude, ptr->item);

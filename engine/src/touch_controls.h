@@ -67,6 +67,12 @@ void touchControlsMoveView(float dx, float dy, float zoomFactor, float anchorX, 
 // Closes radial menu and forgets combat selection.
 void touchControlsReset();
 
+// Returns true while the long-press object action radial menu (`gRadialMenu`) is open.
+bool touchControlsIsRadialMenuOpen();
+
+// Closes the long-press object action radial menu (`gRadialMenu`) if open.
+void touchControlsCloseRadialMenu();
+
 // Shows action menu items (`GAME_MOUSE_ACTION_MENU_ITEM_*`) in radial menu
 // around the point and waits for selection. Returns index of the selected
 // item or -1 if the menu was cancelled.

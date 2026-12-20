@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <unordered_set>
 #include <vector>
 
 #ifdef __ANDROID__
@@ -25,6 +26,7 @@
 #include "settings.h"
 #include "svga.h"
 #include "touch.h"
+#include "touch_controls.h"
 #include "touch_log.h"
 
 namespace fallout {
@@ -1160,6 +1162,8 @@ bool MuiContext::tappedOutside(const MuiRect& rect)
     return !rect.contains(gPointer.startX, gPointer.startY) && !rect.contains(gPointer.x, gPointer.y) && !gPointer.moved;
 }
 
+static std::unordered_set<MuiScreen*> gLastActiveModals;
+
 void muiPush(MuiScreen* screen)
 {
     bool isModal = screen != nullptr && screen->modal;
@@ -1174,12 +1178,14 @@ void muiPush(MuiScreen* screen)
     // New screen doesn't continue a touch that started below it.
     gActiveId.clear();
     if (isModal) {
+        muiRadialClose();
         resetModalTransitionInput();
     }
 }
 
 void muiRemove(MuiScreen* screen)
 {
+    gLastActiveModals.erase(screen);
     muiFocusRemoveScope(screen);
     auto it = std::find(gScreens.begin(), gScreens.end(), screen);
     if (it != gScreens.end()) {
@@ -1295,7 +1301,14 @@ void muiRunModal(MuiScreen* screen)
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
-        if (keyCode == KEY_ESCAPE || (gamepadIsActive() && !muiRadialIsOpen() && gamepadUiJustPressed(GamepadButton::B))) {
+        if (keyCode == KEY_ESCAPE) {
+            if (muiRadialIsOpen()) {
+                muiRadialClose();
+            } else {
+                gModalLoopHandledBack = true;
+                screen->back();
+            }
+        } else if (gamepadIsActive() && !muiRadialIsOpen() && gamepadUiJustPressed(GamepadButton::B)) {
             gModalLoopHandledBack = true;
             screen->back();
         } else if (keyCode != -1) {
@@ -1396,6 +1409,33 @@ void muiRender(SDL_Renderer* renderer)
     context.safe = gSafeRect;
     context.now = now;
 
+    // Promote modal screens that just transitioned isActive(): false -> true
+    // so lazy persistent screens (Inventory/Loot/Barter/Talk) appear above
+    // earlier-pushed modals while preserving relative order among screens
+    // that became active on the same frame.
+    std::vector<MuiScreen*> newlyActiveModals;
+    for (MuiScreen* screen : gScreens) {
+        if (screen->modal && screen->isActive() && gLastActiveModals.find(screen) == gLastActiveModals.end()) {
+            newlyActiveModals.push_back(screen);
+        }
+    }
+    if (!newlyActiveModals.empty()) {
+        for (MuiScreen* screen : newlyActiveModals) {
+            auto it = std::find(gScreens.begin(), gScreens.end(), screen);
+            if (it != gScreens.end()) {
+                gScreens.erase(it);
+                gScreens.push_back(screen);
+            }
+        }
+        gActiveId.clear();
+    }
+    gLastActiveModals.clear();
+    for (MuiScreen* screen : gScreens) {
+        if (screen->modal && screen->isActive()) {
+            gLastActiveModals.insert(screen);
+        }
+    }
+
     // Copy: screens may push/remove screens while building.
     std::vector<MuiScreen*> screens = gScreens;
     MuiScreen* top = topScreen();
@@ -1407,6 +1447,8 @@ void muiRender(SDL_Renderer* renderer)
         if (radialOpen) {
             muiRadialClose();
             radialOpen = false;
+        } else if (touchControlsIsRadialMenuOpen()) {
+            touchControlsCloseRadialMenu();
         } else {
             muiDispatchBack(screens);
         }

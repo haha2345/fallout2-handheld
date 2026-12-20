@@ -290,6 +290,7 @@ namespace {
     float gTouchButtonsAlpha = 1.0f;
     unsigned int gTouchAlphaLastMs = 0;
     EndTurnConfirmState gEndTurnConfirm;
+    HudElementId gEndTurnConfirmButton = HudElementId::Count;
 
     enum RadialSysId {
         kRadialSysInventory = 1,
@@ -502,13 +503,16 @@ namespace {
         muiShowActionList(
             "hud.orders", items, button, button,
             [](int index) {
+                if (!gEnabled || !interfaceBarEnabled()) {
+                    return;
+                }
                 if (index >= 0 && index < static_cast<int>(gPartyOrders.size())) {
                     _gsound_med_butt_press(-1, 0);
                     const std::vector<int>& keys = gPartyOrders[index].keys;
                     sfall_kb_press_hotkey(keys.data(), static_cast<int>(keys.size()));
                 }
             },
-            []() { return hudVisible(); });
+            []() { return hudVisible() && gEnabled; });
     }
 
     // While the game waits for a skill's or Use-On item's target: show active action at the top.
@@ -685,7 +689,7 @@ namespace {
 
         bool isConfirmableEndTurn = (id == HudElementId::EndTurn)
             || (id == HudElementId::EndCombat && settings.enhancements.combat_end_buttons_by_situation && gCombatEndOutlook == CombatEndOutlook::EndsThisRound);
-        bool confirmArmed = isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive() && gEndTurnConfirm.isArmed(ui.now);
+        bool confirmArmed = isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive() && gEndTurnConfirmButton == id && gEndTurnConfirm.isArmed(ui.now);
 
         const MuiThemePalette& pal = muiSkinPalette();
         if (id == HudElementId::EndTurn || id == HudElementId::EndCombat) {
@@ -741,13 +745,19 @@ namespace {
         }
 
         if (isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive()) {
+            if (gEndTurnConfirmButton != id) {
+                gEndTurnConfirm.reset();
+                gEndTurnConfirmButton = id;
+            }
             if (!gEndTurnConfirm.armOrConfirm(ui.now)) {
                 muiSkinPlayButtonSound(false);
                 muiNotify(text({ 1466, "Tap again to End Turn" }), MuiNoticeKind::Warning);
                 return;
             }
+            gEndTurnConfirmButton = HudElementId::Count;
         } else {
             gEndTurnConfirm.reset();
+            gEndTurnConfirmButton = HudElementId::Count;
         }
 
         if (id == HudElementId::Log) {
@@ -1854,7 +1864,7 @@ namespace {
         muiPopClip();
     }
 
-    // On the map: closes radial wheel, then log, then opens game's menu (Esc).
+    // On the map: closes radial wheel, action menu, log, targeting mode, then opens game's menu (Esc).
     void HudScreen::back()
     {
         if (muiRadialIsOpen()) {
@@ -1862,8 +1872,18 @@ namespace {
             return;
         }
 
+        if (touchControlsIsRadialMenuOpen()) {
+            touchControlsCloseRadialMenu();
+            return;
+        }
+
         if (gLogOpen) {
             gLogOpen = false;
+            return;
+        }
+
+        if (touchControlsIsTargetingMode(gameMouseGetMode())) {
+            gameCommandPost(GameCommandType::Hud, kEventCancelTarget);
             return;
         }
 
@@ -1965,7 +1985,12 @@ namespace {
         bool partyOrders = partyOrdersAvailable();
         bool tacticalView = settings.enhancements.tactical_view;
         if (gCombatButtonsEnabled) {
-            gCombatEndOutlook = combatEndOutlook();
+            CombatEndOutlook outlook = combatEndOutlook();
+            if (outlook != gCombatEndOutlook) {
+                gCombatEndOutlook = outlook;
+                gEndTurnConfirm.reset();
+                gEndTurnConfirmButton = HudElementId::Count;
+            }
         }
         bool bySituation = settings.enhancements.combat_end_buttons_by_situation;
         bool endTurn = !bySituation || gCombatEndOutlook != CombatEndOutlook::EndsThisRound;
@@ -2280,7 +2305,8 @@ namespace {
 
         if (gLogOpen) {
             float top = std::max(systemGroup.bottom() + gap, statusCapsuleRect.h > 0.0f ? (statusCapsuleRect.bottom() + gap) : 0.0f);
-            buildLog(ui, { left, top, std::max(right - left, ui.dp(120.0f)), std::max(bottom - top, ui.dp(80.0f)) });
+            float logBottom = cancelTargeting ? std::min(bottom, safe.bottom() - ui.dp(56.0f)) : bottom;
+            buildLog(ui, { left, top, std::max(right - left, ui.dp(120.0f)), std::max(logBottom - top, ui.dp(80.0f)) });
             muiNotifyHudArea({}, true);
         } else {
             float toastHeight = ui.dp(4.0f * 26.0f);
@@ -2294,12 +2320,17 @@ namespace {
         }
 
         if (muiRadialIsOpen()) {
+            if (!gEnabled || gameUiIsDisabled()) {
+                muiRadialClose();
+            } else {
+                ui.isInteractive = baseInteractive && gEnabled && !gameUiIsDisabled();
+                muiRadialRender(ui);
+            }
+        }
+        if (!muiRadialIsOpen()) {
             ui.isInteractive = baseInteractive;
-            muiRadialRender(ui);
-        } else {
+            combatTacticsDrawHudInteractive(ui);
             if (!gLogOpen) {
-                ui.isInteractive = baseInteractive;
-                combatTacticsDrawHudInteractive(ui);
                 explorationUxDrawHudInteractive(ui);
             }
             ui.isInteractive = baseInteractive;
@@ -2405,6 +2436,9 @@ void touchHudHide()
 void touchHudSetEnabled(bool enabled)
 {
     gEnabled = enabled;
+    if (!enabled && muiRadialIsOpen()) {
+        muiRadialClose();
+    }
 }
 
 void touchHudSetActionPoints(int actionPoints, int bonusActionPoints, int maxActionPoints)
@@ -2423,6 +2457,7 @@ void touchHudSetCombatButtons(bool visible, bool enabled)
     }
     if (!visible || !enabled) {
         gEndTurnConfirm.reset();
+        gEndTurnConfirmButton = HudElementId::Count;
     }
 }
 
@@ -2540,7 +2575,7 @@ bool touchHudHandleEvent(int eventCode)
 
 void touchHudOpenSystemRadial(float centerX, float centerY)
 {
-    if (!gInitialized || !hudVisible()) {
+    if (!gInitialized || !hudVisible() || !gEnabled || gameUiIsDisabled() || muiHasModal() || windowIsModalShown()) {
         return;
     }
 
@@ -2592,7 +2627,7 @@ void touchHudOpenSystemRadial(float centerX, float centerY)
 
 void touchHudOpenTacticalRadial(float centerX, float centerY)
 {
-    if (!gInitialized || !hudVisible()) {
+    if (!gInitialized || !hudVisible() || !gEnabled || gameUiIsDisabled() || muiHasModal() || windowIsModalShown()) {
         return;
     }
 

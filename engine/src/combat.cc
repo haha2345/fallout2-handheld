@@ -37,6 +37,7 @@
 #include "memory.h"
 #include "message.h"
 #include "mui.h"
+#include "mui_radial.h"
 #include "object.h"
 #include "party_member.h"
 #include "perk.h"
@@ -2713,6 +2714,8 @@ static void _combat_begin(Object* attacker)
     animationStop();
     tickersRemove(_dude_fidget);
     explorationUxReset();
+    muiRadialClose();
+    touchControlsReset();
     _combat_elev = gElevation;
 
     if (!isInCombat()) {
@@ -2881,6 +2884,7 @@ void _combat_update_critter_outline_for_los(Object* critter, bool enableOutline)
 static void _combat_over()
 {
     // CE: Forget combat target selection of touch controls.
+    muiRadialClose();
     touchControlsReset();
 
     if (_game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE
@@ -3363,7 +3367,7 @@ static int _combat_input()
 
         bool suppressReloadCmd = false;
         bool suppressHighlightCmd = false;
-        if (!muiHasModal() && gamepadIsActive() && !gameUiIsDisabled() && gameMouseIsMapInputEnabled()
+        if (!muiHasModal() && !muiRadialIsOpen() && gamepadIsActive() && !gameUiIsDisabled() && gameMouseIsMapInputEnabled()
             && !touchControlsIsTargetingMode(gameMouseGetMode())
             && !touchControlsGamepadHandledTargetingFrame()) {
             if (combatTacticsHandleGamepadInput(&suppressReloadCmd)) {
@@ -3448,7 +3452,11 @@ static int _combat_input()
             }
         } else {
             _scripts_check_state_in_combat();
-            gameHandleKey(keyCode, true);
+            if (!muiRadialIsOpen()) {
+                gameHandleKey(keyCode, true);
+            } else if (keyCode == KEY_ESCAPE) {
+                muiRadialClose();
+            }
             if (hasCommand) {
                 bool suppressed = (suppressReloadCmd && command.type == GameCommandType::Reload)
                     || (suppressHighlightCmd && command.type == GameCommandType::Hud && command.value == 2);
@@ -3586,6 +3594,7 @@ static int _combat_turn(Object* obj, bool reloadedDuringCombat)
                 combatTacticsSetCombatants(_combat_list, _list_com, _list_total);
 
                 if (_combat_input() == -1) {
+                    muiRadialClose();
                     gameUiDisable(1);
                     gameMouseSetCursor(MOUSE_CURSOR_WAIT_WATCH);
                     obj->data.critter.combat.damageLastTurn = 0;
@@ -3627,6 +3636,7 @@ static int _combat_turn(Object* obj, bool reloadedDuringCombat)
         _combat_turn_run();
 
         if (obj == gDude) {
+            muiRadialClose();
             gameUiDisable(1);
             gameMouseSetCursor(MOUSE_CURSOR_WAIT_WATCH);
             interfaceBarEndButtonsRenderRedLights();
@@ -5985,6 +5995,7 @@ static int calledShotSelectHitLocation(Object* critter, HitLocation* hitLocation
             gameUiEnable();
         }
 
+        muiRadialClose();
         int rc = muiSelectCalledShot(critter, hitMode, hitLocation);
 
         if (gameUiWasDisabled) {

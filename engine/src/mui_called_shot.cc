@@ -182,13 +182,13 @@ namespace {
         float right = safe.right();
 
         MuiRect rect;
-        for (HudElementId id : { HudElementId::Skills, HudElementId::Highlight, HudElementId::Sneak, HudElementId::Log }) {
+        for (HudElementId id : { HudElementId::Skills, HudElementId::Highlight, HudElementId::Sneak, HudElementId::Log, HudElementId::RadialSystem, HudElementId::RadialTactical }) {
             if (touchHudGetElementRect(id, &rect) && rect.w > 0.0f) {
                 left = std::max(left, rect.right() + gap);
             }
         }
 
-        for (HudElementId id : { HudElementId::Menu, HudElementId::QuickSave, HudElementId::Inventory, HudElementId::Map }) {
+        for (HudElementId id : { HudElementId::Menu, HudElementId::QuickSave, HudElementId::StatusCapsule, HudElementId::Inventory, HudElementId::Map }) {
             if (touchHudGetElementRect(id, &rect) && rect.w > 0.0f) {
                 top = std::max(top, rect.bottom() + gap);
             }

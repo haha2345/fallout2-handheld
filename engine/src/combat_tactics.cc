@@ -17,6 +17,7 @@
 #include "actions.h"
 #include "animation.h"
 #include "art.h"
+#include "cheat_controller.h"
 #include "combat.h"
 #include "combat_tactics_logic.h"
 #include "critter.h"
@@ -1773,6 +1774,7 @@ void combatTacticsOpenQuickMeds()
             combatTacticsInvalidateMoveUndo();
             gDude->data.critter.combat.ap = std::max(gDude->data.critter.combat.ap - medApCost, 0);
             interfaceRenderActionPoints(gDude->data.critter.combat.ap, _combat_free_move);
+            cheatRestoreDudeApIfEnabled();
         }
     } else {
         _action_use_an_item_on_object(gDude, gDude, screen.chosenItem);
@@ -2100,7 +2102,74 @@ void combatTacticsDrawOverlay(MuiContext& ui)
             continue;
         }
 
+        const MuiRect safeArea = ui.safeRect().inset(ui.dp(4.0f));
+        const bool avoidTopHud = !muiHasModal() && touchHudIsEnabled();
+        const float hudPad = ui.dp(4.0f);
+        const HudElementId kTopHudIds[] = {
+            HudElementId::Menu,
+            HudElementId::QuickSave,
+            HudElementId::QuickLoad,
+            HudElementId::StatusCapsule,
+            HudElementId::Inventory,
+            HudElementId::Character,
+            HudElementId::Pipboy,
+            HudElementId::Map,
+        };
+        auto overlapsTopHud = [&](const MuiRect& rCheck, float* outPushBottom) -> bool {
+            if (!avoidTopHud) {
+                return false;
+            }
+            bool hit = false;
+            float pushY = rCheck.y;
+            for (HudElementId id : kTopHudIds) {
+                MuiRect r {};
+                if (!touchHudGetElementRect(id, &r) || r.w <= 0.0f || r.h <= 0.0f || r.centerY() >= safeArea.centerY()) {
+                    continue;
+                }
+                if (rCheck.x < r.right() + hudPad && rCheck.right() > r.x - hudPad
+                    && rCheck.y < r.bottom() + hudPad && rCheck.bottom() > r.y - hudPad) {
+                    pushY = std::max(pushY, r.bottom() + hudPad);
+                    hit = true;
+                }
+            }
+            if (outPushBottom != nullptr) {
+                *outPushBottom = pushY;
+            }
+            return hit;
+        };
+
         float topY = objRect.y - ui.dp(5.0f);
+        bool stackPushed = false;
+        float stackBottomY = 0.0f;
+
+        auto placeOverlayRect = [&](float width, float height, float gapAfter) -> MuiRect {
+            float x = std::clamp(objRect.centerX() - width * 0.5f, safeArea.x, std::max(safeArea.x, safeArea.right() - width));
+            float y = stackPushed ? stackBottomY : (topY - height);
+            MuiRect rect = { x, std::max(y, safeArea.y), width, height };
+            if (!stackPushed) {
+                float pushY = rect.y;
+                if (y < safeArea.y || overlapsTopHud(rect, &pushY)) {
+                    stackPushed = true;
+                    rect.y = std::max({ safeArea.y, pushY, stackBottomY });
+                    for (int pass = 0; pass < 2 && overlapsTopHud(rect, &pushY); pass++) {
+                        rect.y = pushY;
+                    }
+                }
+            } else {
+                float pushY = rect.y;
+                for (int pass = 0; pass < 2 && overlapsTopHud(rect, &pushY); pass++) {
+                    rect.y = pushY;
+                }
+            }
+            rect.y = std::min(rect.y, std::max(safeArea.y, safeArea.bottom() - height));
+            if (stackPushed) {
+                stackBottomY = rect.bottom() + gapAfter;
+            } else {
+                topY = rect.y - gapAfter;
+                stackBottomY = std::max(stackBottomY, rect.bottom() + gapAfter);
+            }
+            return rect;
+        };
 
         // Compact HP bar & optional numeric HP (settings.handheld.health_bars: 0=off, 1=bar, 2=bar+numbers).
         int hbMode = std::clamp(settings.handheld.health_bars, 0, 2);
@@ -2111,7 +2180,7 @@ void combatTacticsDrawOverlay(MuiContext& ui)
 
             float barW = ui.dp(hbMode >= 2 ? 44.0f : 36.0f);
             float barH = ui.dp(5.0f);
-            MuiRect barBg = { objRect.centerX() - barW * 0.5f, topY - barH, barW, barH };
+            MuiRect barBg = placeOverlayRect(barW, barH, ui.dp(3.0f));
 
             muiFillRect(barBg, kSkinCrtShadow.withAlpha(230));
             MuiColor fillCol = ratio > 0.6f ? kSkinCrtGreen : (ratio > 0.3f ? kSkinAmber : kSkinDangerRed);
@@ -2120,7 +2189,6 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 muiFillRect({ barBg.x + ui.dp(1.0f), barBg.y + ui.dp(1.0f), fillW, std::max(barBg.h - ui.dp(2.0f), 1.0f) }, fillCol);
             }
             muiStrokeRoundRect(barBg, ui.dp(1.0f), ui.dp(1.0f), isLocked ? kSkinFocusGold : kSkinSteelDark);
-            topY = barBg.y - ui.dp(3.0f);
 
             if (hbMode >= 2) {
                 std::string hpStr = std::to_string(hp) + "/" + std::to_string(maxHp);
@@ -2128,8 +2196,8 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 float numSize = ui.dp(10.0f);
                 float numW = muiTextWidth(hpText, numSize);
                 float numH = muiLineHeight(numSize);
-                muiDrawTextShadowed(hpText, objRect.centerX() - numW * 0.5f, topY - numH, numSize, fillCol);
-                topY -= numH + ui.dp(2.0f);
+                MuiRect numRect = placeOverlayRect(numW, numH, ui.dp(2.0f));
+                muiDrawTextShadowed(hpText, numRect.x, numRect.y, numSize, fillCol);
             }
         }
 
@@ -2172,8 +2240,9 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 }
                 totalW += w;
             }
-            float bx = objRect.centerX() - totalW * 0.5f;
-            float by = topY - badgeH;
+            MuiRect rowRect = placeOverlayRect(totalW, badgeH, ui.dp(3.0f));
+            float bx = rowRect.x;
+            float by = rowRect.y;
             for (size_t i = 0; i < badges.size(); i++) {
                 MuiRect chip = { bx, by, widths[i], badgeH };
                 muiFillRoundRect(chip, ui.dp(3.0f), kSkinCrtBg.withAlpha(230));
@@ -2181,46 +2250,10 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 muiDrawTextAligned(badges[i].label, chip, badgeSize, badges[i].color, MuiAlign::Center, MuiAlign::Center);
                 bx += widths[i] + badgeGap;
             }
-            topY = by - ui.dp(3.0f);
         }
 
         // Locked target high-contrast Hit/AP capsule (1348/1349) & Friendly Fire warning (1347).
         if (isLocked) {
-            const MuiRect safeArea = ui.safeRect().inset(ui.dp(4.0f));
-            const bool avoidTopHud = !muiHasModal() && touchHudIsEnabled();
-            const float hudPad = ui.dp(4.0f);
-            const HudElementId kTopHudIds[] = {
-                HudElementId::Menu,
-                HudElementId::QuickSave,
-                HudElementId::QuickLoad,
-                HudElementId::StatusCapsule,
-                HudElementId::Inventory,
-                HudElementId::Character,
-                HudElementId::Pipboy,
-                HudElementId::Map,
-            };
-            auto overlapsTopHud = [&](const MuiRect& pillRect, float* outPushBottom) -> bool {
-                if (!avoidTopHud) {
-                    return false;
-                }
-                bool hit = false;
-                float pushY = pillRect.y;
-                for (HudElementId id : kTopHudIds) {
-                    MuiRect r {};
-                    if (!touchHudGetElementRect(id, &r) || r.w <= 0.0f || r.h <= 0.0f || r.centerY() >= safeArea.centerY()) {
-                        continue;
-                    }
-                    if (pillRect.x < r.right() + hudPad && pillRect.right() > r.x - hudPad
-                        && pillRect.y < r.bottom() + hudPad && pillRect.bottom() > r.y - hudPad) {
-                        pushY = std::max(pushY, r.bottom() + hudPad);
-                        hit = true;
-                    }
-                }
-                if (outPushBottom != nullptr) {
-                    *outPushBottom = pushY;
-                }
-                return hit;
-            };
             auto drawClampedPill = [&](const std::u32string& text, float centerX, float bottomY, float size, MuiColor fg, MuiColor bg, MuiColor border, float fallbackBelowY) -> MuiRect {
                 float textW = muiTextWidth(text, size);
                 float lineH = muiLineHeight(size);
@@ -2229,22 +2262,26 @@ void combatTacticsDrawOverlay(MuiContext& ui)
                 float w = std::round(textW + padX * 2.0f);
                 float h = std::round(lineH + padY * 2.0f);
                 float cx = std::clamp(centerX, safeArea.x + w * 0.5f, std::max(safeArea.x + w * 0.5f, safeArea.right() - w * 0.5f));
-                float py = std::max(bottomY - h, safeArea.y);
+                float py = stackPushed ? std::max(fallbackBelowY, stackBottomY) : std::max(bottomY - h, safeArea.y);
                 MuiRect pillRect = { std::round(cx - w * 0.5f), py, w, h };
 
                 float pushY = py;
                 if (overlapsTopHud(pillRect, &pushY)) {
-                    pillRect.y = (fallbackBelowY > 0.0f) ? std::max(fallbackBelowY, pushY) : pushY;
+                    stackPushed = true;
+                    pillRect.y = (fallbackBelowY > 0.0f) ? std::max({ fallbackBelowY, pushY, stackBottomY }) : std::max(pushY, stackBottomY);
                     for (int pass = 0; pass < 2 && overlapsTopHud(pillRect, &pushY); pass++) {
                         pillRect.y = pushY;
                     }
                 }
                 pillRect.y = std::min(pillRect.y, std::max(safeArea.y, safeArea.bottom() - h));
+                if (stackPushed) {
+                    stackBottomY = std::max(stackBottomY, pillRect.bottom() + ui.dp(4.0f));
+                }
                 muiDrawTextPill(text, cx, pillRect.y + h, size, fg, bg, border);
                 return pillRect;
             };
 
-            float hitPillBottom = 0.0f;
+            float hitPillBottom = stackBottomY;
             if (settings.handheld.hit_preview) {
                 HitMode hitMode = HIT_MODE_INVALID;
                 bool aiming = false;

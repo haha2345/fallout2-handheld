@@ -32,6 +32,9 @@ namespace {
         {
             if (open && keepOpen && !keepOpen()) {
                 open = false;
+                if (blocking) {
+                    finished = true;
+                }
             }
             return open;
         }
@@ -146,9 +149,10 @@ namespace {
         muiPopClip();
 
         if (chosen != -1) {
+            auto callback = onChoose;
             close(chosen);
-            if (onChoose) {
-                onChoose(chosen);
+            if (callback) {
+                callback(chosen);
             }
         } else if (ui.tappedOutside(panel)) {
             close(-1);
@@ -235,7 +239,7 @@ void muiPopupAnchor(Object* target, HudElementId fallback, MuiRect* anchor, MuiR
 
 int muiChooseAction(const std::string& id, const std::vector<MuiActionItem>& items, const MuiRect& anchor, const MuiRect& avoid)
 {
-    ActionListScreen& screen = gActionListScreen;
+    ActionListScreen screen;
     screen.id = id;
     screen.items = items;
     screen.anchor = anchor;
