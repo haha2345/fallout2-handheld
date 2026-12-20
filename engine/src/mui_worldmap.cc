@@ -1070,7 +1070,16 @@ namespace {
             float labelWidth = muiTextWidth(label, labelSize) + ui.dp(16.0f);
             float markRadius = ui.dp(9.0f);
             MuiRect labelRect = { x - labelWidth / 2.0f, y + markRadius + ui.dp(4.0f), labelWidth, ui.dp(28.0f) };
-            MuiRect target = { std::min(labelRect.x, x - ui.dp(kTouchRadius)), y - ui.dp(kTouchRadius), std::max(labelRect.w, ui.dp(kTouchRadius) * 2.0f), labelRect.bottom() - (y - ui.dp(kTouchRadius)) };
+            if (labelRect.bottom() > content.bottom()) {
+                labelRect.y = y - markRadius - ui.dp(4.0f) - labelRect.h;
+            }
+            labelRect.x = std::clamp(labelRect.x, content.x, std::max(content.x, content.right() - labelRect.w));
+            labelRect.y = std::clamp(labelRect.y, content.y, std::max(content.y, content.bottom() - labelRect.h));
+            float targetLeft = std::max(content.x, std::min(labelRect.x, x - ui.dp(kTouchRadius)));
+            float targetTop = std::max(content.y, std::min(labelRect.y, y - ui.dp(kTouchRadius)));
+            float targetRight = std::min(content.right(), std::max(labelRect.right(), x + ui.dp(kTouchRadius)));
+            float targetBottom = std::min(content.bottom(), std::max(labelRect.bottom(), y + ui.dp(kTouchRadius)));
+            MuiRect target = { targetLeft, targetTop, std::max(0.0f, targetRight - targetLeft), std::max(0.0f, targetBottom - targetTop) };
 
             bool pressed = false;
             if (ui.touchable("townmap.entrance." + std::to_string(entrance.index), target, &pressed)) {

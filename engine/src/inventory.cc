@@ -71,6 +71,9 @@
 
 namespace fallout {
 
+void muiLootFlushDeferredActions();
+void muiLootClearDeferredActions();
+
 #define INVENTORY_WINDOW_X 80
 #define INVENTORY_WINDOW_Y 0
 
@@ -6424,6 +6427,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
     gLootPartyTargetIndex = &partyTargetIndex;
     gLootPartySwitchesTarget = switchActivePartyTarget;
     gLootActions.clear();
+    muiLootClearDeferredActions();
     gLootCloseRequested = false;
 
     if (inventoryScreensWindowless()) {
@@ -6458,6 +6462,9 @@ int inventoryOpenLooting(Object* looter, Object* target)
 
             if (!gLootActions.empty()) {
                 performLootActions();
+            }
+            if (!isCaughtStealing) {
+                muiLootFlushDeferredActions();
             }
 
             // A desktop keyboard: Esc closes, as in the game.
@@ -6652,6 +6659,7 @@ int inventoryOpenLooting(Object* looter, Object* target)
     gLootPartyTargets = nullptr;
     gLootPartyTargetIndex = nullptr;
     gLootActions.clear();
+    muiLootClearDeferredActions();
 
     if (critterCount != 0) {
         objectListFree(critters);

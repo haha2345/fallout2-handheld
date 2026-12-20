@@ -1559,6 +1559,10 @@ namespace {
 
     void PreferencesScreen::back()
     {
+        if (gamepadIsListeningForRebind()) {
+            gamepadSetListeningForRebind(false);
+            rebindAction = GamepadButton::Count;
+        }
         if (anyChanged()) {
             pendingBack = true;
         } else {

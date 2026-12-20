@@ -70,6 +70,45 @@ namespace {
         Object* source = nullptr;
     };
 
+    struct PendingAreaLootAction {
+        bool takeAll = false;
+        std::vector<AreaLootEntry> entries;
+    };
+
+    std::vector<PendingAreaLootAction> gPendingAreaLootActions;
+
+    bool objectExistsAtElevation(Object* target, MapElevation elevation)
+    {
+        if (target == nullptr) {
+            return false;
+        }
+        for (Object* obj = objectFindFirstAtElevation(elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+            if (obj == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void queueAreaMove(const AreaLootEntry& entry)
+    {
+        PendingAreaLootAction action;
+        action.takeAll = false;
+        action.entries.push_back(entry);
+        gPendingAreaLootActions.push_back(std::move(action));
+    }
+
+    void queueAreaTakeAll(const std::vector<AreaLootEntry>& entries)
+    {
+        if (entries.empty()) {
+            return;
+        }
+        PendingAreaLootAction action;
+        action.takeAll = true;
+        action.entries = entries;
+        gPendingAreaLootActions.push_back(std::move(action));
+    }
+
     bool hasClearAreaLootLos(Object* obj)
     {
         if (gDude == nullptr || obj == nullptr) {
@@ -135,6 +174,9 @@ namespace {
         {
             LootView view;
             bool active = muiIsEnabled() && lootGetView(&view);
+            if (!active || !wasActive) {
+                gPendingAreaLootActions.clear();
+            }
             if (active && !wasActive) {
                 filters[SIDE_LEFT] = MuiItemFilterState();
                 filters[SIDE_RIGHT] = MuiItemFilterState();
@@ -148,6 +190,7 @@ namespace {
 
         void build(MuiContext& ui) override;
         void back() override { lootRequestClose(); }
+        void flushDeferredActions();
 
     private:
         bool wasActive = false;
@@ -169,7 +212,7 @@ namespace {
 
         void collectRightItems(const LootView& view);
         bool moveAreaEntryToLooter(const LootView& view, const AreaLootEntry& entry, bool notifyOverweight, bool* outOverweight = nullptr);
-        void performAreaTakeAll(const LootView& view);
+        void performAreaTakeAll(const LootView& view, const std::vector<AreaLootEntry>& snapshot);
         void buildHeader(MuiContext& ui, const LootView& view, Side side, const MuiRect& rect);
         void buildPartyTabs(MuiContext& ui, const LootView& view, const MuiRect& rect);
         void buildTargetName(MuiContext& ui, const LootView& view, const MuiRect& rect);
@@ -297,6 +340,11 @@ namespace {
         }
 
         if (entry.source == nullptr) {
+            // Re-validate loose ground item existence before dereferencing in
+            // case an earlier queued action or script destroyed it.
+            if (!objectExistsAtElevation(entry.item, view.looter->elevation)) {
+                return false;
+            }
             if (entry.item->tile == -1 || entry.item->owner != nullptr) {
                 return false;
             }
@@ -332,10 +380,8 @@ namespace {
             objectPickup(view.looter, entry.item);
             // objectPickup() may execute a pickup script that destroys entry.item,
             // so validate existence without dereferencing entry.item directly.
-            for (Object* obj = objectFindFirstAtElevation(view.looter->elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
-                if (obj == entry.item) {
-                    return false;
-                }
+            if (objectExistsAtElevation(entry.item, view.looter->elevation)) {
+                return false;
             }
             if (view.leftContainer != nullptr && itemPid != ItemProtoTypeId::Money) {
                 Object* picked = objectGetCarriedObjectByProtoId(view.looter, itemPid);
@@ -344,6 +390,10 @@ namespace {
                 }
             }
             return true;
+        }
+
+        if (entry.source != view.rightOwner && !objectExistsAtElevation(entry.source, view.looter->elevation)) {
+            return false;
         }
 
         int qty = itemGetQuantity(entry.source, entry.item);
@@ -388,13 +438,12 @@ namespace {
         return true;
     }
 
-    void LootScreen::performAreaTakeAll(const LootView& view)
+    void LootScreen::performAreaTakeAll(const LootView& view, const std::vector<AreaLootEntry>& snapshot)
     {
-        if (view.steal || rightAreaItems.empty()) {
+        if (view.steal || snapshot.empty()) {
             return;
         }
 
-        std::vector<AreaLootEntry> snapshot = rightAreaItems;
         int movedCount = 0;
         for (const AreaLootEntry& entry : snapshot) {
             bool overweight = false;
@@ -406,6 +455,30 @@ namespace {
         }
         if (movedCount > 0) {
             soundPlayFile("ib1p1xx1");
+        }
+    }
+
+    void LootScreen::flushDeferredActions()
+    {
+        if (gPendingAreaLootActions.empty()) {
+            return;
+        }
+
+        std::vector<PendingAreaLootAction> pending;
+        pending.swap(gPendingAreaLootActions);
+
+        for (const PendingAreaLootAction& action : pending) {
+            LootView view;
+            if (!lootGetView(&view) || view.steal) {
+                break;
+            }
+            if (action.takeAll) {
+                performAreaTakeAll(view, action.entries);
+            } else if (!action.entries.empty()) {
+                if (moveAreaEntryToLooter(view, action.entries.front(), true)) {
+                    soundPlayFile("iputdown");
+                }
+            }
         }
     }
 
@@ -525,19 +598,14 @@ namespace {
                         if (entry.source == view.rightOwner && view.steal) {
                             queue(LootActionType::Move, entry.item, true);
                         } else {
-                            if (moveAreaEntryToLooter(view, entry, true)) {
-                                soundPlayFile("iputdown");
-                            }
-                            mutatedDirectly = true;
+                            queueAreaMove(entry);
                         }
                     } else if (view.steal) {
                         queue(LootActionType::Move, focusedItem, true);
                     } else {
                         int qty = itemGetQuantity(view.rightOwner, focusedItem);
                         if (qty > 0) {
-                            moveAreaEntryToLooter(view, { focusedItem, qty, view.rightOwner }, true);
-                            soundPlayFile("iputdown");
-                            mutatedDirectly = true;
+                            queueAreaMove({ focusedItem, qty, view.rightOwner });
                         }
                     }
                 } else {
@@ -559,8 +627,7 @@ namespace {
             } else if (!view.steal && !lists[SIDE_RIGHT].empty()) {
                 muiSkinPlayButtonSound(false);
                 if (areaLootMode && areaEligible) {
-                    performAreaTakeAll(view);
-                    mutatedDirectly = true;
+                    queueAreaTakeAll(rightAreaItems);
                 } else {
                     LootAction action;
                     action.type = LootActionType::TakeAll;
@@ -788,9 +855,7 @@ namespace {
                 }
             } else if (tapped && !scrolling) {
                 if (areaActive && index < static_cast<int>(rightAreaItems.size()) && rightAreaItems[index].source != view.rightOwner) {
-                    if (moveAreaEntryToLooter(view, rightAreaItems[index], true)) {
-                        soundPlayFile("iputdown");
-                    }
+                    queueAreaMove(rightAreaItems[index]);
                 } else {
                     queue(LootActionType::Move, item, side == SIDE_RIGHT);
                 }
@@ -819,34 +884,53 @@ namespace {
             volume = number(used) + U"/" + number(capacity);
         }
 
+        float edge = ui.dp(2.0f);
+        float buttonWidth = view.steal ? 0.0f : rect.w * 0.55f;
+        float infoGap = view.steal ? 0.0f : ui.dp(8.0f);
+        float infoMaxW = std::max(0.0f, rect.w - buttonWidth - infoGap - edge);
         float iconSize = ui.dp(tall ? 20.0f : 15.0f);
         float textSize = ui.dp(tall ? 17.0f : 14.0f);
-        float edge = ui.dp(2.0f);
         float iconGap = ui.dp(6.0f);
+        float partsGap = volume.empty() ? 0.0f : ui.dp(14.0f);
         float weightWidth = iconSize + iconGap + muiTextWidth(weight, textSize);
         float volumeWidth = volume.empty() ? 0.0f : iconSize + iconGap + muiTextWidth(volume, textSize);
-        float partsGap = volume.empty() ? 0.0f : ui.dp(14.0f);
-        float weightX = side == SIDE_LEFT ? rect.x + edge : rect.right() - edge - volumeWidth - partsGap - weightWidth;
+        if (weightWidth + partsGap + volumeWidth > infoMaxW && infoMaxW > 0.0f) {
+            partsGap = volume.empty() ? 0.0f : ui.dp(6.0f);
+            iconGap = ui.dp(3.0f);
+            iconSize = ui.dp(tall ? 15.0f : 12.0f);
+            float minTextSize = ui.dp(9.5f);
+            float iconBudget = (volume.empty() ? 1.0f : 2.0f) * (iconSize + iconGap) + partsGap;
+            float textBudget = std::max(0.0f, infoMaxW - iconBudget);
+            float rawTextW = muiTextWidth(weight, textSize) + (volume.empty() ? 0.0f : muiTextWidth(volume, textSize));
+            if (rawTextW > textBudget && rawTextW > 0.0f) {
+                textSize = std::max(minTextSize, textSize * (textBudget / rawTextW));
+            }
+            weightWidth = iconSize + iconGap + muiTextWidth(weight, textSize);
+            volumeWidth = volume.empty() ? 0.0f : iconSize + iconGap + muiTextWidth(volume, textSize);
+        }
+        MuiRect infoRect = { side == SIDE_LEFT ? rect.x + edge : (view.steal ? rect.x : rect.x + buttonWidth + infoGap), rect.y, infoMaxW, rect.h };
+        float weightX = side == SIDE_LEFT ? infoRect.x : infoRect.right() - volumeWidth - partsGap - weightWidth;
+        muiPushClip(infoRect);
         muiDrawIcon(MuiIcon::Weight, weightX + iconSize / 2.0f, rect.centerY(), iconSize, theme.textDim);
-        MuiRect weightRect = { weightX + iconSize + iconGap, rect.y, weightWidth, rect.h };
+        MuiRect weightRect = { weightX + iconSize + iconGap, rect.y, muiTextWidth(weight, textSize) + ui.dp(2.0f), rect.h };
         muiDrawTextAligned(weight, weightRect, textSize, over ? kMuiOverLimit : theme.textDim, MuiAlign::Start, MuiAlign::Center);
         if (!volume.empty()) {
-            float volumeX = rect.right() - edge - volumeWidth;
+            float volumeX = infoRect.right() - volumeWidth;
             muiDrawIcon(MuiIcon::Inventory, volumeX + iconSize / 2.0f, rect.centerY(), iconSize, theme.textDim);
-            muiDrawTextAligned(volume, { volumeX + iconSize + iconGap, rect.y, volumeWidth, rect.h }, textSize, used > capacity ? kMuiOverLimit : theme.textDim, MuiAlign::Start, MuiAlign::Center);
+            muiDrawTextAligned(volume, { volumeX + iconSize + iconGap, rect.y, muiTextWidth(volume, textSize) + ui.dp(2.0f), rect.h }, textSize, used > capacity ? kMuiOverLimit : theme.textDim, MuiAlign::Start, MuiAlign::Center);
         }
+        muiPopClip();
 
         if (view.steal) {
             return;
         }
 
         const std::vector<MuiListItem>& items = lists[side];
-        float buttonWidth = rect.w * 0.55f;
         MuiRect button = { side == SIDE_LEFT ? rect.right() - buttonWidth : rect.x, rect.y, buttonWidth, rect.h };
         bool pressed;
         if (ui.touchable(side == SIDE_LEFT ? "loot.give_all" : "loot.take_all", button, &pressed) && !items.empty()) {
             if (side == SIDE_RIGHT && areaLootMode && isAreaLootEligible(view)) {
-                performAreaTakeAll(view);
+                queueAreaTakeAll(rightAreaItems);
             } else {
                 LootAction action;
                 action.type = side == SIDE_LEFT ? LootActionType::GiveAll : LootActionType::TakeAll;
@@ -956,6 +1040,16 @@ namespace {
     }
 
 } // namespace
+
+void muiLootFlushDeferredActions()
+{
+    gLootScreen.flushDeferredActions();
+}
+
+void muiLootClearDeferredActions()
+{
+    gPendingAreaLootActions.clear();
+}
 
 void muiLootInit()
 {

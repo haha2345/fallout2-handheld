@@ -2410,6 +2410,13 @@ static bool pipboyRestSetGameTime(unsigned int newGameTime, RestEventType eventT
 // CE: The mobile UI's stop button (`pipboyStopRest`).
 static bool gPipboyRestStopRequested = false;
 
+static int gPipboyQueueProcessDepth = 0;
+
+struct ScopedPipboyQueueProcessing {
+    ScopedPipboyQueueProcessing() { gPipboyQueueProcessDepth++; }
+    ~ScopedPipboyQueueProcessing() { gPipboyQueueProcessDepth--; }
+};
+
 void pipboyStopRest()
 {
     gPipboyRestStopRequested = true;
@@ -2453,7 +2460,12 @@ static bool pipboyRest(int hours, int minutes, int duration)
                 unsigned int nextEventTime = queueGetNextEventTime();
                 if (projectedGameTime >= nextEventTime) {
                     gameTimeSetTime(nextEventTime + 1);
-                    if (queueProcessEvents()) {
+                    bool triggered = false;
+                    {
+                        ScopedPipboyQueueProcessing queueGuard;
+                        triggered = queueProcessEvents();
+                    }
+                    if (triggered) {
                         rc = true;
                         debugPrint("PIPBOY: Returning from Queue trigger...\n");
                         _proc_bail_flag = 1;
@@ -2529,7 +2541,12 @@ static bool pipboyRest(int hours, int minutes, int duration)
                 unsigned int nextEventTime = queueGetNextEventTime();
                 if (!rc && projectedGameTime >= nextEventTime) {
                     gameTimeSetTime(nextEventTime + 1);
-                    if (queueProcessEvents()) {
+                    bool triggered = false;
+                    {
+                        ScopedPipboyQueueProcessing queueGuard;
+                        triggered = queueProcessEvents();
+                    }
+                    if (triggered) {
                         rc = true;
                         debugPrint("PIPBOY: Returning from Queue trigger...\n");
                         _proc_bail_flag = 1;
@@ -2628,7 +2645,12 @@ static bool pipboyRest(int hours, int minutes, int duration)
     }
 
     if (gameTimeGetTime() > queueGetNextEventTime()) {
-        if (queueProcessEvents()) {
+        bool triggered = false;
+        {
+            ScopedPipboyQueueProcessing queueGuard;
+            triggered = queueProcessEvents();
+        }
+        if (triggered) {
             debugPrint("PIPBOY: Returning from Queue trigger...\n");
             _proc_bail_flag = 1;
             rc = true;
@@ -3395,6 +3417,11 @@ bool pipboyRestFor(int option)
 bool pipboyShouldClose()
 {
     return _proc_bail_flag != 0;
+}
+
+bool pipboyIsProcessingQueue()
+{
+    return gPipboyQueueProcessDepth > 0;
 }
 
 } // namespace fallout

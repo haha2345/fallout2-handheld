@@ -41,6 +41,8 @@
 
 namespace fallout {
 
+bool pipboyIsProcessingQueue();
+
 namespace {
 
     const MuiColor kBackground = muiRgb(0x060A07);
@@ -209,8 +211,16 @@ namespace {
         bool coversScreen() override { return !muiUsesWindows(); }
         bool isGameScreen() override { return true; }
 
-        // The movie plays over the whole screen.
-        bool isActive() override { return !gameMovieIsPlaying(); }
+        // Yield to full-screen movies, queued rest events, or screens that
+        // take over game mode while Pip-Boy rests underneath.
+        bool isActive() override
+        {
+            if (gameMovieIsPlaying() || pipboyIsProcessingQueue()) {
+                return false;
+            }
+            constexpr unsigned int kOverridingModes = GameMode::kDialog | GameMode::kBarter | GameMode::kLoot | GameMode::kInventory;
+            return (static_cast<unsigned int>(GameMode::getCurrentGameMode()) & kOverridingModes) == 0;
+        }
 
         void reset(bool rest);
         void build(MuiContext& ui) override;

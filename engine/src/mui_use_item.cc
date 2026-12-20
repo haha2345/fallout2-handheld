@@ -141,7 +141,14 @@ namespace {
             float size = ui.dp(13.0f);
             float bubbleWidth = muiTextWidth(name, size) + ui.dp(16.0f);
             float bubbleHeight = ui.dp(26.0f);
-            MuiRect bubble = { std::clamp(tooltipCell.centerX() - bubbleWidth / 2.0f, ui.safeRect().x, ui.safeRect().right() - bubbleWidth), tooltipCell.y - bubbleHeight - ui.dp(6.0f), bubbleWidth, bubbleHeight };
+            MuiRect safe = ui.safeRect();
+            float bubbleX = std::clamp(tooltipCell.centerX() - bubbleWidth / 2.0f, safe.x, std::max(safe.x, safe.right() - bubbleWidth));
+            float bubbleY = tooltipCell.y - bubbleHeight - ui.dp(6.0f);
+            if (bubbleY < safe.y) {
+                float belowY = tooltipCell.bottom() + ui.dp(6.0f);
+                bubbleY = (belowY + bubbleHeight <= safe.bottom()) ? belowY : safe.y;
+            }
+            MuiRect bubble = { bubbleX, bubbleY, bubbleWidth, bubbleHeight };
             muiFillRoundRect(bubble, ui.dp(6.0f), theme.panel);
             muiStrokeRoundRect(bubble, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
             muiDrawTextAligned(name, bubble, size, theme.text, MuiAlign::Center, MuiAlign::Center);

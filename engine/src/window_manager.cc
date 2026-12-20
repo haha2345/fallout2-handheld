@@ -1434,7 +1434,7 @@ int _win_check_all_buttons()
             break;
         }
 
-        if ((gWindows[index]->flags & WINDOW_MODAL) != 0) {
+        if ((gWindows[index]->flags & (WINDOW_MODAL | WINDOW_HIDDEN)) == WINDOW_MODAL) {
             break;
         }
     }
@@ -1481,7 +1481,7 @@ int _GNW_check_menu_bars(int input)
             }
         }
 
-        if ((window->flags & WINDOW_MODAL) != 0) {
+        if ((window->flags & (WINDOW_MODAL | WINDOW_HIDDEN)) == WINDOW_MODAL) {
             break;
         }
     }

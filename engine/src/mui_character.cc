@@ -2066,13 +2066,16 @@ namespace {
 #ifdef __EMSCRIPTEN__
         if (webTakeTextInput(typed)) name.clear();
 #endif
+        size_t encodedSize = muiEncodeGameText(name).size();
         for (char32_t codepoint : typed) {
             // One line of the game's charset.
-            if (codepoint < 0x20 || muiEncodeGameText(std::u32string(1, codepoint)).empty()) {
+            if (codepoint < 0x20) {
                 continue;
             }
-            if (muiEncodeGameText(name).size() < kNameMaxLength) {
+            std::string encodedChar = muiEncodeGameText(std::u32string(1, codepoint));
+            if (!encodedChar.empty() && encodedSize + encodedChar.size() <= kNameMaxLength) {
                 name.push_back(codepoint);
+                encodedSize += encodedChar.size();
             }
         }
 
@@ -2121,6 +2124,8 @@ namespace {
 
         if (textButton(ui, "character.name.done", done, ceText(kTextDone, "DONE"), true, true)) {
             closeName(true);
+        } else if (ui.tappedOutside(panel)) {
+            closeName(false);
         }
     }
 

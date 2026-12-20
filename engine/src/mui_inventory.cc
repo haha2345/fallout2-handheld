@@ -907,11 +907,11 @@ namespace {
         bool retro = muiSkinIsRetroTheme();
         const int kNameIds[3] = { 1596, 1597, 1598 };
         const char* kFallbacks[3] = { "Combat", "Speech", "Tech" };
-        bool grid2x2 = compact && rect.w < ui.dp(200.0f) && rect.h > muiMinTouchPx(ui, 36.0f) * 1.5f;
+        bool grid2x2 = rect.w < ui.dp(220.0f) && rect.h > muiMinTouchPx(ui, 36.0f) * 1.5f;
         float gap = ui.dp(3.0f);
         float btnW = grid2x2 ? (rect.w - gap) * 0.5f : (rect.w - gap * 3.0f) / 4.0f;
         float btnH = grid2x2 ? (rect.h - gap) * 0.5f : rect.h;
-        float btnPad = (compact && !grid2x2) ? ui.dp(4.0f) : ui.dp(theme.padding);
+        float btnPad = (compact && !grid2x2) ? ui.dp(4.0f) : ui.dp(6.0f);
         float minTxt = muiMinCjkTextPx(ui, 9.5f);
         int activeIdx = std::clamp(settings.handheld.active_loadout, 0, 2);
 
@@ -1116,7 +1116,10 @@ namespace {
         }
         float leftW = std::floor(rect.w * 0.372f);
         float saveBannerH = (showLoadouts && loadoutSaveMode) ? ui.dp(16.0f) : 0.0f;
-        float loadoutH = showLoadouts ? std::max(ui.dp(38.0f), muiMinTouchPx(ui, 38.0f)) : 0.0f;
+        float minLoadoutRowH = std::max(ui.dp(36.0f), muiMinTouchPx(ui, 36.0f));
+        bool loadout2x2 = showLoadouts && leftW < ui.dp(220.0f) && rect.h >= minLoadoutRowH * 2.0f + saveBannerH + ui.dp(90.0f);
+        float loadoutH = !showLoadouts ? 0.0f
+            : (loadout2x2 ? minLoadoutRowH * 2.0f + ui.dp(3.0f) : std::max(ui.dp(38.0f), muiMinTouchPx(ui, 38.0f)));
 
         MuiRect figure = { rect.x, rect.y, leftW, rect.h - (showLoadouts ? loadoutH + saveBannerH + ui.dp(5.0f) : 0.0f) };
         buildFigure(ui, view, figure);

@@ -407,11 +407,14 @@ namespace {
                 drawBox(newRect, text(kTextNewSaveCurrent, "New save (current)"), pal.crtBg, pal.phosphorPrimary, pal.phosphorPrimary, newLines);
                 muiPopClip();
             } else {
+                float offset = ui.scroll("overwrite.diff", diffRect, diffAreaH);
+                muiPushClip(diffRect);
                 float colW = (innerW - gap) / 2.0f;
-                MuiRect oldRect = { diffRect.x, diffRect.y, colW, diffAreaH };
-                MuiRect newRect = { oldRect.right() + gap, diffRect.y, colW, diffAreaH };
+                MuiRect oldRect = { diffRect.x, diffRect.y - offset, colW, diffAreaH };
+                MuiRect newRect = { oldRect.right() + gap, diffRect.y - offset, colW, diffAreaH };
                 drawBox(oldRect, text(kTextExistingSave, "Existing save"), pal.dangerFill, pal.dangerBorder, pal.dangerFg, oldLines);
                 drawBox(newRect, text(kTextNewSaveCurrent, "New save (current)"), pal.crtBg, pal.phosphorPrimary, pal.phosphorPrimary, newLines);
+                muiPopClip();
             }
 
             float btnW = (innerW - gap) / 2.0f;
@@ -1276,6 +1279,8 @@ namespace {
 
         if (ui.button("loadsave.description.done", { field.right() + ui.dp(6.0f), field.y, doneWidth, field.h }, text(kTextDone, "Done"), MuiButtonStyle::Primary)) {
             closeEditor(true);
+        } else if (ui.tappedOutside(card)) {
+            closeEditor(false);
         }
     }
 

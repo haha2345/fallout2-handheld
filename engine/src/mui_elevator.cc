@@ -203,12 +203,13 @@ namespace {
             }
         }
 
+        float position = gaugePosition(ui.now);
         int gaugeWidth;
         int gaugeHeight;
         SDL_Texture* gauge = muiArtTexture(FrmId(InterfaceFrameId::MapElevatorGaj000), 0, &gaugeWidth, &gaugeHeight);
-        if (gauge != nullptr) {
+        if (gauge != nullptr && gaugeHeight >= kGaugeFrames) {
             int frameHeight = gaugeHeight / kGaugeFrames;
-            int frame = std::clamp(static_cast<int>(gaugePosition(ui.now)), 0, kGaugeFrames - 1);
+            int frame = std::clamp(static_cast<int>(position), 0, kGaugeFrames - 1);
             muiDrawTexturePart(gauge, { 0, frame * frameHeight, gaugeWidth, frameHeight },
                 art(static_cast<float>(kGaugeX), static_cast<float>(kGaugeY), static_cast<float>(gaugeWidth), static_cast<float>(frameHeight)));
         }
