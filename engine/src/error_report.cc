@@ -18,12 +18,17 @@
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dirent.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <unwind.h>
+#if defined(__ANDROID__) || defined(__linux__)
+#include <elf.h>
+#include <link.h>
+#endif
 #endif
 
 #ifdef __ANDROID__
@@ -198,7 +203,8 @@ namespace {
     constexpr size_t kScriptErrorsKept = 20;
     constexpr size_t kScriptErrorsShown = 5;
     constexpr size_t kLineLength = 120;
-    constexpr size_t kStackLinesShown = 8;
+    // Includes Signal, optional Lib base / Build-id, and up to ~9 stack frames.
+    constexpr size_t kStackLinesShown = 12;
 
     // ce.msg.
     constexpr int kTextTitle = 470;
@@ -381,6 +387,16 @@ namespace {
     char gCrashReportOut[8192] = { 0 };
     int gCrashPid = 0;
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    struct CrashLibExecRange {
+        uintptr_t start = 0;
+        uintptr_t end = 0;
+    };
+    constexpr size_t kMaxCrashLibExecRanges = 4;
+    std::atomic<uintptr_t> gCrashLibBase { 0 };
+    CrashLibExecRange gCrashLibExecRanges[kMaxCrashLibExecRanges];
+    size_t gCrashLibExecRangeCount = 0;
+    char gCrashLibName[128] = { 0 };
+    char gCrashLibBuildId[129] = { 0 };
     constexpr size_t kCrashAltStackBytes = 64 * 1024;
     alignas(16) unsigned char gCrashAltStack[kCrashAltStackBytes];
     struct sigaction gOldSegv {};
@@ -1332,7 +1348,11 @@ namespace {
 
         std::vector<std::string> lines;
         for (const std::string& raw : splitLines(text)) {
-            std::string line = cleanLine(raw, raw.compare(0, 7, "Signal:") == 0 || raw.compare(0, 5, "Stack") == 0);
+            bool keepHex = raw.compare(0, 7, "Signal:") == 0
+                || raw.compare(0, 5, "Stack") == 0
+                || raw.compare(0, 9, "Lib base:") == 0
+                || raw.compare(0, 9, "Build-id:") == 0;
+            std::string line = cleanLine(raw, keepHex);
             if (!line.empty() && lines.size() < kStackLinesShown) {
                 lines.push_back(line);
             }
@@ -1807,6 +1827,149 @@ namespace {
         }
     }
 
+    bool isInCrashLib(uintptr_t pc)
+    {
+        if (gCrashLibBase.load(std::memory_order_acquire) == 0) {
+            return false;
+        }
+        for (size_t i = 0; i < gCrashLibExecRangeCount; i++) {
+            if (pc >= gCrashLibExecRanges[i].start && pc < gCrashLibExecRanges[i].end) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void formatHexBytes(const unsigned char* bytes, size_t count, char* dst, size_t dstCap)
+    {
+        static const char kHex[] = "0123456789abcdef";
+        size_t pos = 0;
+        for (size_t i = 0; i < count && pos + 2 < dstCap; i++) {
+            dst[pos++] = kHex[(bytes[i] >> 4) & 0xF];
+            dst[pos++] = kHex[bytes[i] & 0xF];
+        }
+        if (dstCap > 0) {
+            dst[pos] = '\0';
+        }
+    }
+
+#if defined(__ANDROID__) || defined(__linux__)
+    struct CrashLibPhdrCtx {
+        uintptr_t targetBase = 0;
+        uintptr_t selfAddr = 0;
+        uintptr_t matchedBase = 0;
+        CrashLibExecRange ranges[kMaxCrashLibExecRanges];
+        size_t rangeCount = 0;
+        char buildId[129] = { 0 };
+        bool found = false;
+    };
+
+    int captureSelfPhdrCallback(struct dl_phdr_info* info, size_t /*size*/, void* data)
+    {
+        CrashLibPhdrCtx* ctx = static_cast<CrashLibPhdrCtx*>(data);
+        if (info == nullptr || info->dlpi_phdr == nullptr) {
+            return 0;
+        }
+
+        bool match = false;
+        if (ctx->targetBase != 0 && info->dlpi_addr == ctx->targetBase) {
+            match = true;
+        } else if (ctx->targetBase == 0 && ctx->selfAddr != 0) {
+            for (ElfW(Half) i = 0; i < info->dlpi_phnum; i++) {
+                const ElfW(Phdr)& phdr = info->dlpi_phdr[i];
+                if (phdr.p_type == PT_LOAD && (phdr.p_flags & PF_X) != 0) {
+                    uintptr_t start = static_cast<uintptr_t>(info->dlpi_addr) + static_cast<uintptr_t>(phdr.p_vaddr);
+                    uintptr_t end = start + static_cast<uintptr_t>(phdr.p_memsz);
+                    if (ctx->selfAddr >= start && ctx->selfAddr < end) {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (!match) {
+            return 0;
+        }
+
+        ctx->found = true;
+        ctx->matchedBase = static_cast<uintptr_t>(info->dlpi_addr);
+        ctx->rangeCount = 0;
+        for (ElfW(Half) i = 0; i < info->dlpi_phnum; i++) {
+            const ElfW(Phdr)& phdr = info->dlpi_phdr[i];
+            if (phdr.p_type == PT_LOAD && (phdr.p_flags & PF_X) != 0 && phdr.p_memsz > 0) {
+                if (ctx->rangeCount < kMaxCrashLibExecRanges) {
+                    uintptr_t start = static_cast<uintptr_t>(info->dlpi_addr) + static_cast<uintptr_t>(phdr.p_vaddr);
+                    ctx->ranges[ctx->rangeCount++] = { start, start + static_cast<uintptr_t>(phdr.p_memsz) };
+                }
+            } else if (phdr.p_type == PT_NOTE && phdr.p_memsz >= sizeof(ElfW(Nhdr)) && ctx->buildId[0] == '\0') {
+                const unsigned char* noteBase = reinterpret_cast<const unsigned char*>(
+                    static_cast<uintptr_t>(info->dlpi_addr) + static_cast<uintptr_t>(phdr.p_vaddr));
+                size_t noteLen = static_cast<size_t>(phdr.p_memsz);
+                size_t off = 0;
+                while (off + sizeof(ElfW(Nhdr)) <= noteLen) {
+                    ElfW(Nhdr) nhdr;
+                    memcpy(&nhdr, noteBase + off, sizeof(nhdr));
+                    off += sizeof(nhdr);
+                    size_t nameSize = static_cast<size_t>(nhdr.n_namesz);
+                    size_t descSize = static_cast<size_t>(nhdr.n_descsz);
+                    size_t nameAlign = (nameSize + 3u) & ~static_cast<size_t>(3u);
+                    size_t descAlign = (descSize + 3u) & ~static_cast<size_t>(3u);
+                    if (nameAlign < nameSize || descAlign < descSize || nameAlign > noteLen - off || descAlign > noteLen - off - nameAlign) {
+                        break;
+                    }
+                    const unsigned char* namePtr = noteBase + off;
+                    const unsigned char* descPtr = noteBase + off + nameAlign;
+                    if (nhdr.n_type == NT_GNU_BUILD_ID && nameSize == 4 && memcmp(namePtr, "GNU\0", 4) == 0 && descSize > 0 && descSize <= 64) {
+                        formatHexBytes(descPtr, descSize, ctx->buildId, sizeof(ctx->buildId));
+                        break;
+                    }
+                    off += nameAlign + descAlign;
+                }
+            }
+        }
+        return 1;
+    }
+#endif
+
+    // Must run outside signal handlers (dladdr / dl_iterate_phdr take loader locks).
+    void captureCrashLibInfo()
+    {
+        uintptr_t selfAddr = reinterpret_cast<uintptr_t>(&captureCrashLibInfo);
+        uintptr_t dlBase = 0;
+        gCrashLibName[0] = '\0';
+        gCrashLibBuildId[0] = '\0';
+        gCrashLibExecRangeCount = 0;
+
+        Dl_info info {};
+        if (dladdr(reinterpret_cast<const void*>(selfAddr), &info) != 0 && info.dli_fbase != nullptr) {
+            dlBase = reinterpret_cast<uintptr_t>(info.dli_fbase);
+            if (info.dli_fname != nullptr) {
+                std::string name = baseName(info.dli_fname);
+                if (!name.empty() && name.size() < sizeof(gCrashLibName)) {
+                    memcpy(gCrashLibName, name.data(), name.size() + 1);
+                }
+            }
+        }
+
+#if defined(__ANDROID__) || defined(__linux__)
+        CrashLibPhdrCtx ctx;
+        ctx.targetBase = dlBase;
+        ctx.selfAddr = selfAddr;
+        dl_iterate_phdr(captureSelfPhdrCallback, &ctx);
+        if (ctx.found) {
+            dlBase = ctx.matchedBase;
+            gCrashLibExecRangeCount = ctx.rangeCount;
+            for (size_t i = 0; i < ctx.rangeCount; i++) {
+                gCrashLibExecRanges[i] = ctx.ranges[i];
+            }
+            if (ctx.buildId[0] != '\0') {
+                memcpy(gCrashLibBuildId, ctx.buildId, sizeof(gCrashLibBuildId));
+            }
+        }
+#endif
+        gCrashLibBase.store(dlBase, std::memory_order_release);
+    }
+
     size_t formatCrashReport(
         int sig,
         const siginfo_t* info,
@@ -1828,6 +1991,23 @@ namespace {
         sb.putU64Dec(static_cast<unsigned long long>(gCrashPid));
         sb.putChar('\n');
 
+        uintptr_t libBase = gCrashLibBase.load(std::memory_order_acquire);
+        if (libBase != 0) {
+            sb.putStr("Lib base: ");
+            sb.putU64Hex(static_cast<unsigned long long>(libBase));
+            if (gCrashLibName[0] != '\0') {
+                sb.putStr(" (");
+                sb.putStrN(gCrashLibName, sizeof(gCrashLibName) - 1);
+                sb.putChar(')');
+            }
+            sb.putChar('\n');
+        }
+        if (gCrashLibBuildId[0] != '\0') {
+            sb.putStr("Build-id: ");
+            sb.putStrN(gCrashLibBuildId, sizeof(gCrashLibBuildId) - 1);
+            sb.putChar('\n');
+        }
+
         if (customReason != nullptr) {
             sb.putStr("Signal: ");
             sb.putStr(customReason);
@@ -1848,7 +2028,7 @@ namespace {
             sb.putChar('\n');
         }
 
-        // Raw PCs only: never call dladdr() inside a signal handler (bionic g_dl_mutex deadlock risk).
+        // Raw PCs + precomputed range arithmetic only: never call dladdr() inside a signal handler (bionic g_dl_mutex deadlock risk).
         if (pcs != nullptr && pcCount > 0) {
             sb.putStr("Backtrace:\n");
             for (int i = 0; i < pcCount; i++) {
@@ -1856,6 +2036,11 @@ namespace {
                 sb.putU64Dec(static_cast<unsigned long long>(i));
                 sb.putStr(": ");
                 sb.putU64Hex(static_cast<unsigned long long>(pcs[i]));
+                if (isInCrashLib(pcs[i])) {
+                    sb.putStr(" (so+");
+                    sb.putU64Hex(static_cast<unsigned long long>(pcs[i] - libBase));
+                    sb.putChar(')');
+                }
                 sb.putChar('\n');
             }
         }
@@ -2031,6 +2216,7 @@ namespace {
             gCrashBuildLine[sizeof(gCrashBuildLine) - 1] = '\0';
         }
         gCrashPid = runningProcess();
+        captureCrashLibInfo();
 
         stack_t ss {};
         ss.ss_sp = gCrashAltStack;
@@ -2070,7 +2256,10 @@ namespace {
             if (line.empty()) {
                 continue;
             }
-            if (line.compare(0, 7, "Signal:") == 0 || line.compare(0, 5, "Stack") == 0) {
+            if (line.compare(0, 7, "Signal:") == 0
+                || line.compare(0, 5, "Stack") == 0
+                || line.compare(0, 9, "Lib base:") == 0
+                || line.compare(0, 9, "Build-id:") == 0) {
                 if (problem->stack.size() < kStackLinesShown) {
                     problem->stack.push_back(line);
                 }
