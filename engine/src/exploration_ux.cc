@@ -813,6 +813,21 @@ namespace {
             return a.name < b.name;
         });
 
+        // Deduplicate adjacent exit-grid tiles pointing to the same destination map/elevation.
+        std::vector<std::pair<int, int>> seenExitDestinations;
+        entries.erase(std::remove_if(entries.begin(), entries.end(), [&](const NearbyEntry& e) {
+            Object* obj = e.object;
+            if (obj != nullptr && FrmId(obj).objectType() == OBJ_TYPE_MISC && isExitGridProtoId(obj)) {
+                std::pair<int, int> destKey = { static_cast<int>(obj->data.misc.map), obj->data.misc.elevation };
+                if (std::find(seenExitDestinations.begin(), seenExitDestinations.end(), destKey) != seenExitDestinations.end()) {
+                    return true;
+                }
+                seenExitDestinations.push_back(destKey);
+            }
+            return false;
+        }),
+            entries.end());
+
         if (selected >= static_cast<int>(entries.size())) {
             selected = std::max(0, static_cast<int>(entries.size()) - 1);
         }
