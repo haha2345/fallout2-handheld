@@ -875,7 +875,12 @@ namespace {
     void TalkScreen::buildPartyMember(MuiContext& ui, const MuiRect& rect, const PartyControlView& view, bool tall, bool compact)
     {
         const MuiTheme& theme = muiTheme();
-        ui.panel(rect);
+        if (muiSkinIsRetroTheme()) {
+            muiSkinDrawMetalPanel(rect, ui.pixelsPerDp, false, false);
+            muiSkinDrawCrtPanel(rect.inset(ui.dp(4.0f)), ui.pixelsPerDp, true);
+        } else {
+            ui.panel(rect);
+        }
         MuiRect content = tall ? rect.inset(ui.dp(18.0f), ui.dp(12.0f)) : rect.inset(ui.dp(compact ? 8.0f : 10.0f), ui.dp(compact ? 6.0f : 8.0f));
         std::vector<PartyStat> stats = partyStats(view);
 

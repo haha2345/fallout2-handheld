@@ -5,6 +5,9 @@
 #include <string>
 #include <vector>
 
+#include "game.h"
+#include "mui_screen_plan.h"
+#include "mui_screens.h"
 #include "touch_hud.h"
 
 namespace fallout {
@@ -133,6 +136,13 @@ namespace {
                 && statusRect.centerY() < safe.centerY()) {
                 y = std::max(y, statusRect.bottom() + ui.dp(6.0f));
             }
+        }
+        if (!muiCoversScreen() && muiUsesWindows() && (GameMode::getCurrentGameMode() & GameMode::kDialog) != 0) {
+            MuiRect rawSafe = ui.safeRect();
+            float winMargin = ui.dp(screen_plan::kWindowMarginDp);
+            float winH = std::min(ui.dp(screen_plan::kWindowHeightDp), rawSafe.h - winMargin * 2.0f);
+            float winY = rawSafe.centerY() - winH * 0.5f;
+            y = std::max(y, winY + ui.dp(screen_plan::kWindowPaddingDp));
         }
 
         for (Notice* notice : notices) {

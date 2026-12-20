@@ -390,9 +390,33 @@ namespace {
                 muiItemFilterRow(ui, filterId, r, state);
                 return;
             }
-            static const char* const kFilterNames[] = { "All", "Weapons", "Weapons+Ammo", "Armor", "Meds", "Ammo", "Misc" };
             int count = static_cast<int>(MuiItemFilter::Count);
             int cur = std::clamp(static_cast<int>(state->filter), 0, count - 1);
+            std::u32string filterLabel;
+            switch (static_cast<MuiItemFilter>(cur)) {
+            case MuiItemFilter::All:
+                filterLabel = muiDecodeGameText(muiText(1416, "All"));
+                break;
+            case MuiItemFilter::Weapons:
+                filterLabel = muiDecodeGameText(muiText(1417, "Weapons"));
+                break;
+            case MuiItemFilter::WeaponsAndAmmo:
+                filterLabel = muiDecodeGameText(muiText(1417, "Weapons")) + U"+" + muiDecodeGameText(muiText(1418, "Ammo"));
+                break;
+            case MuiItemFilter::Armor:
+                filterLabel = muiDecodeGameText(muiText(1419, "Armor"));
+                break;
+            case MuiItemFilter::Drugs:
+                filterLabel = muiDecodeGameText(muiText(1420, "Meds"));
+                break;
+            case MuiItemFilter::Ammo:
+                filterLabel = muiDecodeGameText(muiText(1418, "Ammo"));
+                break;
+            case MuiItemFilter::Misc:
+            default:
+                filterLabel = muiDecodeGameText(muiText(1421, "Misc"));
+                break;
+            }
             float stepW = std::min(touchH, r.w * 0.24f);
             float gap = ui.dp(4.0f);
             MuiRect prevRect = { r.x, r.y, stepW, r.h };
@@ -404,7 +428,7 @@ namespace {
                 state->gunsOnly = false;
                 muiSkinPlayButtonSound(false);
             }
-            if (ui.button(filterId + ".mid", midRect, muiDecodeUtf8(kFilterNames[cur]), MuiButtonStyle::AccentBorder)) {
+            if (ui.button(filterId + ".mid", midRect, filterLabel, MuiButtonStyle::AccentBorder)) {
                 cur = (cur + 1) % count;
                 state->filter = static_cast<MuiItemFilter>(cur);
                 state->gunsOnly = false;
@@ -428,7 +452,8 @@ namespace {
             MuiRect rightCol = { leftCol.right() + colGap, content.y, rightW, content.h };
 
             float inspectorH = ui.dp(24.0f);
-            float bottomH = ui.dp(76.0f);
+            float btnGap = ui.dp(4.0f);
+            float bottomH = std::max(ui.dp(76.0f), touchH * 2.0f + btnGap);
             float buttonY = content.bottom() - bottomH;
             float inspectorY = buttonY - gap - inspectorH;
 
@@ -621,7 +646,7 @@ namespace {
         float filterHeight = ui.dp(tall ? 38.0f : 28.0f);
         float gap = ui.dp(tall ? 7.0f : 5.0f);
         float inspectorHeight = ui.dp(22.0f);
-        float bottomHeight = ui.dp(tall ? 60.0f : 76.0f);
+        float bottomHeight = ui.dp(tall ? 84.0f : 76.0f);
         float headerY = content.y;
         float filterY = headerY + rowHeight + gap;
         float listY = filterY + filterHeight + gap;
@@ -729,8 +754,8 @@ namespace {
 
         if (!view.partyMemberBarter) {
             bool showJunkBtn = settings.handheld.item_lock_junk;
-            float topRowH = ui.dp(tall ? 26.0f : 36.0f);
-            float offerRowH = ui.dp(tall ? 30.0f : 36.0f);
+            float topRowH = ui.dp(tall ? 38.0f : 36.0f);
+            float offerRowH = ui.dp(tall ? 40.0f : 36.0f);
             float btnGap = ui.dp(4.0f);
 
             if (showJunkBtn) {
@@ -792,7 +817,7 @@ namespace {
                 barterRequest(BarterRequest::Offer);
             }
         } else {
-            float offerRowH = ui.dp(tall ? 34.0f : 36.0f);
+            float offerRowH = ui.dp(tall ? 42.0f : 36.0f);
             MuiRect offerRect = { centerBottom.x, centerBottom.centerY() - offerRowH * 0.5f, centerBottom.w, offerRowH };
             bool offerPressed = false;
             bool offerTapped = ui.touchable("barter.offer.button", offerRect, &offerPressed);
