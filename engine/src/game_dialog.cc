@@ -25,6 +25,7 @@
 #include "dialog.h"
 #include "display_monitor.h"
 #include "draw.h"
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_mouse.h"
 #include "game_sound.h"
@@ -57,6 +58,7 @@
 #include "text_object.h"
 #include "tile.h"
 #include "touch.h"
+#include "touch_controls.h"
 #include "window.h"
 #include "window_manager.h"
 #include "world_view.h"
@@ -960,6 +962,8 @@ void gameDialogEnter(Object* speaker, int mode)
     gameDialogBarterModifier = 0;
     gameDialogOldDudeTile = gDude->tile;
     isoDisable();
+    explorationUxCloseModals();
+    touchControlsReset();
 
     _dialog_state_fix = 1;
     gGameDialogSpeaker = speaker;
@@ -2344,7 +2348,7 @@ static void gameDialogRunTouchLoop()
 
         // A desktop keyboard: Esc is the screen's Back.
         if (keyCode == KEY_ESCAPE) {
-            muiGameDialogBack();
+            muiRequestBack();
         }
 
         devAutotestTick();

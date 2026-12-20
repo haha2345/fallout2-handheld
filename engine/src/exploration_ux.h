@@ -38,6 +38,10 @@ bool handheldPinsRemoveNearest(int mapId, int elevation, float x, float y, float
 // Resets transient exploration UX state (call on map change, save load, and combat entry/reset).
 void explorationUxReset();
 
+// Immediately dismisses modal exploration overlays (NearbyListScreen, DisambiguatorScreen)
+// and clears any pending deferred overlay action without resetting passive HUD state.
+void explorationUxCloseModals();
+
 // Per-frame exploration UX update (adsorption target validation, combat-end
 // reload prompt detection, quick-reload [X] trigger, nearby list lifecycle).
 void explorationUxUpdateFrame();

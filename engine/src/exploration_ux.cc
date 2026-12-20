@@ -22,6 +22,7 @@
 #include "game.h"
 #include "game_commands.h"
 #include "game_config.h"
+#include "game_dialog.h"
 #include "game_mouse.h"
 #include "game_sound.h"
 #include "gamepad_input.h"
@@ -669,6 +670,13 @@ namespace {
         int distance = 0;
     };
 
+    bool isExplorationOverlayModalAllowed()
+    {
+        return gGameLoaded && gDude != nullptr && !isoIsDisabled() && !isInCombat()
+            && !gameDialogWindowActive()
+            && (GameMode::getCurrentGameMode() & (GameMode::kDialog | GameMode::kWorldmap | GameMode::kPipboy | GameMode::kEditor | GameMode::kOptions | GameMode::kPreferences | GameMode::kSaveGame | GameMode::kLoadGame)) == 0;
+    }
+
     class NearbyListScreen : public MuiScreen {
     public:
         NearbyListScreen()
@@ -676,9 +684,14 @@ namespace {
             modal = true;
         }
 
+        bool isActive() override
+        {
+            return !finished && isExplorationOverlayModalAllowed();
+        }
+
         void open();
         void build(MuiContext& ui) override;
-        void back() override { finished = true; }
+        void back() override;
         void key(int keyCode) override;
 
         Object* pendingPrimary = nullptr;
@@ -818,6 +831,15 @@ namespace {
         lastValidateDudeTile = gDude != nullptr ? gDude->tile : -1;
     }
 
+    void NearbyListScreen::back()
+    {
+        pendingPrimary = nullptr;
+        pendingLook = nullptr;
+        finished = true;
+        muiRemove(this);
+        gNearbyListPushed = false;
+    }
+
     void NearbyListScreen::triggerSelected(bool lookOnly)
     {
         if (selected < 0 || selected >= static_cast<int>(entries.size())) {
@@ -833,6 +855,7 @@ namespace {
             pendingPrimary = target;
         }
         finished = true;
+        muiRemove(this);
     }
 
     void NearbyListScreen::key(int keyCode)
@@ -844,6 +867,9 @@ namespace {
 
     void NearbyListScreen::build(MuiContext& ui)
     {
+        if (finished || !isExplorationOverlayModalAllowed()) {
+            return;
+        }
         // Throttle live-object validation (O(N+E) single pass every 200ms or on map/elevation/position change).
         uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
         int curMap = static_cast<int>(mapGetCurrentMap());
@@ -936,6 +962,10 @@ namespace {
                     _gsound_red_butt_press(-1, 0);
                     selected = i;
                     triggerSelected(false);
+                    if (finished) {
+                        muiPopClip();
+                        return;
+                    }
                 }
 
                 bool active = (i == selected) || focused || pressed;
@@ -966,6 +996,9 @@ namespace {
             if (muiFocusPollUiButton(MuiFocusAction::X)) {
                 _gsound_med_butt_press(-1, 0);
                 triggerSelected(true);
+                if (finished) {
+                    return;
+                }
             }
         }
 
@@ -976,14 +1009,17 @@ namespace {
         if (ui.button("nearby.confirm", { card.x + pad, btnY, btnW, footerH }, gamepadHintLabel(GamepadHintButton::A) + U" " + ceText(1327, "Confirm"), MuiButtonStyle::Primary)) {
             _gsound_red_butt_press(-1, 0);
             triggerSelected(false);
+            return;
         }
         if (ui.button("nearby.look", { card.x + pad + btnW + btnGap, btnY, btnW, footerH }, gamepadHintLabel(GamepadHintButton::X) + U" " + ceText(1310, "Look"), MuiButtonStyle::Normal)) {
             _gsound_med_butt_press(-1, 0);
             triggerSelected(true);
+            return;
         }
         if (ui.button("nearby.close", { card.x + pad + (btnW + btnGap) * 2.0f, btnY, btnW, footerH }, gamepadHintLabel(GamepadHintButton::B) + U" " + ceText(1326, "Back"), MuiButtonStyle::Normal)) {
             _gsound_red_butt_press(-1, 0);
             back();
+            return;
         }
     }
 
@@ -1591,6 +1627,11 @@ namespace {
             modal = true;
         }
 
+        bool isActive() override
+        {
+            return !finished && isExplorationOverlayModalAllowed();
+        }
+
         void open(const std::vector<NearbyEntry>& list, float anchorUiX, float anchorUiY)
         {
             entries = list;
@@ -1601,14 +1642,13 @@ namespace {
             finished = false;
         }
 
-        void back() override
-        {
-            chosenTarget = nullptr;
-            finished = true;
-        }
+        void back() override;
 
         void build(MuiContext& ui) override
         {
+            if (finished || !isExplorationOverlayModalAllowed()) {
+                return;
+            }
             entries.erase(std::remove_if(entries.begin(), entries.end(), [](const NearbyEntry& e) {
                 return !objectExistsAtCurrentElevation(e.object);
             }),
@@ -1639,7 +1679,7 @@ namespace {
             float py = std::clamp(anchorY - h * 0.5f, safe.y, std::max(safe.y, safe.bottom() - h));
             MuiRect card = { px, py, w, h };
 
-            if (touchHudIsEnabled() && !gamepadIsActive()) {
+            if (touchHudIsEnabled()) {
                 const HudElementId kTopHudIds[] = {
                     HudElementId::Menu,
                     HudElementId::QuickSave,
@@ -1695,6 +1735,7 @@ namespace {
                     _gsound_red_butt_press(-1, 0);
                     chosenTarget = entries[i].object;
                     finished = true;
+                    muiRemove(this);
                     return;
                 }
                 muiFillRoundRect(row, ui.dp(4.0f), pressed ? pal.selectedFill : (focused ? pal.panelBg : pal.crtShadow));
@@ -1716,6 +1757,14 @@ namespace {
 
     DisambiguatorScreen gDisambiguatorScreen;
     bool gDisambiguatorPushed = false;
+
+    void DisambiguatorScreen::back()
+    {
+        chosenTarget = nullptr;
+        finished = true;
+        muiRemove(this);
+        gDisambiguatorPushed = false;
+    }
 
     // MARK: Active Search Pulse, Quick-Loot Hover Card, Lock Assist, Party Strip, & HUD Minimap
 
@@ -2429,11 +2478,21 @@ void explorationUxReset()
     gLastSeenMap = -1;
     gLastSeenElevation = -1;
 
+    explorationUxCloseModals();
+}
+
+void explorationUxCloseModals()
+{
+    gDeferredAction = DeferredOverlayAction {};
     if (gDisambiguatorPushed) {
         gDisambiguatorScreen.chosenTarget = nullptr;
         gDisambiguatorScreen.finished = true;
         muiRemove(&gDisambiguatorScreen);
         gDisambiguatorPushed = false;
+    } else if (!gDisambiguatorScreen.finished) {
+        gDisambiguatorScreen.chosenTarget = nullptr;
+        gDisambiguatorScreen.finished = true;
+        muiRemove(&gDisambiguatorScreen);
     }
     if (gNearbyListPushed) {
         gNearbyListScreen.pendingPrimary = nullptr;
@@ -2441,6 +2500,11 @@ void explorationUxReset()
         gNearbyListScreen.finished = true;
         muiRemove(&gNearbyListScreen);
         gNearbyListPushed = false;
+    } else if (!gNearbyListScreen.finished) {
+        gNearbyListScreen.pendingPrimary = nullptr;
+        gNearbyListScreen.pendingLook = nullptr;
+        gNearbyListScreen.finished = true;
+        muiRemove(&gNearbyListScreen);
     }
 }
 
@@ -2460,8 +2524,8 @@ void explorationUxUpdateFrame()
             gLockAssistXTracking = false;
             gLockAssistStartMs = 0;
             gExpandedPartyMember = nullptr;
-            gDeferredAction = DeferredOverlayAction {};
             gWorldFeedbacks.clear();
+            explorationUxCloseModals();
         }
     }
 
@@ -2527,7 +2591,10 @@ void explorationUxUpdateFrame()
         return;
     }
 
-    bool ranDeferred = executeDeferredOverlayAction();
+    bool ranDeferred = false;
+    if (!muiHasModal() && !windowIsModalShown() && !gNearbyListPushed && !gDisambiguatorPushed && isExplorationOverlayModalAllowed()) {
+        ranDeferred = executeDeferredOverlayAction();
+    }
     bool canHandleExploreShortcut = !ranDeferred
         && !touchControlsIsTargetingMode(gameMouseGetMode())
         && !touchControlsGamepadHandledTargetingFrame()
@@ -2704,9 +2771,10 @@ void explorationUxCycleAdsorbedTarget(int dir)
 
 void explorationUxOpenNearbyList()
 {
-    if (!gGameLoaded || gDude == nullptr || isoIsDisabled()) {
+    if (!isExplorationOverlayModalAllowed() || muiHasModal() || windowIsModalShown()) {
         return;
     }
+    gDeferredAction = DeferredOverlayAction {};
     gNearbyListScreen.open();
     if (!gNearbyListPushed) {
         muiPush(&gNearbyListScreen);
@@ -2972,7 +3040,7 @@ void explorationUxTriggerSearchPulse()
 
 bool explorationUxTryDisambiguateTap(int screenX, int screenY)
 {
-    if (!settings.handheld.tap_disambiguator || !gGameLoaded || gDude == nullptr || isInCombat() || isoIsDisabled() || muiHasModal()) {
+    if (!settings.handheld.tap_disambiguator || !isExplorationOverlayModalAllowed() || muiHasModal() || windowIsModalShown()) {
         return false;
     }
 
@@ -3067,6 +3135,7 @@ bool explorationUxTryDisambiguateTap(int screenX, int screenY)
         return false;
     }
 
+    gDeferredAction = DeferredOverlayAction {};
     gDisambiguatorScreen.open(entries, screenX * scale, screenY * scale);
     if (!gDisambiguatorPushed) {
         muiPush(&gDisambiguatorScreen);
