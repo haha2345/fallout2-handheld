@@ -61,6 +61,7 @@
 #include "mui_draw.h"
 #include "mui_floating_text.h"
 #include "mui_icons.h"
+#include "mui_radial.h"
 #include "object.h"
 #include "palette.h"
 #include "party_member.h"
@@ -5107,6 +5108,119 @@ static const DevAutotestStep kDevAutotestHandheldV130CfgMigSteps[] = {
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 16, 0, 0, 1, "v130_cfg_mig_00" },
 };
 
+// simtester P0/stacking regression scenarios (Y700 tablet resolution).
+// Mode 17: NearbyListScreen open when script-initiated talk starts (user P0 softlock).
+static const DevAutotestStep kDevAutotestSimP0NearbyScriptTalkSteps[] = {
+    { DEV_AUTOTEST_ACTION_KEY, SDL_SCANCODE_ESCAPE, 0, 0, 10, "sp01_00a_skip_movie" },
+    { DEV_AUTOTEST_ACTION_WAIT_MAP_LOADED, 1800, 0, 0, 25, "sp01_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp01_01_win_start" },
+    // Prime gTalkScreen lazy push (as happens after talking to any NPC once in a session).
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 17, 1, 0, 30, "sp01_01b_prime_talk" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 600, 0, 0, 10, "sp01_01c_prime_talking" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "sp01_01d_prime_close", "talk.options.2" },
+    { DEV_AUTOTEST_ACTION_CHECK_TALKING, 0, 0, 0, 5, "sp01_01e_prime_end" },
+    // Now open NearbyListScreen, then trigger script-initiated talk while it is open.
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 17, 0, 0, 10, "sp01_02_open_nearby" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "sp01_03_nearby_shown", "nearby.close" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 17, 1, 0, 35, "sp01_04_script_talk_over_nearby" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp01_05_win_talk" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 17, 2, 0, 10, "sp01_06_check_stacked" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "sp01_07_tap_nearby_close", "nearby.close" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "sp01_08_back_attempt" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 17, 3, 0, 10, "sp01_09_verify_not_softlocked" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "sp01_10_select_talk_opt0", "talk.options.0" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp01_11_win_end" },
+};
+
+// Mode 18: Tap-initiated talk (walk to NPC, open NearbyListScreen while walking).
+static const DevAutotestStep kDevAutotestSimP0NearbyTapTalkSteps[] = {
+    { DEV_AUTOTEST_ACTION_KEY, SDL_SCANCODE_ESCAPE, 0, 0, 10, "sp02_00a_skip_movie" },
+    { DEV_AUTOTEST_ACTION_WAIT_MAP_LOADED, 1800, 0, 0, 25, "sp02_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp02_01_win_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 18, 0, 0, 4, "sp02_02_start_walk_talk" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 18, 1, 0, 120, "sp02_03_open_nearby_while_walking" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp02_04_win_after_walk" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 18, 2, 0, 10, "sp02_05_check_stacked" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "sp02_06_back_attempt" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 18, 3, 0, 10, "sp02_07_verify_not_softlocked" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "sp02_08_select_talk_opt0", "talk.options.0" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp02_09_win_end" },
+};
+
+// Mode 19: NearbyListScreen + AreaInfo opened during active dialogue.
+static const DevAutotestStep kDevAutotestSimP0NearbyDuringTalkSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp03_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp03_01_win_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 19, 0, 0, 40, "sp03_02_start_talk" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 600, 0, 0, 15, "sp03_03_talking" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 19, 1, 0, 15, "sp03_04_open_overlays_in_talk" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp03_05_win_overlays" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 19, 2, 0, 10, "sp03_06_verify_dialog_clear" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "sp03_07_select_talk_opt0", "talk.options.0" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp03_08_win_end" },
+};
+
+// Mode 20: NearbyListScreen open when combat starts.
+static const DevAutotestStep kDevAutotestSimP0NearbyCombatStartSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp04_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp04_01_win_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 20, 0, 0, 10, "sp04_02_open_nearby" },
+    { DEV_AUTOTEST_ACTION_START_COMBAT, 0, 0, 0, 45, "sp04_03_start_combat" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp04_04_win_combat" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 20, 1, 0, 10, "sp04_05_verify_nearby_cleared" },
+};
+
+// Mode 21: System radial wheel open when combat starts (audit-combat #2).
+static const DevAutotestStep kDevAutotestSimP0RadialCombatStartSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp05_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp05_01_win_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 21, 0, 0, 10, "sp05_02_open_radial" },
+    { DEV_AUTOTEST_ACTION_START_COMBAT, 0, 0, 0, 45, "sp05_03_start_combat" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp05_04_win_combat" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 21, 1, 0, 10, "sp05_05_verify_radial_closed" },
+};
+
+// Mode 22: System radial open when Called Shot opens in combat (audit-combat #1 P0 freeze).
+static const DevAutotestStep kDevAutotestSimP0RadialCalledShotSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp06_00_map" },
+    { DEV_AUTOTEST_ACTION_EQUIP_ITEM, 9, HAND_LEFT, 0, 10, "sp06_01_smg" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp06_02_win_start" },
+    { DEV_AUTOTEST_ACTION_START_COMBAT, 0, 0, 0, 35, "sp06_03_combat" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 22, 0, 0, 12, "sp06_04_open_radial_and_called" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp06_05_win_called" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 22, 1, 0, 10, "sp06_06_verify_no_dual_freeze" },
+};
+
+// Mode 23: Barter with NearbyListScreen + AreaInfo overlays open.
+static const DevAutotestStep kDevAutotestSimP0NearbyBarterSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp07_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp07_01_win_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 23, 0, 0, 40, "sp07_02_start_talk" },
+    { DEV_AUTOTEST_ACTION_WAIT_TALKING, 600, 0, 0, 15, "sp07_03_talking" },
+    { DEV_AUTOTEST_ACTION_DIALOG_BARTER, 0, 0, 0, 35, "sp07_04_open_barter" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 300, 0, 0, 5, "sp07_05_wait_barter", "barter.offer.button" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 23, 1, 0, 15, "sp07_06_open_overlays_in_barter" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp07_07_win_barter_overlays" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 23, 2, 0, 10, "sp07_08_verify_barter_usable" },
+    { DEV_AUTOTEST_ACTION_BARTER_TALK, 0, 0, 0, 20, "sp07_09_back_to_talk" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp07_10_win_end" },
+};
+
+// Mode 24: Loot with NearbyListScreen + AreaInfo overlays open.
+static const DevAutotestStep kDevAutotestSimP0NearbyLootSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "sp08_00_map" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp08_01_win_start" },
+    { DEV_AUTOTEST_ACTION_KILL_CRITTER, 0, 0, 0, 15, "sp08_02_kill_critter" },
+    { DEV_AUTOTEST_ACTION_GIVE_CORPSE_ITEM, 40, 0, 0, 2, "sp08_03_give_stimpak" },
+    { DEV_AUTOTEST_ACTION_CENTER_CORPSE, 0, 0, 0, 10, "sp08_04_center_corpse" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 24, 0, 0, 10, "sp08_05_open_nearby" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 24, 1, 0, 35, "sp08_06_loot_over_nearby" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp08_07_win_loot" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 24, 2, 0, 10, "sp08_08_verify_loot_clear" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "sp08_09_close_loot" },
+    { DEV_AUTOTEST_ACTION_LOG_NEW_WINDOWS, 0, 0, 0, 1, "sp08_10_win_end" },
+};
+
 // The map's view moves while the dude takes out his weapon (the game waits
 // for the animation), not while a script holds the game's UI.
 static const DevAutotestStep kDevAutotestWeaponPanSteps[] = {
@@ -5454,6 +5568,14 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("handheld_v130_functional_e2e", kDevAutotestHandheldV130FunctionalE2eSteps),
     devAutotestScenario("handheld_v130_4x3_e2e", kDevAutotestHandheldV1304x3E2eSteps),
     devAutotestScenario("handheld_v130_cfg_mig", kDevAutotestHandheldV130CfgMigSteps),
+    devAutotestScenario("sim_p0_nearby_script_talk", kDevAutotestSimP0NearbyScriptTalkSteps),
+    devAutotestScenario("sim_p0_nearby_tap_talk", kDevAutotestSimP0NearbyTapTalkSteps),
+    devAutotestScenario("sim_p0_nearby_during_talk", kDevAutotestSimP0NearbyDuringTalkSteps),
+    devAutotestScenario("sim_p0_nearby_combat_start", kDevAutotestSimP0NearbyCombatStartSteps),
+    devAutotestScenario("sim_p0_radial_combat_start", kDevAutotestSimP0RadialCombatStartSteps),
+    devAutotestScenario("sim_p0_radial_called_shot", kDevAutotestSimP0RadialCalledShotSteps),
+    devAutotestScenario("sim_p0_nearby_barter", kDevAutotestSimP0NearbyBarterSteps),
+    devAutotestScenario("sim_p0_nearby_loot", kDevAutotestSimP0NearbyLootSteps),
     devAutotestScenario("dispositions", kDevAutotestDispositionsSteps),
     devAutotestScenario("sonoraparty", kDevAutotestSonoraPartySteps),
     devAutotestScenario("dogmeatcontrol", kDevAutotestDogmeatControlSteps),
@@ -11667,6 +11789,292 @@ void devAutotestTick()
             } else if (mode == 16) {
                 devAutotestLog("MIG_THEME=%d\n", settings.handheld.handheld_theme);
                 settingsSave();
+            } else if (mode >= 17 && mode <= 24) {
+                // simtester P0 / overlay-stacking regression scenarios.
+                auto findTalkNpc = [&]() -> Object* {
+                    // Prefer Arroyo Elder (pid 13) when present (arvillag.map), else any scripted critter.
+                    Object* elder = devAutotestFindCritterOfPid(0x0100000d);
+                    if (elder != nullptr && elder->sid != -1) {
+                        return elder;
+                    }
+                    Object* best = nullptr;
+                    int bestDist = INT_MAX;
+                    for (Object* obj = objectFindFirstAtElevation(gDude->elevation); obj != nullptr; obj = objectFindNextAtElevation()) {
+                        if (obj == gDude || FrmId(obj).objectType() != OBJ_TYPE_CRITTER || obj->sid == -1) {
+                            continue;
+                        }
+                        if ((obj->data.critter.combat.results & DAM_DEAD) != 0) {
+                            continue;
+                        }
+                        int d = tileDistanceBetween(gDude->tile, obj->tile);
+                        if (d < bestDist) {
+                            bestDist = d;
+                            best = obj;
+                        }
+                    }
+                    return best;
+                };
+                auto placeNearNpc = [&](Object* npc, int dist) {
+                    if (npc == nullptr) {
+                        return;
+                    }
+                    for (int rot = 0; rot < ROTATION_COUNT; rot++) {
+                        int t = tileGetTileInDirection(npc->tile, static_cast<Rotation>(rot), dist);
+                        if (tileIsValid(t) && _obj_blocking_at(nullptr, t, npc->elevation) == nullptr) {
+                            Rect dirty;
+                            objectSetLocation(gDude, t, npc->elevation, &dirty);
+                            tileSetCenter(npc->tile, TILE_SET_CENTER_REFRESH_WINDOW);
+                            return;
+                        }
+                    }
+                };
+                auto logOverlayState = [&](const char* tag) {
+                    float nx = 0.0f, ny = 0.0f, tx = 0.0f, ty = 0.0f, bx = 0.0f, by = 0.0f, cx = 0.0f, cy = 0.0f;
+                    bool hasNearby = muiGetWidgetCenter("nearby.close", &nx, &ny);
+                    bool hasTalkOpt = muiGetWidgetCenter("talk.options.0", &tx, &ty);
+                    bool hasBarter = muiGetWidgetCenter("barter.offer.button", &bx, &by);
+                    bool hasCalled = muiGetWidgetCenter("calledshot.0", &cx, &cy);
+                    bool hasLootBack = muiGetWidgetCenter("loot.back", &cx, &cy);
+                    devAutotestLog("  [%s] talking=%d combat=%d radial=%d hasModal=%d nearby.close=%d talk.opt0=%d barter=%d called=%d loot.back=%d opts=%d\n",
+                        tag,
+                        gameDialogIsTalking() ? 1 : 0,
+                        isInCombat() ? 1 : 0,
+                        muiRadialIsOpen() ? 1 : 0,
+                        muiHasModal() ? 1 : 0,
+                        hasNearby ? 1 : 0,
+                        hasTalkOpt ? 1 : 0,
+                        hasBarter ? 1 : 0,
+                        hasCalled ? 1 : 0,
+                        hasLootBack ? 1 : 0,
+                        gameDialogGetOptionCount());
+                };
+
+                if (mode == 17) {
+                    // sim_p0_nearby_script_talk
+                    if (phase == 0) {
+                        explorationUxOpenNearbyList();
+                        logOverlayState("m17_p0_opened_nearby");
+                    } else if (phase == 1) {
+                        Object* npc = findTalkNpc();
+                        if (npc == nullptr) {
+                            devAutotestLog("FAIL: sim_p0_nearby_script_talk no talkable NPC on map\n");
+                        } else {
+                            placeNearNpc(npc, 1);
+                            devAutotestLog("  m17_p1 calling actionTalk(pid=0x%x, tile=%d)\n", npc->pid, npc->tile);
+                            gDevAutotestPendingCapture = step->name;
+                            gDevAutotestStep++;
+                            gDevAutotestStepStarted = false;
+                            actionTalk(gDude, npc);
+                            return;
+                        }
+                    } else if (phase == 2) {
+                        logOverlayState("m17_p2_stacked_check");
+                        float nx = 0.0f, ny = 0.0f;
+                        if (gameDialogIsTalking() && muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_script_talk NearbyListScreen stayed open above active dialogue!\n");
+                        }
+                    } else if (phase == 3) {
+                        logOverlayState("m17_p3_after_close_back");
+                        float nx = 0.0f, ny = 0.0f, tx = 0.0f, ty = 0.0f;
+                        if (gameDialogIsTalking() && muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_script_talk SOFTLOCK — nearby.close still blocks dialogue after tap+BACK\n");
+                        } else if (!gameDialogIsTalking()) {
+                            devAutotestLog("FAIL: sim_p0_nearby_script_talk dialogue not active\n");
+                        } else if (!muiGetWidgetCenter("talk.options.0", &tx, &ty)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_script_talk talk.options.0 not selectable\n");
+                        } else {
+                            devAutotestLog("  sim_p0_nearby_script_talk dialogue clear & option 0 reachable\n");
+                        }
+                    } else if (phase == 4) {
+                        // Exit primed talk cleanly (pick last option if still talking).
+                        int tries = 0;
+                        while (gameDialogIsTalking() && tries++ < 4) {
+                            int n = gameDialogGetOptionCount();
+                            if (n > 0) {
+                                gameDialogChooseOption(n - 1);
+                            } else {
+                                break;
+                            }
+                        }
+                        devAutotestLog("  m17_p4 prime exit: talking=%d\n", gameDialogIsTalking() ? 1 : 0);
+                    }
+                } else if (mode == 18) {
+                    // sim_p0_nearby_tap_talk
+                    static Object* sTapNpc = nullptr;
+                    if (phase == 0) {
+                        sTapNpc = findTalkNpc();
+                        if (sTapNpc == nullptr) {
+                            devAutotestLog("FAIL: sim_p0_nearby_tap_talk no talkable NPC\n");
+                        } else {
+                            placeNearNpc(sTapNpc, 4);
+                            int sx = 0, sy = 0, wx = 0, wy = 0;
+                            tileToScreenXY(sTapNpc->tile, &wx, &wy);
+                            worldViewWorldToScreen(wx + 16, wy - 8, &sx, &sy);
+                            devAutotestLog("  m18_p0 tap NPC pid=0x%x tile=%d at screen (%d,%d)\n", sTapNpc->pid, sTapNpc->tile, sx, sy);
+                            devAutotestStartTouch(static_cast<float>(sx), static_cast<float>(sy), static_cast<float>(sx), static_cast<float>(sy), 0, 1);
+                        }
+                    } else if (phase == 1) {
+                        explorationUxOpenNearbyList();
+                        logOverlayState("m18_p1_opened_nearby_walking");
+                    } else if (phase == 2) {
+                        logOverlayState("m18_p2_after_walk");
+                        float nx = 0.0f, ny = 0.0f;
+                        if (gameDialogIsTalking() && muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_tap_talk NearbyListScreen stayed open above dialogue!\n");
+                        }
+                    } else if (phase == 3) {
+                        logOverlayState("m18_p3_after_back");
+                        float nx = 0.0f, ny = 0.0f, tx = 0.0f, ty = 0.0f;
+                        if (gameDialogIsTalking() && muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_tap_talk SOFTLOCK — nearby.close still blocks dialogue after BACK\n");
+                        } else if (!gameDialogIsTalking()) {
+                            devAutotestLog("FAIL: sim_p0_nearby_tap_talk dialogue did not open\n");
+                        } else if (!muiGetWidgetCenter("talk.options.0", &tx, &ty)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_tap_talk talk.options.0 not reachable\n");
+                        }
+                    }
+                } else if (mode == 19) {
+                    // sim_p0_nearby_during_talk
+                    if (phase == 0) {
+                        Object* npc = findTalkNpc();
+                        if (npc == nullptr) {
+                            devAutotestLog("FAIL: sim_p0_nearby_during_talk no talkable NPC\n");
+                        } else {
+                            placeNearNpc(npc, 1);
+                            gDevAutotestPendingCapture = step->name;
+                            gDevAutotestStep++;
+                            gDevAutotestStepStarted = false;
+                            actionTalk(gDude, npc);
+                            return;
+                        }
+                    } else if (phase == 1) {
+                        explorationUxOpenNearbyList();
+                        explorationUxToggleAreaInfo();
+                        logOverlayState("m19_p1_called_open_during_talk");
+                    } else if (phase == 2) {
+                        logOverlayState("m19_p2_verify_dialog");
+                        float nx = 0.0f, ny = 0.0f, tx = 0.0f, ty = 0.0f;
+                        if (muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_during_talk NearbyListScreen opened over active dialogue!\n");
+                        }
+                        if (!muiGetWidgetCenter("talk.options.0", &tx, &ty)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_during_talk talk.options.0 missing\n");
+                        }
+                    }
+                } else if (mode == 20) {
+                    // sim_p0_nearby_combat_start
+                    if (phase == 0) {
+                        explorationUxOpenNearbyList();
+                        logOverlayState("m20_p0_opened_nearby");
+                    } else if (phase == 1) {
+                        logOverlayState("m20_p1_in_combat");
+                        float nx = 0.0f, ny = 0.0f;
+                        if (!isInCombat()) {
+                            devAutotestLog("FAIL: sim_p0_nearby_combat_start did not enter combat\n");
+                        } else if (muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_combat_start NearbyListScreen still open in combat!\n");
+                        }
+                    }
+                } else if (mode == 21) {
+                    // sim_p0_radial_combat_start (audit-combat #2)
+                    if (phase == 0) {
+                        touchHudOpenSystemRadial();
+                        logOverlayState("m21_p0_opened_radial");
+                    } else if (phase == 1) {
+                        logOverlayState("m21_p1_in_combat");
+                        if (!isInCombat()) {
+                            devAutotestLog("FAIL: sim_p0_radial_combat_start did not enter combat\n");
+                        } else if (muiRadialIsOpen()) {
+                            devAutotestLog("FAIL: sim_p0_radial_combat_start muiRadial stayed open across combat start!\n");
+                        }
+                    }
+                } else if (mode == 22) {
+                    // sim_p0_radial_called_shot (audit-combat #1 P0 dual-UI freeze)
+                    if (phase == 0) {
+                        if (!isInCombat()) {
+                            devAutotestLog("FAIL: sim_p0_radial_called_shot not in combat\n");
+                        } else {
+                            Object* target = devAutotestFindNearestCritter();
+                            if (target == nullptr) {
+                                devAutotestLog("FAIL: sim_p0_radial_called_shot no target\n");
+                            } else {
+                                placeNearNpc(target, 2);
+                                interfaceSetCurrentItemAction(INTERFACE_ITEM_ACTION_PRIMARY_AIMING);
+                                touchHudOpenSystemRadial();
+                                devAutotestLog("  m22_p0 radial=%d, opening called shot on tile %d\n", muiRadialIsOpen() ? 1 : 0, target->tile);
+                                gDevAutotestPendingCapture = step->name;
+                                gDevAutotestStep++;
+                                gDevAutotestStepStarted = false;
+                                _combat_attack_this(target);
+                                return;
+                            }
+                        }
+                    } else if (phase == 1) {
+                        logOverlayState("m22_p1_after_called_shot");
+                        float cx = 0.0f, cy = 0.0f;
+                        if (muiRadialIsOpen() && muiGetWidgetCenter("calledshot.0", &cx, &cy)) {
+                            devAutotestLog("FAIL: sim_p0_radial_called_shot P0 DUAL-UI FREEZE: muiRadial and CalledShotScreen both open!\n");
+                        } else if (muiRadialIsOpen()) {
+                            devAutotestLog("FAIL: sim_p0_radial_called_shot muiRadial stayed open during combat action\n");
+                        }
+                    }
+                } else if (mode == 23) {
+                    // sim_p0_nearby_barter
+                    if (phase == 0) {
+                        Object* npc = findTalkNpc();
+                        if (npc == nullptr) {
+                            devAutotestLog("FAIL: sim_p0_nearby_barter no talkable NPC\n");
+                        } else {
+                            placeNearNpc(npc, 1);
+                            gDevAutotestPendingCapture = step->name;
+                            gDevAutotestStep++;
+                            gDevAutotestStepStarted = false;
+                            actionTalk(gDude, npc);
+                            return;
+                        }
+                    } else if (phase == 1) {
+                        explorationUxOpenNearbyList();
+                        explorationUxToggleAreaInfo();
+                        logOverlayState("m23_p1_overlays_in_barter");
+                    } else if (phase == 2) {
+                        logOverlayState("m23_p2_verify_barter");
+                        float nx = 0.0f, ny = 0.0f, bx = 0.0f, by = 0.0f;
+                        if (muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_barter NearbyListScreen opened over active barter!\n");
+                        }
+                        if (!muiGetWidgetCenter("barter.offer.button", &bx, &by)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_barter barter.offer.button missing\n");
+                        }
+                    }
+                } else if (mode == 24) {
+                    // sim_p0_nearby_loot
+                    if (phase == 0) {
+                        explorationUxOpenNearbyList();
+                        explorationUxToggleAreaInfo();
+                        logOverlayState("m24_p0_opened_nearby");
+                    } else if (phase == 1) {
+                        if (gDevAutotestCorpse != nullptr) {
+                            placeNearNpc(gDevAutotestCorpse, 1);
+                            devAutotestLog("  m24_p1 opening loot on corpse tile %d while NearbyListScreen open\n", gDevAutotestCorpse->tile);
+                            gDevAutotestPendingCapture = step->name;
+                            gDevAutotestStep++;
+                            gDevAutotestStepStarted = false;
+                            actionLootCritter(gDude, gDevAutotestCorpse);
+                            return;
+                        } else {
+                            devAutotestLog("FAIL: sim_p0_nearby_loot no corpse\n");
+                        }
+                    } else if (phase == 2) {
+                        logOverlayState("m24_p2_verify_loot");
+                        float nx = 0.0f, ny = 0.0f, lx = 0.0f, ly = 0.0f;
+                        if (muiGetWidgetCenter("nearby.close", &nx, &ny)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_loot NearbyListScreen stayed open above loot screen!\n");
+                        }
+                        if (!muiGetWidgetCenter("loot.back", &lx, &ly)) {
+                            devAutotestLog("FAIL: sim_p0_nearby_loot loot.back missing\n");
+                        }
+                    }
+                }
             }
             break;
         }
