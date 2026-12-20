@@ -1,10 +1,13 @@
 #include "db.h"
 
 #include <assert.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
+#include <unordered_map>
+#include <vector>
 
 #include "platform_compat.h"
 #include "sfall_filesystem.h"
@@ -16,6 +19,54 @@ typedef struct FileList {
     XList xlist;
     struct FileList* next;
 } FileList;
+
+struct SfallVfsStream {
+    std::vector<uint8_t> data;
+    size_t pos = 0;
+    bool eof = false;
+};
+
+static std::unordered_map<File*, SfallVfsStream> gVfsStreams;
+
+static SfallVfsStream* findVfsStream(File* stream)
+{
+    if (gVfsStreams.empty() || stream == nullptr) {
+        return nullptr;
+    }
+    auto it = gVfsStreams.find(stream);
+    return it != gVfsStreams.end() ? &it->second : nullptr;
+}
+
+static int vfsGetChar(SfallVfsStream* vfs)
+{
+    if (vfs->pos >= vfs->data.size()) {
+        vfs->eof = true;
+        return EOF;
+    }
+    return static_cast<unsigned char>(vfs->data[vfs->pos++]);
+}
+
+static size_t vfsReadRaw(void* ptr, size_t size, size_t count, SfallVfsStream* vfs)
+{
+    if (size == 0 || count == 0) {
+        return 0;
+    }
+    if (count > SIZE_MAX / size) {
+        vfs->eof = true;
+        return 0;
+    }
+    size_t requested = size * count;
+    size_t available = vfs->pos < vfs->data.size() ? vfs->data.size() - vfs->pos : 0;
+    size_t toCopy = std::min(available, requested);
+    if (toCopy > 0) {
+        memcpy(ptr, vfs->data.data() + vfs->pos, toCopy);
+        vfs->pos += toCopy;
+    }
+    if (toCopy < requested) {
+        vfs->eof = true;
+    }
+    return toCopy / size;
+}
 
 static int _db_list_compare(const void* p1, const void* p2);
 
@@ -118,9 +169,9 @@ int dbGetFileSize(const char* filePath, int* sizePtr)
         return -1;
     }
 
-    *sizePtr = xfileGetSize(stream);
+    *sizePtr = fileGetSize(stream);
 
-    xfileClose(stream);
+    fileClose(stream);
 
     return 0;
 }
@@ -136,7 +187,7 @@ int dbGetFileContents(const char* filePath, void* ptr)
         return -1;
     }
 
-    long size = xfileGetSize(stream);
+    long size = fileGetSize(stream);
     if (fileReadProgressActive()) {
         unsigned char* byteBuffer = (unsigned char*)ptr;
 
@@ -144,7 +195,7 @@ int dbGetFileContents(const char* filePath, void* ptr)
         long chunkSize = fileReadProgressNextChunk();
 
         while (remainingSize >= chunkSize) {
-            size_t bytesRead = xfileRead(byteBuffer, sizeof(*byteBuffer), chunkSize, stream);
+            size_t bytesRead = fileRead(byteBuffer, sizeof(*byteBuffer), chunkSize, stream);
             byteBuffer += bytesRead;
             remainingSize -= bytesRead;
 
@@ -155,13 +206,13 @@ int dbGetFileContents(const char* filePath, void* ptr)
         }
 
         if (remainingSize != 0) {
-            gFileReadProgressBytesRead += xfileRead(byteBuffer, sizeof(*byteBuffer), remainingSize, stream);
+            gFileReadProgressBytesRead += fileRead(byteBuffer, sizeof(*byteBuffer), remainingSize, stream);
         }
     } else {
-        xfileRead(ptr, 1, size, stream);
+        fileRead(ptr, 1, size, stream);
     }
 
-    xfileClose(stream);
+    fileClose(stream);
 
     return 0;
 }
@@ -169,6 +220,10 @@ int dbGetFileContents(const char* filePath, void* ptr)
 // 0x4C5EB4 db_fclose
 int fileClose(File* stream)
 {
+    if (!gVfsStreams.empty() && gVfsStreams.erase(stream) > 0) {
+        delete stream;
+        return 0;
+    }
     return xfileClose(stream);
 }
 
@@ -187,6 +242,16 @@ static File* fileOpenImpl(const char* filename, const char* mode, bool useAliase
         && strchr(mode, '+') == nullptr;
 
     if (useAliases && readOnly) {
+        std::vector<uint8_t> virtualData;
+        if (sfallFileSystemGetModifiedData(filename, &virtualData)) {
+            File* stream = new XFile {};
+            stream->type = XFILE_TYPE_FILE;
+            stream->file = nullptr;
+            SfallVfsStream vfs;
+            vfs.data = std::move(virtualData);
+            gVfsStreams.emplace(stream, std::move(vfs));
+            return stream;
+        }
         char resolvedPath[COMPAT_MAX_PATH];
         if (sfallFileSystemResolveAlias(filename, resolvedPath, sizeof(resolvedPath))) {
             File* stream = fileOpenImpl(resolvedPath, mode, false);
@@ -217,8 +282,9 @@ int filePrintFormatted(File* stream, const char* format, ...)
 // 0x4C5F24 db_fgetc
 int fileReadChar(File* stream)
 {
+    SfallVfsStream* vfs = findVfsStream(stream);
     if (fileReadProgressActive()) {
-        int ch = xfileReadChar(stream);
+        int ch = vfs != nullptr ? vfsGetChar(vfs) : xfileReadChar(stream);
 
         gFileReadProgressBytesRead++;
         if (gFileReadProgressBytesRead >= gFileReadProgressChunkSize) {
@@ -229,14 +295,36 @@ int fileReadChar(File* stream)
         return ch;
     }
 
-    return xfileReadChar(stream);
+    return vfs != nullptr ? vfsGetChar(vfs) : xfileReadChar(stream);
 }
 
 // 0x4C5F70 db_fgets
 char* fileReadString(char* string, size_t size, File* stream)
 {
+    SfallVfsStream* vfs = findVfsStream(stream);
+    auto vfsGets = [vfs](char* dst, size_t cap) -> char* {
+        if (dst == nullptr || cap == 0 || vfs->pos >= vfs->data.size()) {
+            if (vfs != nullptr && vfs->pos >= vfs->data.size()) {
+                vfs->eof = true;
+            }
+            return nullptr;
+        }
+        size_t maxChars = cap - 1;
+        size_t written = 0;
+        while (written < maxChars && vfs->pos < vfs->data.size()) {
+            char ch = static_cast<char>(vfs->data[vfs->pos++]);
+            dst[written++] = ch;
+            if (ch == '\n') {
+                break;
+            }
+        }
+        dst[written] = '\0';
+        return dst;
+    };
+
     if (fileReadProgressActive()) {
-        if (xfileReadString(string, size, stream) == nullptr) {
+        char* result = vfs != nullptr ? vfsGets(string, size) : xfileReadString(string, size, stream);
+        if (result == nullptr) {
             return nullptr;
         }
 
@@ -249,7 +337,7 @@ char* fileReadString(char* string, size_t size, File* stream)
         return string;
     }
 
-    return xfileReadString(string, size, stream);
+    return vfs != nullptr ? vfsGets(string, size) : xfileReadString(string, size, stream);
 }
 
 // 0x4C5FEC db_fputs
@@ -261,6 +349,7 @@ int fileWriteString(const char* string, File* stream)
 // 0x4C5FFC db_fread
 size_t fileRead(void* ptr, size_t size, size_t count, File* stream)
 {
+    SfallVfsStream* vfs = findVfsStream(stream);
     if (fileReadProgressActive()) {
         unsigned char* byteBuffer = (unsigned char*)ptr;
 
@@ -269,7 +358,9 @@ size_t fileRead(void* ptr, size_t size, size_t count, File* stream)
         long chunkSize = fileReadProgressNextChunk();
 
         while (remainingSize >= chunkSize) {
-            size_t bytesRead = xfileRead(byteBuffer, sizeof(*byteBuffer), chunkSize, stream);
+            size_t bytesRead = vfs != nullptr
+                ? vfsReadRaw(byteBuffer, sizeof(*byteBuffer), chunkSize, vfs)
+                : xfileRead(byteBuffer, sizeof(*byteBuffer), chunkSize, stream);
             byteBuffer += bytesRead;
             totalBytesRead += bytesRead;
             remainingSize -= bytesRead;
@@ -281,7 +372,9 @@ size_t fileRead(void* ptr, size_t size, size_t count, File* stream)
         }
 
         if (remainingSize != 0) {
-            size_t bytesRead = xfileRead(byteBuffer, sizeof(*byteBuffer), remainingSize, stream);
+            size_t bytesRead = vfs != nullptr
+                ? vfsReadRaw(byteBuffer, sizeof(*byteBuffer), remainingSize, vfs)
+                : xfileRead(byteBuffer, sizeof(*byteBuffer), remainingSize, stream);
             gFileReadProgressBytesRead += bytesRead;
             totalBytesRead += bytesRead;
         }
@@ -289,7 +382,7 @@ size_t fileRead(void* ptr, size_t size, size_t count, File* stream)
         return totalBytesRead / size;
     }
 
-    return xfileRead(ptr, size, count, stream);
+    return vfs != nullptr ? vfsReadRaw(ptr, size, count, vfs) : xfileRead(ptr, size, count, stream);
 }
 
 // 0x4C60B8 db_fwrite
@@ -301,24 +394,58 @@ size_t fileWrite(const void* buf, size_t size, size_t count, File* stream)
 // 0x4C60C0 db_fseek
 int fileSeek(File* stream, long offset, int origin)
 {
+    if (SfallVfsStream* vfs = findVfsStream(stream)) {
+        int64_t base = 0;
+        switch (origin) {
+        case SEEK_SET:
+            base = 0;
+            break;
+        case SEEK_CUR:
+            base = static_cast<int64_t>(vfs->pos);
+            break;
+        case SEEK_END:
+            base = static_cast<int64_t>(vfs->data.size());
+            break;
+        default:
+            return -1;
+        }
+        int64_t newPos = base + static_cast<int64_t>(offset);
+        if (newPos < 0) {
+            return -1;
+        }
+        vfs->pos = static_cast<size_t>(newPos);
+        vfs->eof = false;
+        return 0;
+    }
     return xfileSeek(stream, offset, origin);
 }
 
 // 0x4C60C8 db_ftell
 long fileTell(File* stream)
 {
+    if (SfallVfsStream* vfs = findVfsStream(stream)) {
+        return static_cast<long>(vfs->pos);
+    }
     return xfileTell(stream);
 }
 
 // 0x4C60D0 db_rewind
 void fileRewind(File* stream)
 {
+    if (SfallVfsStream* vfs = findVfsStream(stream)) {
+        vfs->pos = 0;
+        vfs->eof = false;
+        return;
+    }
     xfileRewind(stream);
 }
 
 // 0x4C60D8 db_feof
 int fileEof(File* stream)
 {
+    if (SfallVfsStream* vfs = findVfsStream(stream)) {
+        return vfs->eof ? 1 : 0;
+    }
     return xfileEof(stream);
 }
 
@@ -374,7 +501,11 @@ int fileReadInt32(File* stream, int* valuePtr)
     int value = 0;
 
     // SFALL: return error on short read
-    if (xfileRead(&value, sizeof(value), 1, stream) != 1) {
+    SfallVfsStream* vfs = findVfsStream(stream);
+    size_t itemsRead = vfs != nullptr
+        ? vfsReadRaw(&value, sizeof(value), 1, vfs)
+        : xfileRead(&value, sizeof(value), 1, stream);
+    if (itemsRead != 1) {
         return -1;
     }
 
@@ -755,6 +886,9 @@ void fileNameListFree(char*** fileNameListPtr, int unused)
 // 0x4C68BC db_filelength
 int fileGetSize(File* stream)
 {
+    if (SfallVfsStream* vfs = findVfsStream(stream)) {
+        return static_cast<int>(vfs->data.size());
+    }
     return xfileGetSize(stream);
 }
 

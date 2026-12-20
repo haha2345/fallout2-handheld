@@ -2,6 +2,9 @@
 #define SFALL_FILESYSTEM_H
 
 #include <stddef.h>
+#include <stdint.h>
+
+#include <vector>
 
 namespace fallout {
 
@@ -28,6 +31,7 @@ void sfallFileSystemWriteFloat(int id, float data);
 void sfallFileSystemWriteString(int id, const char* data);
 void sfallFileSystemWriteBString(int id, const char* data);
 
+bool sfallFileSystemGetModifiedData(const char* path, std::vector<uint8_t>* outData);
 bool sfallFileSystemResolveAlias(const char* path, char* resolvedPath, size_t resolvedPathSize);
 
 } // namespace fallout

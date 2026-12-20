@@ -1024,6 +1024,11 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     target_include_directories(sfall_filesystem_test PRIVATE ${SDL2_INCLUDE_DIRS})
     target_compile_options(sfall_filesystem_test PRIVATE -fsanitize=alignment -fno-sanitize-recover=alignment)
     target_link_options(sfall_filesystem_test PRIVATE -fsanitize=alignment)
+    ce_add_test(sfall_db_vfs_test "src/db.cc" "src/sfall_filesystem.cc" "src/platform_compat.cc")
+    target_include_directories(sfall_db_vfs_test PRIVATE ${ZLIB_INCLUDE_DIRS} ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(sfall_db_vfs_test PRIVATE ${ZLIB_LIBRARIES} ${SDL2_LIBRARIES})
+    target_compile_options(sfall_db_vfs_test PRIVATE -fsanitize=alignment -fno-sanitize-recover=alignment)
+    target_link_options(sfall_db_vfs_test PRIVATE -fsanitize=alignment)
     add_executable(message_dbcs_test EXCLUDE_FROM_ALL
         "tests/message_dbcs_test.cc"
         "src/message.cc"
@@ -1084,6 +1089,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             cheat_controller_test
             sfall_global_vars_test
             sfall_filesystem_test
+            sfall_db_vfs_test
             message_dbcs_test
             quest_tracker_test
             lan_save_transfer_test

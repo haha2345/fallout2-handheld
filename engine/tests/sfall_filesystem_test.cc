@@ -344,6 +344,35 @@ static void testCopyAliasAndFrmPatchScenario()
     sfallFileSystemSeek(frmId, 4);
     CHECK(sfallFileSystemReadByte(frmId) == 0x00);
     CHECK(sfallFileSystemReadByte(frmId) == 0x14);
+
+    // Unmodified alias must NOT report modified data.
+    std::vector<uint8_t> modifiedData;
+    CHECK(!sfallFileSystemGetModifiedData("art\\critters\\alias.frm", &modifiedData));
+
+    // SFX paths must NOT serve modified data.
+    sfallFileSystemWriteByte(sfxId, 0x99);
+    CHECK(!sfallFileSystemGetModifiedData("sound\\sfx\\other.acm", &modifiedData));
+
+    // Modified copy serves patched bytes (case/slash insensitive) as a snapshot copy.
+    CHECK(sfallFileSystemGetModifiedData("art/critters/magoriba.frm", &modifiedData));
+    CHECK(modifiedData.size() == 8);
+    CHECK(modifiedData[4] == 0x00 && modifiedData[5] == 0x14);
+
+    // Subsequent writes/deletes must not alter an already returned snapshot.
+    sfallFileSystemWriteByte(frmId, 0xEE);
+    sfallFileSystemDelete(frmId);
+    CHECK(modifiedData[6] == 0x00);
+    CHECK(!sfallFileSystemGetModifiedData("art\\critters\\magoriba.frm", &modifiedData));
+
+    // fs_create entries are immediately visible as modified data (including 0-byte resize).
+    int createdId = sfallFileSystemCreate("data\\vfs_created.bin", 3);
+    CHECK(createdId >= 0);
+    sfallFileSystemWriteBString(createdId, "Hi!");
+    CHECK(sfallFileSystemGetModifiedData("DATA/VFS_CREATED.BIN", &modifiedData));
+    CHECK(modifiedData.size() == 3 && memcmp(modifiedData.data(), "Hi!", 3) == 0);
+    sfallFileSystemResize(createdId, 0);
+    CHECK(sfallFileSystemGetModifiedData("data\\vfs_created.bin", &modifiedData));
+    CHECK(modifiedData.empty());
 }
 
 int main()

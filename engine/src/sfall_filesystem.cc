@@ -421,6 +421,27 @@ void sfallFileSystemWriteBString(int id, const char* data)
     writeBytes(id, reinterpret_cast<const uint8_t*>(data), strlen(data));
 }
 
+bool sfallFileSystemGetModifiedData(const char* path, std::vector<uint8_t>* outData)
+{
+    if (path == nullptr || path[0] == '\0' || outData == nullptr) {
+        return false;
+    }
+
+    std::string normalized = normalizePath(path);
+    if (isSoundEffectsPath(normalized)) {
+        return false;
+    }
+
+    int entryIndex = findEntryIndex(path);
+    if (entryIndex == -1 || !entries[entryIndex].modified) {
+        return false;
+    }
+
+    ensureLoaded(entries[entryIndex]);
+    *outData = entries[entryIndex].data;
+    return true;
+}
+
 bool sfallFileSystemResolveAlias(const char* path, char* resolvedPath, size_t resolvedPathSize)
 {
     if (path == nullptr || path[0] == '\0' || resolvedPath == nullptr || resolvedPathSize == 0) {
