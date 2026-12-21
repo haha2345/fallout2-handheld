@@ -4,6 +4,55 @@
 
 ---
 
+## v1.3.1 (2026-12-20)
+
+本版本面向 **3K 高分平板真机适配、UI 叠加软锁根治与社区实机崩溃修复** 进行系统性加固：首次在 **联想拯救者 Y700（2025，Android 16，3040×1904 @ 440dpi，16:10）** 上完成全链路实机安装、HF 1.6.2D 导入与交互验收，根治了「附近可交互目标」压住对话窗、轮盘与模态窗双层触控死锁、哔哔小子休息触发事件遮挡等多处 P0 软锁，补全了 sfall `fs_*` 虚拟文件系统指令与 `db.cc` 内存透读，并修复了社区反馈的三类崩溃/卡顿问题。
+
+> [!NOTE]
+> **真机覆盖说明**：本版本已在 **联想拯救者 Y700（2025，Android 16，3040×1904 @ 440dpi）** 上完成实机安装、HF 1.6.2D 导入与专项验收（补齐了 `v1.2.1` 中标注的 3K 平板真机验证缺口；`SHARP` 缩放到边、无 FBO 异常与伪影、全面屏安全区与 ZUI 自由窗口缩放均通过验证）。暂未在平板上通过触控自动化覆盖大地图旅行、克拉马斯交易与完整敌方回合流程。
+
+### 核心更新与修复
+
+1. **P0 叠加软锁与窗口层级根治（`exploration_ux.{h,cc}` / `game_dialog.cc` / `mui.cc` / `pipboy.cc` / `mui_pipboy.cc`）**
+   - **修复「附近可交互目标」与「选择重叠目标」压住对话/搜刮窗导致的永久软锁**：为 `NearbyListScreen` 与 `DisambiguatorScreen` 补齐 `isActive()` 覆盖，关闭时立即 `muiRemove(this)` 并在 `build()` 提前返回；在 `gameDialogEnter()` 及地图/楼层切换时统一调用 `explorationUxCloseModals()`，同时补齐 `explorationUxOpenNearbyList()` / `executeDeferredOverlayAction()` 模态守卫并去重 `NearbyListScreen` 重复出口条目。
+   - **修复轮盘打开时弹出模态窗导致的双层触控死锁**：`muiPush()` 在推入模态窗口时自动关闭 `muiRadial`，战斗进退与部位瞄准选定同步关闭轮盘并在 `_combat_input()` / `gameHandleKey()` 中拦截轮盘开启期间的误触输入。
+   - **修复哔哔小子休息期间触发事件被遮挡**：在 `queueProcessEvents()` 执行期间临时让出 `PipboyScreen::isActive()` 焦点，避免后续弹出的对话或模态窗被压在底层。
+   - **模态窗口动态置顶与隐藏模态窗透传**：`mui.cc` 在持久模态窗从非激活转为激活时自动提至栈顶；`window_manager.cc` 对 `WINDOW_HIDDEN | WINDOW_MODAL` 窗口不再拦截下层按钮与菜单栏点击。
+
+2. **Y700 3K 平板 UI 适配、返回键与交互体验修复（`combat_tactics.cc` / `touch_hud.cc` / `touch_controls.{h,cc}` / `mui_inventory.cc` / `mui_character.cc` / `mui_barter.cc` / `mui_notify.cc` / `mui_skin.cc` / `mui_preferences.cc` / `ce.msg`）**
+   - **顶部 HUD 避让与重叠目标消歧**：战斗命中率/友军误伤浮标、敌人血条/状态徽标、`再点一次结束回合` 提示条以及 `选择重叠目标` 弹窗统一避让顶部 HUD 与 `HP/AC` 状态栏；`选择重叠目标` 对相同目标地图与楼层的出口去重。
+   - **平板预设、文言与控件可读性**：放大平板尺寸下的「平板全辅助」雷达小地图档位；在平板高分模式下将设置页签与说明调整为「显示与字体」与通用密度文案；修正 1998 工业风红圆 `±` 按钮高光遮挡减号的问题；对齐角色属性表 `好`（1 字）与双字评级的数值框，汉化 `专长` 页签；背包选中已装备物品时主按钮切换为 `卸下`，并将平板背包套装预设按钮重构为清晰的 `2×2` 网格。
+   - **返回键与模态弹窗修复**：修复 Android 返回键在技能/物品瞄准模式及长按物体轮盘开启时误弹暂停菜单的问题；对话页物理 `ESC` 改走 `muiRequestBack()`；`muiRunModal()` 下 `ESC` 优先关闭 `muiRadial`；修复 `gLogOpen` 打开时隐藏 `撤销移动` 按钮、队伍命令弹窗在敌方回合误响应、以及 `ActionListScreen` 重入卡死问题。
+   - **其它模态与布局完善**：区域搜刮拾取改为帧后延迟执行避免 `build()` 重入；修复 `ElevatorScreen` 缺失仪表贴图时的卡死隐患；补齐 `OverwriteConfirmScreen` 非堆叠滚动裁剪、存档说明/角色名编辑框点击外部取消与 GBK 字节上限检查、`UseItemScreen` 长按提示顶部避让、`TownMapScreen` 出口标签钳制、`LootScreen` 底部负重/体积防重叠、`PreferencesScreen` 返回取消改键监听、`BarterScreen` 紧凑筛选栏本地化与平板底部按钮加高、以及 `muiNotify` 对话窗口顶部边框避让；新增 `ce.msg` ID `1746..1750`（三语对齐至 **802** 条）。
+
+3. **社区崩溃/卡顿修复与崩溃报告可符号化（`sfall_filesystem.{h,cc}` / `sfall_opcodes.cc` / `db.cc` / `interpreter.cc` / `sfall_script_hooks.cc` / `object.{h,cc}` / `proto_instance.cc` / `item.cc` / `animation.cc` / `error_report.cc`）**
+   - **HF `Undefined opcode 8202` 与脚本卡顿（`fs_*` + `db.cc` 透读）**：完整实现 sfall 虚拟文件系统指令族（`fs_create`/`fs_size`/`fs_pos`/`fs_seek`/`fs_resize` 及全部读写指令，共 18 个 `fs_*` 指令），并通过 `db.cc` 内存快照流让修改后的虚拟文件真正被引擎读取，使 `gl_k_goris_derobing.int` 与 `gl_k_walking_speed.int` 零报错生效。
+   - **v1.2.0 `SIGABRT / std::bad_alloc` 根因修复**：致命报错脚本（如 `InventoryFilter.dat` 与原版内存 hack 指令）此前在钩子重入时被清空 `PROGRAM_FLAG_FATAL_ERROR` 标志并持续泄漏脚本栈帧（最多达数百次）；现已改为致命报错后永久停跑，零重试、零栈泄漏。
+   - **v1.3.0 Sonora `SIGSEGV (fault=0x20)` 修复**：`USE_OBJ_ON` 脚本销毁物品后继续走 `_protinst_default_use_item()` 并在 `itemGetType()` 空指针解引用 `proto`；新增 `ScopedObjectDestroyWatch` 销毁哨兵与 `itemGetType()` 空指针保护。
+   - **寻路越界与可符号化崩溃报告**：修复 `pathfinderFindPath()` 在无效起点/终点（`from == -1`）时的全局缓冲越界读（ASan 捕获）；`error_report.cc` 在启动阶段采集并输出信号安全的 `Lib base`、`Build-id` 及每帧 `(so+0x偏移)`，便于后续玩家报告直接定位源码行。
+   - `dev_autotest.cc` 新增 4 套 P0/P1 叠加与轮盘死锁回归剧本（`sim_p0_nearby_script_talk`、`sim_p0_radial_called_shot`、`sim_p0_radial_combat_start`、`sim_p0_nearby_loot`）。
+
+### 验证与暂缓说明
+
+- **验证**：WSL2 `ASan+UBSan` `ce_unit_tests` **`24/24`** 通过（注：`dfile_test` 因本地 GCC 链接顺序需设置 `ASAN_OPTIONS=verify_asan_link_order=0`）；`script_serialization_test.py`（`2,328` save/parse + `608` reader）；`os/web` Python 测试 **`21` 项（`18 passed, 3 skipped`）**；Gradle `:app:testDebugUnitTest` 与两项独立 JVM 测试通过；WSLg 平板分辨率 `dev_autotest` P0/P1 回归剧本全部通过；联想拯救者 Y700（2025，Android 16，3040×1904）实机覆盖安装与验证通过（零崩溃、零 `SCRIPT_ERR`）。
+- **暂缓**：① 进战时镜头自动居中（强行居中易引起远距离开战画面跳动）；② 120 Hz 屏幕上锁 60 FPS 与轻微帧间隔波动（按游戏逻辑设计保留）。
+
+### `v1.3.1` 联想拯救者 Y700（3040×1904）真机实测截图
+
+| 主菜单（`v1.3.1` · 16:10 全面屏） | 显示与字体设置（平板全辅助预设） |
+| :---: | :---: |
+| ![v1.3.1 主菜单](docs/screenshots/v1.3.1/01_main_menu_v131.png) | ![v1.3.1 显示与字体设置](docs/screenshots/v1.3.1/02_display_font_settings_v131.png) |
+
+| 平板全辅助小地图与结束回合提示避让 `HP/AC` | 角色属性表数值对齐与「专长」页签 |
+| :---: | :---: |
+| ![v1.3.1 平板 HUD 与战斗提示](docs/screenshots/v1.3.1/03_tablet_hud_combat_toast_v131.png) | ![v1.3.1 角色属性表](docs/screenshots/v1.3.1/04_character_special_v131.png) |
+
+| 背包 `2×2` 套装网格与「卸下」主按钮 |
+| :---: |
+| ![v1.3.1 背包 2×2 套装与卸下](docs/screenshots/v1.3.1/05_inventory_unequip_loadout_v131.png) |
+
+---
+
 ## v1.3.0 (2026-12-15)
 
 本版本围绕 **复古 Pip-Boy 2000 CRT 视觉主题、4:3 / 3:2 紧凑小屏掌机适配、存档直接覆盖二次确认、控制中心内置金手指系统** 以及 **2–4 GiB Zip64 导包修复与导入完成引导** 五大核心方向完成系统级升级，并在本地 **Android 15（`zh-Hans-CN`，高 DPI `1080×2400 @ 420dpi` / `1440×960 @ 400dpi` / `960×720 @ 320dpi` / `640×480 @ 240dpi`）模拟器全链路实测** 与 **WSL2 `ASan+UBSan` 全量自动化回归** 中全部跑通验收。
