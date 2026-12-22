@@ -4,6 +4,48 @@
 
 ---
 
+## v1.3.2 (2026-12-22)
+
+本版本聚焦 **社区高频体验精修与操控响应打磨**：落地任务顶部弹窗 RPU 精准对齐与防重播、手柄切页/触屏切页签后首按 `A` 键零丢键、探索跑图 60 FPS 保活与微卡顿消除、战斗 HUD 外置「自动战斗」一键胶囊开关、探索镜头平滑自动跟随、小地图关闭引导与长按地图键快捷恢复、以及控制中心内置 `mods_order.txt` Mod 可视化启停管理。全部改进已在 **WSL2 `ASan+UBSan`（`25/25` 含属性测试）**、**Android 15 模拟器多比例（`16:9` / `3:2` / `4:3 640×480`）** 与 **联想拯救者 Y700（2025，Android 16，3040×1904 @ 440dpi，16:10）** 实机完成闭环验收。
+
+### 核心更新与修复
+
+1. **任务顶部弹窗精准对齐与防重播（`pipboy.{h,cc}` / `quest_tracker.{h,cc}` / `tools/audit_hf162d.py`）**
+   - **丹恩城 `1501` 错位自愈**：修复原版 `data\quests.txt` 覆盖 RPU `quests.msg` 导致丹恩城任务行号 `+1` 错位串台的问题，并在 `zz_hf162d_handheld_fix.dat` 置顶锚定 RPU 权威 `data\quests.txt`。
+   - **多阶段跳变合并与防重播**：同一 `GVAR` 单帧多阶段跳变合并为单条通知；`knownRecords_` 单调递增记忆已接取/已完成状态并持久化至侧车 `handheld_meta.ini`（经属性测试 `Q1` 捕获并修复阈值回落时 `serializeMetaIni()` 误清零的问题）；读档时清空残留横幅队列，杜绝旧任务重复播报。
+
+2. **手柄切页 / 触屏切页签后首按 `A` 键零丢键修复（`gamepad_input.cc` / `mui_focus.{h,cc}` / `mui_pipboy.cc` / `mui_preferences.cc`）**
+   - 将全局 `150ms` 无差别吞键守卫重构为按物理按键独立作用域的 `gSuppressedBounceUntilMs` 防抖，`LB/RB/LT/RT` 或触屏切页不再误吞随后的第一下 `A` 键。
+   - Pip-Boy 与控制中心将 `LT/RT` 切页轮询提前至控件树构建前同帧生效并调用 `muiFocusInvalidateScopeFocus(true)`，首帧按 `A` 时自动绑定首个主内容区控件。
+
+3. **探索跑图微卡顿消除与平滑自动跟拍镜头（`fps_limiter.cc` / `touch_controls.{h,cc}` / `main.cc` / `gamepad_math.{h,cc}` / `settings.{h,cc}` / `exploration_ux.cc`）**
+   - **跑图保活 60 FPS 与零分配快路径**：闲置省电降帧阈值放宽至 `8000ms`，并在主角移动、战斗、缩放与镜头跟随期间持续调用 `fpsLimiterNotifyActivity()` 保活 `60 FPS`；`quest_tracker` 采用整型 `GVAR` 快照零堆分配快路径，小地图标记向量容量复用（`reserve(64)`）并节流刷新。
+   - **三档探索镜头自动跟随**：新增 `settings.handheld.camera_follow_mode`（`关闭` / `安全区平滑（默认）` / `始终居中`），采用时间无关指数平滑跟拍；手指拖屏或推右摇杆即刻让位，下一次移动指令自动恢复。
+
+4. **战斗 HUD 外置「自动战斗」胶囊与小地图长按快捷恢复（`hud_layout.{h,cc}` / `touch_hud.cc` / `exploration_ux.{h,cc}`）**
+   - **独立外置「自动战斗」胶囊开关（`HudElementId::AutoCombat` / `"hud.20"`）**：右下战斗组新增 `[自动]` / `[● 自动中]` 独立按钮，单击即开；开启期间**无论单击、长按或处于攻击动画/慢帧（`!gEnabled`）下，以及按手柄 `B` 键，均即刻停止自动战斗**；每场战斗结束自动归零。窄矮屏 `4:3 640×480` 自动多行紧凑停靠，零重叠、零裁切。
+   - **小地图关闭引导与长按恢复**：点击右上小地图 `×` 关闭时弹出恢复方式提示；长按右上角地图键（`"hud.6"`）直接切换小地图显隐，不再误开全屏自动地图。
+
+5. **控制中心内置「Mod 可视化启停管理」与形式化属性测试套件（`sfall_ext.{h,cc}` / `mui_preferences.cc` / `ce.msg` / `handheld_invariants_property_test.cc` / `dev_autotest.cc`）**
+   - **可视化 `mods_order.txt` 管理器**：新增 `SfallModOrderDoc` 统一解析与原子写回 `mods/mods_order.txt`，完整保留注释与顺序并自动发现未登记 `.dat`；锁定 `CoreRequired` 核心包开启与 `BlockedX86` 不兼容 Mod 关闭，`A/B/C/D_car.dat` 车皮单选互斥；提供 `全部 / 已启用 / 未启用` 筛选标签与「退出并重启游戏后生效」状态横幅。
+   - **三语对齐与属性测试**：简/繁/英 `ce.msg` 新增 `1751..1772` 对齐至 **824** 条（零 `MiSans` 缺字，繁体 CP950 零 `0x7D` 尾字节冲突）；新增 `handheld_invariants_property_test.cc` 覆盖核心不变量，`ce_unit_tests` 扩充至 **25 项**；新增 `handheld_v132_e2e` 与 `handheld_v132_combat_hud` 自动化验收剧本。
+
+### `v1.3.2` 联想拯救者 Y700（3040×1904）实机与 `4:3` 小屏验收截图
+
+| 小地图关闭后长按地图键快捷恢复（Y700 `16:10`） | 探索镜头自动跟随三档设置（Y700 `16:10`） |
+| :---: | :---: |
+| ![v1.3.2 小地图长按恢复](docs/screenshots/v1.3.2/01_minimap_restored_y700_v132.png) | ![v1.3.2 探索镜头自动跟随](docs/screenshots/v1.3.2/02_camera_follow_setting_y700_v132.png) |
+
+| 控制中心内置 Mod 可视化启停管理（Y700 `16:10`） | 战斗 HUD 外置「自动中」胶囊（Y700 `16:10`） |
+| :---: | :---: |
+| ![v1.3.2 Mod 可视化启停管理](docs/screenshots/v1.3.2/03_visual_mod_manager_y700_v132.png) | ![v1.3.2 战斗自动中胶囊 Y700](docs/screenshots/v1.3.2/04_combat_auto_pill_y700_v132.png) |
+
+| `4:3`（`640×480`）窄矮屏战斗 HUD 零重叠停靠 |
+| :---: |
+| ![v1.3.2 4:3 战斗自动中胶囊](docs/screenshots/v1.3.2/05_combat_auto_pill_4x3_640x480_v132.png) |
+
+---
+
 ## v1.3.1 (2026-12-20)
 
 本版本面向 **3K 高分平板真机适配、UI 叠加软锁根治与社区实机崩溃修复** 进行系统性加固：首次在 **联想拯救者 Y700（2025，Android 16，3040×1904 @ 440dpi，16:10）** 上完成全链路实机安装、HF 1.6.2D 导入与交互验收，根治了「附近可交互目标」压住对话窗、轮盘与模态窗双层触控死锁、哔哔小子休息触发事件遮挡等多处 P0 软锁，补全了 sfall `fs_*` 虚拟文件系统指令与 `db.cc` 内存透读，并修复了社区反馈的三类崩溃/卡顿问题。
