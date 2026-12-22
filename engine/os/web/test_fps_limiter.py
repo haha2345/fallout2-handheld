@@ -62,21 +62,26 @@ int main() {
 #endif
         }
     }
-    // Idle power-saving drops to 30 FPS (33.33ms) after 3s without activity,
-    // and fpsLimiterNotifyActivity() restores full 60 FPS (16.67ms).
+    // Idle power-saving stays at 60 FPS at 4s, drops to 30 FPS (33.33ms) after 8s
+    // without activity, and fpsLimiterNotifyActivity() restores full 60 FPS (16.67ms).
     fallout::settings.handheld.idle_power_saver = true;
     ticks = 4000; delays = yields = 0; slept = 0;
     limiter.mark();
     ticks = 4010;
     limiter.throttle();
-    if (delays < 1 || yields != 0 || slept != 23) return 4;
-    ticks = 5000;
+    if (delays < 1 || yields != 0 || slept != 7) return 4;
+    ticks = 9000; delays = yields = 0; slept = 0;
+    limiter.mark();
+    ticks = 9010;
+    limiter.throttle();
+    if (delays < 1 || yields != 0 || slept != 23) return 5;
+    ticks = 10000;
     fallout::fpsLimiterNotifyActivity();
     delays = yields = 0; slept = 0;
     limiter.mark();
-    ticks = 5010;
+    ticks = 10010;
     limiter.throttle();
-    if (delays < 1 || yields != 0 || slept != 7) return 5;
+    if (delays < 1 || yields != 0 || slept != 7) return 6;
     return 0;
 }
 ''')
