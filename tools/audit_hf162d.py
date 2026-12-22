@@ -1737,6 +1737,17 @@ def build_fix_dat_and_mods_order() -> dict:
     dat_payloads: Dict[str, bytes] = {}
     fix_log: List[dict] = []
 
+    # 0. Pin RPU canonical data\quests.txt in the highest-priority handheld fix DAT
+    # so stale vanilla data\quests.txt never shifts Den (1501) quest descriptions vs RPU quests.msg.
+    rpu_lyr = lyr_by_name.get("rpu.dat")
+    if rpu_lyr is not None and "data\\quests.txt" in rpu_lyr.list_keys():
+        dat_payloads["data\\quests.txt"] = rpu_lyr.read_bytes("data\\quests.txt")
+        fix_log.append({
+            "file": "data\\quests.txt",
+            "source_layer": rpu_lyr.name,
+            "actions_sample": ["Pinned RPU canonical data\\quests.txt to prevent vanilla Den 1501 ID shift"],
+        })
+
     # 1. Prepare extra missing entries to merge into specific CHS .msg files
     extra_msg_merges: Dict[str, Dict[int, Tuple[str, str]]] = {}
 

@@ -193,4 +193,58 @@ float gamepadFilterTrigger(int16_t rawVal)
     return std::clamp((norm - kGamepadTriggerDeadzone) / (1.0f - kGamepadTriggerDeadzone), 0.0f, 1.0f);
 }
 
+CameraFollowStep computeExplorationCameraFollow(int mode,
+    float dudeScreenX,
+    float dudeScreenY,
+    float viewW,
+    float viewH,
+    float dtSec,
+    bool manualOverrideActive)
+{
+    CameraFollowStep out;
+    if (mode <= 0 || manualOverrideActive || viewW <= 1.0f || viewH <= 1.0f || dtSec <= 0.0f) {
+        return out;
+    }
+
+    const float cx = viewW * 0.5f;
+    const float cy = viewH * 0.48f;
+    float errX = 0.0f;
+    float errY = 0.0f;
+
+    if (mode == 1) {
+        // Central 30% safe zone (half-extent = 15% of viewport).
+        const float dzX = viewW * 0.15f;
+        const float dzY = viewH * 0.15f;
+        if (dudeScreenX < cx - dzX) {
+            errX = (cx - dzX) - dudeScreenX;
+        } else if (dudeScreenX > cx + dzX) {
+            errX = (cx + dzX) - dudeScreenX;
+        }
+        if (dudeScreenY < cy - dzY) {
+            errY = (cy - dzY) - dudeScreenY;
+        } else if (dudeScreenY > cy + dzY) {
+            errY = (cy + dzY) - dudeScreenY;
+        }
+    } else {
+        errX = cx - dudeScreenX;
+        errY = cy - dudeScreenY;
+        if (std::fabs(errX) < 1.0f) {
+            errX = 0.0f;
+        }
+        if (std::fabs(errY) < 1.0f) {
+            errY = 0.0f;
+        }
+    }
+
+    if (errX == 0.0f && errY == 0.0f) {
+        return out;
+    }
+
+    const float clampedDt = std::clamp(dtSec, 0.0f, 0.1f);
+    const float alpha = 1.0f - std::exp(-8.5f * clampedDt);
+    out.panDx = errX * alpha;
+    out.panDy = errY * alpha;
+    return out;
+}
+
 } // namespace fallout

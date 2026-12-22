@@ -496,6 +496,7 @@ void initSettingsRegistry(bool isMapper)
     SETTING(touch_walk_confirm);
     SETTING(end_turn_confirm);
     SETTING_P(right_stick_sensitivity, clamp(50, 200));
+    SETTING_P(camera_follow_mode, clamp(0, 2));
     SETTING_P(touch_hud_opacity, clamp(30, 100));
     SETTING(active_search_pulse);
     SETTING(quick_loot_popup);

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,55 @@ namespace {
         return idx == a.size() && b[idx] == '\0';
     }
 
+    std::string extractBaseName(const std::string& modPath)
+    {
+        size_t slash = modPath.find_last_of("/\\");
+        return (slash == std::string::npos) ? modPath : modPath.substr(slash + 1);
+    }
+
+    bool asciiEqualsIgnoreCaseStr(const std::string& a, const std::string& b)
+    {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (size_t i = 0; i < a.size(); i++) {
+            if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool endsWithDatIgnoreCase(const std::string& token)
+    {
+        if (token.size() < 5) {
+            return false;
+        }
+        size_t n = token.size();
+        return token[n - 4] == '.'
+            && std::tolower(static_cast<unsigned char>(token[n - 3])) == 'd'
+            && std::tolower(static_cast<unsigned char>(token[n - 2])) == 'a'
+            && std::tolower(static_cast<unsigned char>(token[n - 1])) == 't';
+    }
+
+    std::string trimLeft(const std::string& s)
+    {
+        size_t pos = 0;
+        while (pos < s.size() && std::isspace(static_cast<unsigned char>(s[pos]))) {
+            pos++;
+        }
+        return s.substr(pos);
+    }
+
+    std::string trimRight(const std::string& s)
+    {
+        size_t end = s.size();
+        while (end > 0 && std::isspace(static_cast<unsigned char>(s[end - 1]))) {
+            end--;
+        }
+        return s.substr(0, end);
+    }
+
 } // namespace
 
 bool sfallParseModOrderLine(const std::string& rawLine, std::string* outEntry)
@@ -50,17 +100,7 @@ bool sfallParseModOrderLine(const std::string& rawLine, std::string* outEntry)
         modPath.erase(commentPos);
     }
 
-    // ltrim
-    modPath.erase(modPath.begin(), std::find_if(modPath.begin(), modPath.end(), [](unsigned char ch) {
-        return !std::isspace(ch);
-    }));
-
-    // rtrim
-    modPath.erase(std::find_if(modPath.rbegin(), modPath.rend(), [](unsigned char ch) {
-        return !std::isspace(ch);
-    }).base(),
-        modPath.end());
-
+    modPath = trimRight(trimLeft(modPath));
     if (modPath.empty()) {
         outEntry->clear();
         return false;
@@ -72,13 +112,292 @@ bool sfallParseModOrderLine(const std::string& rawLine, std::string* outEntry)
 
 bool sfallIsIncompatibleX86Mod(const std::string& modPath)
 {
-    size_t slash = modPath.find_last_of("/\\");
-    std::string baseName = (slash == std::string::npos) ? modPath : modPath.substr(slash + 1);
+    std::string baseName = extractBaseName(modPath);
     return asciiEqualsIgnoreCase(baseName, "InventoryFilter.dat")
         || asciiEqualsIgnoreCase(baseName, "F2MechanicsMiniRework.dat");
 }
 
+SfallModPolicyKind sfallClassifyModPolicy(const std::string& modPath)
+{
+    if (sfallIsIncompatibleX86Mod(modPath)) {
+        return SfallModPolicyKind::BlockedX86;
+    }
+    std::string baseName = extractBaseName(modPath);
+    if (asciiEqualsIgnoreCase(baseName, "zz_hf162d_handheld_fix.dat")
+        || asciiEqualsIgnoreCase(baseName, "rpu.dat")
+        || asciiEqualsIgnoreCase(baseName, "rpu_chinese_simplified.dat")) {
+        return SfallModPolicyKind::CoreRequired;
+    }
+    if (asciiEqualsIgnoreCase(baseName, "A_car.dat")
+        || asciiEqualsIgnoreCase(baseName, "B_car.dat")
+        || asciiEqualsIgnoreCase(baseName, "C_car.dat")
+        || asciiEqualsIgnoreCase(baseName, "D_car.dat")) {
+        return SfallModPolicyKind::ExclusiveCarSkin;
+    }
+    return SfallModPolicyKind::UserOptional;
+}
+
+void SfallModOrderDoc::clear()
+{
+    rawLines_.clear();
+    lineToEntry_.clear();
+    entries_.clear();
+    useCrlf_ = false;
+}
+
+void SfallModOrderDoc::parse(const std::string& content, const std::vector<std::string>& diskMods)
+{
+    clear();
+    useCrlf_ = content.find("\r\n") != std::string::npos;
+
+    auto findExistingBase = [&](const std::string& candidate) -> int {
+        std::string candBase = extractBaseName(candidate);
+        for (size_t i = 0; i < entries_.size(); i++) {
+            if (asciiEqualsIgnoreCaseStr(extractBaseName(entries_[i].modPath), candBase)) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+
+    size_t pos = 0;
+    while (pos <= content.size()) {
+        size_t nl = content.find('\n', pos);
+        std::string line = (nl == std::string::npos) ? content.substr(pos) : content.substr(pos, nl - pos);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        bool isLastTrailingEmpty = (nl == std::string::npos && pos == content.size());
+        if (isLastTrailingEmpty) {
+            break;
+        }
+
+        int lineIdx = static_cast<int>(rawLines_.size());
+        rawLines_.push_back(line);
+        lineToEntry_.push_back(-1);
+
+        std::string trimmed = trimLeft(line);
+        bool looksCommented = false;
+        std::string body = trimmed;
+        if (!trimmed.empty() && trimmed[0] == ';') {
+            looksCommented = true;
+            body = trimLeft(trimmed.substr(1));
+        } else if (!trimmed.empty() && trimmed[0] == '#') {
+            // '#' lines are always section/prose comments.
+            body.clear();
+        }
+
+        if (!body.empty()) {
+            size_t commentPos = body.find_first_of("#;");
+            std::string pathPart = (commentPos == std::string::npos) ? body : body.substr(0, commentPos);
+            std::string inlineComment = (commentPos == std::string::npos) ? std::string() : body.substr(commentPos);
+            std::string modToken = trimRight(pathPart);
+            std::string spacing;
+            if (!inlineComment.empty() && pathPart.size() > modToken.size()) {
+                spacing = pathPart.substr(modToken.size());
+            }
+
+            if (!modToken.empty() && endsWithDatIgnoreCase(modToken)) {
+                // Only treat a commented line as a disabled mod if token looks like a clean .dat filename/path.
+                bool validDisabledToken = !looksCommented
+                    || (modToken.find(' ') == std::string::npos && modToken.find('\t') == std::string::npos);
+                if (validDisabledToken && findExistingBase(modToken) < 0) {
+                    SfallModEntry entry;
+                    entry.modPath = modToken;
+                    entry.inlineSpacing = spacing;
+                    entry.inlineComment = inlineComment;
+                    entry.policy = sfallClassifyModPolicy(modToken);
+                    entry.enabled = !looksCommented;
+                    entry.rawLineIndex = lineIdx;
+
+                    // Enforce safety invariants on parse.
+                    if (entry.policy == SfallModPolicyKind::BlockedX86) {
+                        entry.enabled = false;
+                    } else if (entry.policy == SfallModPolicyKind::CoreRequired) {
+                        entry.enabled = true;
+                    }
+
+                    lineToEntry_[static_cast<size_t>(lineIdx)] = static_cast<int>(entries_.size());
+                    entries_.push_back(std::move(entry));
+                }
+            }
+        }
+
+        if (nl == std::string::npos) {
+            break;
+        }
+        pos = nl + 1;
+    }
+
+    // Append any .dat mods discovered on disk that were not listed in mods_order.txt.
+    std::vector<std::string> sortedDisk = diskMods;
+    std::sort(sortedDisk.begin(), sortedDisk.end());
+    for (const std::string& diskMod : sortedDisk) {
+        if (!endsWithDatIgnoreCase(diskMod) || findExistingBase(diskMod) >= 0) {
+            continue;
+        }
+        int lineIdx = static_cast<int>(rawLines_.size());
+        SfallModEntry entry;
+        entry.modPath = diskMod;
+        entry.policy = sfallClassifyModPolicy(diskMod);
+        entry.enabled = (entry.policy == SfallModPolicyKind::CoreRequired);
+        entry.rawLineIndex = lineIdx;
+        rawLines_.push_back(entry.enabled ? entry.modPath : (";" + entry.modPath));
+        lineToEntry_.push_back(static_cast<int>(entries_.size()));
+        entries_.push_back(std::move(entry));
+    }
+
+    // Enforce ExclusiveCarSkin invariant: at most 1 enabled (keep last / highest VFS priority).
+    int lastEnabledCar = -1;
+    for (size_t i = 0; i < entries_.size(); i++) {
+        if (entries_[i].policy == SfallModPolicyKind::ExclusiveCarSkin && entries_[i].enabled) {
+            if (lastEnabledCar >= 0) {
+                entries_[static_cast<size_t>(lastEnabledCar)].enabled = false;
+            }
+            lastEnabledCar = static_cast<int>(i);
+        }
+    }
+}
+
+bool SfallModOrderDoc::toggleMod(size_t index, const char** outRejectReason)
+{
+    if (outRejectReason != nullptr) {
+        *outRejectReason = nullptr;
+    }
+    if (index >= entries_.size()) {
+        return false;
+    }
+
+    SfallModEntry& entry = entries_[index];
+    if (entry.policy == SfallModPolicyKind::BlockedX86) {
+        entry.enabled = false;
+        if (outRejectReason != nullptr) {
+            *outRejectReason = "x86";
+        }
+        return false;
+    }
+    if (entry.policy == SfallModPolicyKind::CoreRequired) {
+        entry.enabled = true;
+        if (outRejectReason != nullptr) {
+            *outRejectReason = "core";
+        }
+        return false;
+    }
+    if (entry.policy == SfallModPolicyKind::ExclusiveCarSkin) {
+        bool turnOn = !entry.enabled;
+        if (turnOn) {
+            for (size_t i = 0; i < entries_.size(); i++) {
+                if (i != index && entries_[i].policy == SfallModPolicyKind::ExclusiveCarSkin) {
+                    entries_[i].enabled = false;
+                }
+            }
+        }
+        entry.enabled = turnOn;
+        return true;
+    }
+
+    entry.enabled = !entry.enabled;
+    return true;
+}
+
+size_t SfallModOrderDoc::enabledCount() const
+{
+    size_t count = 0;
+    for (const SfallModEntry& e : entries_) {
+        if (e.enabled) {
+            count++;
+        }
+    }
+    return count;
+}
+
+std::string SfallModOrderDoc::serialize() const
+{
+    const char* nl = useCrlf_ ? "\r\n" : "\n";
+    std::string out;
+    out.reserve(rawLines_.size() * 24 + 32);
+
+    for (size_t i = 0; i < rawLines_.size(); i++) {
+        int entryIdx = lineToEntry_[i];
+        if (entryIdx < 0 || static_cast<size_t>(entryIdx) >= entries_.size()) {
+            out += rawLines_[i];
+        } else {
+            const SfallModEntry& e = entries_[static_cast<size_t>(entryIdx)];
+            if (!e.enabled) {
+                out.push_back(';');
+            }
+            out += e.modPath;
+            if (!e.inlineComment.empty()) {
+                out += e.inlineSpacing.empty() ? " " : e.inlineSpacing;
+                out += e.inlineComment;
+            }
+        }
+        out += nl;
+    }
+    return out;
+}
+
+bool SfallModOrderDoc::saveAtomically(const std::string& path, const std::string& content)
+{
+    if (path.empty()) {
+        return false;
+    }
+    std::string tmpPath = path + ".tmp";
+    FILE* f = std::fopen(tmpPath.c_str(), "wb");
+    if (f == nullptr) {
+        return false;
+    }
+    bool ok = true;
+    if (!content.empty() && std::fwrite(content.data(), 1, content.size(), f) != content.size()) {
+        ok = false;
+    }
+    if (std::fflush(f) != 0) {
+        ok = false;
+    }
+    if (std::fclose(f) != 0) {
+        ok = false;
+    }
+    if (!ok) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+#ifdef _WIN32
+    std::remove(path.c_str());
+#endif
+    if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+    return true;
+}
+
 #ifndef SFALL_MOD_POLICY_ONLY
+
+std::vector<std::string> sfallListDiskMods(const char* modsPath)
+{
+    std::vector<std::string> mods;
+    if (modsPath == nullptr || modsPath[0] == '\0') {
+        return mods;
+    }
+    char pattern[COMPAT_MAX_PATH];
+    compat_makepath(pattern, nullptr, modsPath, "*.dat", nullptr);
+    compat_windows_path_to_native(pattern);
+    DirectoryFileFindData findData;
+    if (fileFindFirst(pattern, &findData)) {
+        do {
+            std::string name = fileFindGetName(&findData);
+            // A longer extension the pattern lets through (Windows
+            // matches "*.dat" with short names of "*.data").
+            size_t dot = name.find_last_of('.');
+            if (dot != std::string::npos && name.length() - dot <= 4) {
+                mods.push_back(std::move(name));
+            }
+        } while (fileFindNext(&findData));
+        findFindClose(&findData);
+    }
+    std::sort(mods.begin(), mods.end());
+    return mods;
+}
 
 /**
  * Load mods from the mod directory
@@ -101,27 +420,7 @@ void sfallLoadMods()
 
         File* stream = fileOpen(loadOrderFilepath, "wt");
         if (stream != nullptr) {
-            // SFALL: the .dat files and folders of the mods folder (sfall
-            // loads folders named *.dat too), sorted.
-            std::vector<std::string> mods;
-            char pattern[COMPAT_MAX_PATH];
-            compat_makepath(pattern, nullptr, modsPath, "*.dat", nullptr);
-            compat_windows_path_to_native(pattern);
-            DirectoryFileFindData findData;
-            if (fileFindFirst(pattern, &findData)) {
-                do {
-                    std::string name = fileFindGetName(&findData);
-                    // A longer extension the pattern lets through (Windows
-                    // matches "*.dat" with short names of "*.data").
-                    size_t dot = name.find_last_of('.');
-                    if (dot != std::string::npos && name.length() - dot <= 4) {
-                        mods.push_back(name);
-                    }
-                } while (fileFindNext(&findData));
-                findFindClose(&findData);
-            }
-            std::sort(mods.begin(), mods.end());
-
+            std::vector<std::string> mods = sfallListDiskMods(modsPath);
             for (const std::string& mod : mods) {
                 if (sfallIsIncompatibleX86Mod(mod)) {
                     debugPrint("Commenting out x86-incompatible mod in generated %s: %s\n", loadOrderFilepath, mod.c_str());

@@ -263,6 +263,33 @@ int main()
         gamepadUpdateFrame(SDL_GetTicks());
     }
 
+    // 3e. Invariant F1 (Scoped Guard Liveness): LB/RB/touch tab switch calls
+    //     gamepadSuppressHeldButtons() when neither A nor B is involved; a fresh
+    //     first A press immediately afterwards MUST fire without any 150ms drop!
+    {
+        for (int trial = 0; trial < 5; trial++) {
+            SDL_Delay(180);
+            SDL_Event rbDown = makeControllerBtn(instanceId, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, true);
+            SDL_Event rbUp = makeControllerBtn(instanceId, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, false);
+            gamepadHandleSdlEvent(&rbDown);
+            gamepadUpdateFrame(SDL_GetTicks());
+            CHECK(gamepadUiJustPressed(GamepadButton::RB));
+            gamepadSuppressHeldButtons();
+            gamepadHandleSdlEvent(&rbUp);
+            SDL_Delay(8);
+
+            // Immediate fresh A press (< 150ms after RB tab switch) MUST succeed on 1st press!
+            SDL_Event aDown = makeControllerBtn(instanceId, SDL_CONTROLLER_BUTTON_A, true);
+            SDL_Event aUp = makeControllerBtn(instanceId, SDL_CONTROLLER_BUTTON_A, false);
+            gamepadHandleSdlEvent(&aDown);
+            gamepadUpdateFrame(SDL_GetTicks());
+            CHECK(gamepadUiJustPressed(GamepadButton::A));
+            gamepadHandleSdlEvent(&aUp);
+            SDL_Delay(8);
+            gamepadUpdateFrame(SDL_GetTicks());
+        }
+    }
+
     gamepadExit();
     SDL_JoystickDetachVirtual(virtualIdx);
     SDL_Quit();

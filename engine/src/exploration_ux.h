@@ -49,6 +49,9 @@ void explorationUxUpdateFrame();
 // Advances quest transition toast lifecycle outside the render pass.
 void explorationUxUpdateQuestToast();
 
+// Immediately clears any active/pending quest transition toast banner.
+void explorationUxClearQuestToast();
+
 // Draws world-space exploration UX hints under the HUD: active search sonar
 // pulse, adsorbed target brackets/pill, non-overlapping ground item nameplates,
 // and world feedback bubbles.

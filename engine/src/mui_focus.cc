@@ -47,8 +47,26 @@ namespace {
         std::string focusedId;
         MuiRect lastFocusedRect;
         bool hasLastRect = false;
+        bool preferContentOnFallback = true;
+        std::vector<std::string> lastFrameWidgetIds;
         PendingAutoStep pendingAutoStep;
     };
+
+    bool isChromeOrDangerFallbackWidget(const std::string& id)
+    {
+        auto endsWith = [&](const char* suffix) {
+            size_t len = std::char_traits<char>::length(suffix);
+            return id.size() >= len && id.compare(id.size() - len, len, suffix) == 0;
+        };
+        if (endsWith(".close") || endsWith(".back") || endsWith(".reset") || endsWith(".reset_page")) {
+            return true;
+        }
+        return id.find(".tab.") != std::string::npos
+            || id.find(".handheld_tab.") != std::string::npos
+            || id.find(".nav.") != std::string::npos
+            || id.find(".sections.") != std::string::npos
+            || id.find("subtab.") != std::string::npos;
+    }
 
     constexpr unsigned int kLongPressMs = 450;
     constexpr unsigned int kStickInitialDelayMs = 380;
@@ -65,6 +83,16 @@ namespace {
     std::vector<RegisteredWidget> gFrameWidgets;
     std::vector<RegisteredScroll> gFrameScrolls;
 
+    const RegisteredWidget* pickDefaultContentWidget()
+    {
+        for (const RegisteredWidget& w : gFrameWidgets) {
+            if (!isChromeOrDangerFallbackWidget(w.id)) {
+                return &w;
+            }
+        }
+        return gFrameWidgets.empty() ? nullptr : &gFrameWidgets.front();
+    }
+
     std::unordered_map<void*, ScopeState> gScopes;
     std::unordered_map<std::string, float> gPendingScrollOffsets;
 
@@ -72,6 +100,7 @@ namespace {
     void* gConfirmOriginScope = nullptr;
     std::string gConfirmOriginId;
     bool gConfirmLongPressFired = false;
+    bool gConfirmAutoBindPending = false;
 
     // Left stick 4-way repeater state.
     NavDir gHeldStickDir = NavDir::None;
@@ -369,9 +398,20 @@ void muiFocusBeginFrame(void* scopeKey, const MuiRect& screenRect, unsigned int 
     if (gamepadUiJustPressed(GamepadButton::A)) {
         gConfirmOriginScope = scopeKey;
         gConfirmLongPressFired = false;
+        gConfirmAutoBindPending = false;
         if (scopeKey != nullptr) {
             auto it = gScopes.find(scopeKey);
-            gConfirmOriginId = (it != gScopes.end()) ? it->second.focusedId : std::string();
+            if (it != gScopes.end()) {
+                gConfirmOriginId = it->second.focusedId;
+                bool existsInLastFrame = !gConfirmOriginId.empty()
+                    && std::find(it->second.lastFrameWidgetIds.begin(), it->second.lastFrameWidgetIds.end(), gConfirmOriginId) != it->second.lastFrameWidgetIds.end();
+                if (!existsInLastFrame) {
+                    gConfirmAutoBindPending = true;
+                }
+            } else {
+                gConfirmOriginId.clear();
+                gConfirmAutoBindPending = true;
+            }
         } else {
             gConfirmOriginId.clear();
         }
@@ -380,6 +420,7 @@ void muiFocusBeginFrame(void* scopeKey, const MuiRect& screenRect, unsigned int 
         gConfirmOriginScope = nullptr;
         gConfirmOriginId.clear();
         gConfirmLongPressFired = false;
+        gConfirmAutoBindPending = false;
     }
 }
 
@@ -422,6 +463,20 @@ void muiFocusRegisterWidget(const std::string& id, const MuiRect& rect, const st
     }
 
     gFrameWidgets.push_back({ id, rect, std::move(resolvedScroll) });
+
+    // First-press A liveness: if A was pressed while focusedId was empty or belonged to
+    // a previous tab/page, bind focus immediately to the first primary content widget.
+    if (gConfirmAutoBindPending
+        && gConfirmOriginScope == gCurrentScopeKey
+        && !isChromeOrDangerFallbackWidget(id)) {
+        ScopeState& scope = gScopes[gCurrentScopeKey];
+        scope.focusedId = id;
+        scope.lastFocusedRect = rect;
+        scope.hasLastRect = true;
+        scope.preferContentOnFallback = false;
+        gConfirmOriginId = id;
+        gConfirmAutoBindPending = false;
+    }
 }
 
 void muiFocusRegisterScroll(const std::string& scrollId, const MuiRect& rect, float offset, float contentSize, bool horizontal)
@@ -568,13 +623,21 @@ void muiFocusEndFrame(bool hasInteractiveScreen)
 
     if (hasInteractiveScreen && gCurrentScopeKey != nullptr && !gFrameWidgets.empty()) {
         ScopeState& scope = gScopes[gCurrentScopeKey];
+        scope.lastFrameWidgetIds.clear();
+        scope.lastFrameWidgetIds.reserve(gFrameWidgets.size());
+        for (const RegisteredWidget& w : gFrameWidgets) {
+            scope.lastFrameWidgetIds.push_back(w.id);
+        }
         const RegisteredWidget* cur = !scope.focusedId.empty() ? findFrameWidget(scope.focusedId) : nullptr;
         if (cur == nullptr) {
-            cur = scope.hasLastRect ? pickClosestWidget(scope.lastFocusedRect) : &gFrameWidgets.front();
+            cur = (!scope.preferContentOnFallback && scope.hasLastRect)
+                ? pickClosestWidget(scope.lastFocusedRect)
+                : pickDefaultContentWidget();
             if (cur != nullptr) {
                 scope.focusedId = cur->id;
                 scope.lastFocusedRect = cur->rect;
                 scope.hasLastRect = true;
+                scope.preferContentOnFallback = false;
             }
         }
 
@@ -687,6 +750,23 @@ void muiFocusRemoveScope(void* scopeKey)
         gConfirmOriginScope = nullptr;
         gConfirmOriginId.clear();
         gConfirmLongPressFired = false;
+        gConfirmAutoBindPending = false;
+    }
+}
+
+void muiFocusInvalidateScopeFocus(bool preferContentWidget)
+{
+    if (gCurrentScopeKey == nullptr) {
+        return;
+    }
+    ScopeState& scope = gScopes[gCurrentScopeKey];
+    scope.focusedId.clear();
+    scope.hasLastRect = false;
+    scope.preferContentOnFallback = preferContentWidget;
+    scope.lastFrameWidgetIds.clear();
+    if (gConfirmOriginScope == gCurrentScopeKey) {
+        gConfirmOriginId.clear();
+        gConfirmAutoBindPending = false;
     }
 }
 
@@ -695,6 +775,7 @@ void muiFocusResetConfirm()
     gConfirmOriginScope = nullptr;
     gConfirmOriginId.clear();
     gConfirmLongPressFired = false;
+    gConfirmAutoBindPending = false;
     gPolledActionMask = 0;
 }
 

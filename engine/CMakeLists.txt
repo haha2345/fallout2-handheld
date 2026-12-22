@@ -1072,6 +1072,16 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     target_compile_definitions(p0_regressions_test PRIVATE SFALL_MOD_POLICY_ONLY FALLOUT_FORCE_TOUCH_ONLY=1)
     target_include_directories(p0_regressions_test PRIVATE ${SDL2_INCLUDE_DIRS})
     target_link_libraries(p0_regressions_test PRIVATE ${SDL2_LIBRARIES})
+    add_executable(handheld_invariants_property_test EXCLUDE_FROM_ALL
+        "tests/handheld_invariants_property_test.cc"
+        "src/quest_tracker.cc"
+        "src/sfall_ext.cc"
+        "src/gamepad_math.cc"
+    )
+    target_include_directories(handheld_invariants_property_test PRIVATE "src")
+    target_compile_definitions(handheld_invariants_property_test PRIVATE QUEST_TRACKER_LOGIC_ONLY SFALL_MOD_POLICY_ONLY)
+    add_test(NAME handheld_invariants_property_test
+        COMMAND handheld_invariants_property_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
 
     add_custom_target(ce_unit_tests
         DEPENDS
@@ -1099,5 +1109,6 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             cjk_font_pack_test
             game_language_test
             p0_regressions_test
+            handheld_invariants_property_test
     )
 endif()

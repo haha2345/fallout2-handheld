@@ -31,6 +31,7 @@ bool muiFocusConsumeAction(const std::string& id, bool* outTriggeredTap, bool* o
 bool muiFocusPollUiButton(MuiFocusAction action);
 void muiFocusEndFrame(bool hasInteractiveScreen);
 void muiFocusRemoveScope(void* scopeKey);
+void muiFocusInvalidateScopeFocus(bool preferContentWidget = true);
 void muiFocusResetConfirm();
 
 } // namespace fallout

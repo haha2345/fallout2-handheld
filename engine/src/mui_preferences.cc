@@ -39,6 +39,7 @@
 #include "platform_compat.h"
 #include "preferences.h"
 #include "settings.h"
+#include "sfall_ext.h"
 #include "svga.h"
 #include "tile.h"
 #include "world_view.h"
@@ -269,6 +270,7 @@ namespace {
         bool touchWalkConfirm;
         bool endTurnConfirm;
         int rightStickSensitivity;
+        int cameraFollowMode;
         int touchHudOpacity;
         int combatAutoStyle;
         bool activeSearchPulse;
@@ -346,6 +348,7 @@ namespace {
         values.touchWalkConfirm = settings.handheld.touch_walk_confirm;
         values.endTurnConfirm = settings.handheld.end_turn_confirm;
         values.rightStickSensitivity = settings.handheld.right_stick_sensitivity;
+        values.cameraFollowMode = settings.handheld.camera_follow_mode;
         values.touchHudOpacity = settings.handheld.touch_hud_opacity;
         values.combatAutoStyle = settings.handheld.combat_auto_style;
         values.activeSearchPulse = settings.handheld.active_search_pulse;
@@ -428,6 +431,7 @@ namespace {
         values.touchWalkConfirm = hh.touch_walk_confirm;
         values.endTurnConfirm = hh.end_turn_confirm;
         values.rightStickSensitivity = hh.right_stick_sensitivity;
+        values.cameraFollowMode = hh.camera_follow_mode;
         values.touchHudOpacity = hh.touch_hud_opacity;
         values.combatAutoStyle = hh.combat_auto_style;
         values.activeSearchPulse = hh.active_search_pulse;
@@ -474,6 +478,7 @@ namespace {
         settings.handheld.touch_walk_confirm = values.touchWalkConfirm;
         settings.handheld.end_turn_confirm = values.endTurnConfirm;
         settings.handheld.right_stick_sensitivity = values.rightStickSensitivity;
+        settings.handheld.camera_follow_mode = std::clamp(values.cameraFollowMode, 0, 2);
         settings.handheld.touch_hud_opacity = values.touchHudOpacity;
         settings.handheld.combat_auto_style = values.combatAutoStyle;
         settings.handheld.active_search_pulse = values.activeSearchPulse;
@@ -536,6 +541,7 @@ namespace {
         applied.touchWalkConfirm = edited.touchWalkConfirm;
         applied.endTurnConfirm = edited.endTurnConfirm;
         applied.rightStickSensitivity = edited.rightStickSensitivity;
+        applied.cameraFollowMode = edited.cameraFollowMode;
         applied.touchHudOpacity = edited.touchHudOpacity;
         applied.combatAutoStyle = edited.combatAutoStyle;
         applied.activeSearchPulse = edited.activeSearchPulse;
@@ -1183,6 +1189,15 @@ namespace {
             row.set = [](Values& values, float value) { values.rightStickSensitivity = static_cast<int>(std::lround(value / 10.0f) * 10); };
             rows.push_back(row);
         }
+        {
+            Row row { Section::HandheldControls, RowKind::Choice, 1754, "Exploration Camera Follow", Origin::Port, 1755, "Smoothly follow movement; yields immediately to manual pan" };
+            row.options = { 1756, 1757, 1758 };
+            row.optionsFromCe = true;
+            row.optionFallbacks = { "Off", "Smooth Zone", "Center Lock" };
+            row.get = [](const Values& values) { return static_cast<float>(values.cameraFollowMode); };
+            row.set = [](Values& values, float value) { values.cameraFollowMode = std::clamp(static_cast<int>(value), 0, 2); };
+            rows.push_back(row);
+        }
         toggle(Section::HandheldControls, 1462, "Touch Walk Preview Confirm", Origin::Port, &Values::touchWalkConfirm);
         toggle(Section::HandheldControls, 1525, "Overlapping Tap Disambiguator", Origin::Port, &Values::tapDisambiguator);
         toggle(Section::HandheldControls, 1526, "Custom Tactics Wheel Slots", Origin::Port, &Values::customWheelSlots);
@@ -1440,7 +1455,10 @@ namespace {
 
         // Cached disk/VFS diagnostics for the Mods & HF 1.6.2D tab.
         bool modsCacheValid = false;
-        std::vector<std::string> cachedModOrderLines;
+        SfallModOrderDoc cachedModDoc;
+        std::string cachedModOrderPath = "mods/mods_order.txt";
+        int modFilterMode = 0; // 0 = All, 1 = Enabled, 2 = Disabled
+        bool modsRestartPending = false;
         std::vector<std::string> cachedMountedArchives;
         bool cachedHasMisans = false;
         int64_t cachedMisansSize = 0;
@@ -1736,6 +1754,7 @@ namespace {
                         modsCacheValid = false;
                     }
                     resetScroll = true;
+                    muiFocusInvalidateScopeFocus(true);
                 }
             }
 
@@ -1816,6 +1835,7 @@ namespace {
                 section = shown[chosen];
                 lastVanillaSection = section;
                 resetScroll = true;
+                muiFocusInvalidateScopeFocus(true);
                 if (section == Section::Display) {
                     capturePreview();
                 }
@@ -1864,7 +1884,11 @@ namespace {
                 modsCacheValid = false;
             }
             resetScroll = true;
+            muiFocusInvalidateScopeFocus(true);
         };
+
+        // Poll LT/RT BEFORE building the active tab so widgets switch in the SAME frame.
+        pollHandheldSubtabTriggers();
 
         MuiRect inner = tall ? panel.inset(ui.dp(18.0f), ui.dp(14.0f)) : panel.inset(ui.dp(8.0f));
         if (section == Section::Files) {
@@ -1877,19 +1901,16 @@ namespace {
         }
         if (section == Section::HandheldKeymap) {
             buildHandheldKeymap(ui, inner);
-            pollHandheldSubtabTriggers();
             return;
         }
         if (section == Section::HandheldMods) {
             buildHandheldMods(ui, inner);
-            pollHandheldSubtabTriggers();
             return;
         }
         float buttonHeight = std::max(touchMin, ui.dp(tall ? 52.0f : 40.0f));
         MuiRect buttons = { inner.x, inner.bottom() - buttonHeight, inner.w, buttonHeight };
         MuiRect rowsRect = { inner.x, inner.y, inner.w, buttons.y - gap - inner.y };
         buildRows(ui, rowsRect);
-        pollHandheldSubtabTriggers();
 
         float buttonGap = ui.dp(tall ? 12.0f : 8.0f);
         if (handheldMode) {
@@ -2302,31 +2323,30 @@ namespace {
     void PreferencesScreen::buildHandheldMods(MuiContext& ui, const MuiRect& rect)
     {
         const MuiThemePalette& pal = muiSkinPalette();
+        const float touchMin = ui.dp(tall ? 42.0f : 36.0f);
+        const float cjkMin = ui.dp(10.5f);
         muiSkinDrawSurfacePanel(rect, ui.pixelsPerDp, MuiSurfaceVariant::RecessedCrt);
         MuiRect inner = rect.inset(ui.dp(10.0f));
 
         if (!modsCacheValid) {
             modsCacheValid = true;
-            cachedModOrderLines.clear();
+            std::string rawContent;
+            cachedModOrderPath = "mods/mods_order.txt";
             const char* modOrderCandidates[] = { "mods/mods_order.txt", "mods\\mods_order.txt" };
             for (const char* path : modOrderCandidates) {
-                FILE* f = compat_fopen(path, "rt");
+                FILE* f = compat_fopen(path, "rb");
                 if (f != nullptr) {
-                    char buf[260];
-                    while (compat_fgets(buf, sizeof(buf), f) != nullptr) {
-                        std::string s(buf);
-                        while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t')) {
-                            s.pop_back();
-                        }
-                        if (s.empty() || s[0] == ';' || s[0] == '#') {
-                            continue;
-                        }
-                        cachedModOrderLines.push_back(std::move(s));
+                    cachedModOrderPath = path;
+                    char buf[1024];
+                    size_t n = 0;
+                    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                        rawContent.append(buf, n);
                     }
                     fclose(f);
                     break;
                 }
             }
+            cachedModDoc.parse(rawContent, sfallListDiskMods("mods"));
 
             cachedMountedArchives.clear();
             for (const XBase* base = xbaseGetFirst(); base != nullptr; base = base->next) {
@@ -2360,65 +2380,200 @@ namespace {
             }
         }
 
-        const std::vector<std::string>& modOrderLines = cachedModOrderLines;
-        const std::vector<std::string>& mountedArchives = cachedMountedArchives;
+        const auto& entries = cachedModDoc.entries();
+        const size_t totalMods = entries.size();
+        const size_t enabledMods = cachedModDoc.enabledCount();
 
-        float titleSize = ui.dp(tall ? 15.0f : 13.5f);
-        float bodySize = ui.dp(tall ? 13.0f : 11.5f);
-        float lineH = muiLineHeight(bodySize);
-        float titleH = muiLineHeight(titleSize);
+        float yCursor = inner.y;
+        float gap = ui.dp(6.0f);
 
-        std::vector<std::pair<std::u32string, MuiColor>> lines;
-        std::string handheldVerLine = std::string("Fallout 2 Handheld v") + appVersion() + " (build " + appBuild() + ")";
-        lines.push_back({ muiDecodeUtf8(handheldVerLine.c_str()), pal.phosphorBright });
-        lines.push_back({ U"", pal.phosphorPrimary });
-        lines.push_back({ U"[ " + muiDecodeGameText(muiText(1453, "CJK Font Diagnostics")) + U" ]", pal.warningAccent });
-        lines.push_back({ muiDecodeUtf8(chsFontsActive() ? "TrueType CJK Font: ACTIVE" : "TrueType CJK Font: INACTIVE (AAF fallback)"), chsFontsActive() ? pal.phosphorBright : pal.dangerBorder });
-        std::string misansStatus;
-        if (!cachedHasMisans) {
-            misansStatus = "Not found in VFS";
-        } else if (cachedMisansSize > 0) {
-            int64_t kb = std::max<int64_t>(1, cachedMisansSize / 1024);
-            misansStatus = "OK (" + std::to_string(kb) + " KB)";
-        } else {
-            misansStatus = "OK";
-        }
-        lines.push_back({ muiDecodeUtf8("MiSans-Medium.ttf: ") + muiDecodeUtf8(misansStatus.c_str()), cachedHasMisans ? pal.phosphorPrimary : pal.warningAccent });
-        lines.push_back({ muiDecodeUtf8("Font Encoding: ") + muiDecodeUtf8(chsFontEncodingName()) + U"  |  Game Charset: " + muiDecodeUtf8(gameCharsetName()), pal.phosphorPrimary });
-        lines.push_back({ muiDecodeUtf8("Language: ") + muiDecodeUtf8(settings.system.language.c_str()) + U"  |  Game Text Scale: " + muiDecodeUtf8(std::to_string(settings.touch.game_text_scale).c_str()) + U"%", pal.phosphorPrimary });
-        lines.push_back({ U"", pal.phosphorPrimary });
-        lines.push_back({ U"[ " + muiDecodeGameText(muiText(1452, "Active Mods (mods_order.txt)")) + U" ]", pal.warningAccent });
-        if (modOrderLines.empty()) {
-            lines.push_back({ U"(mods_order.txt empty or not found)", pal.phosphorDim });
-        } else {
-            for (size_t i = 0; i < modOrderLines.size(); i++) {
-                std::string entryLine = std::to_string(i + 1) + ". " + modOrderLines[i];
-                lines.push_back({ muiDecodeUtf8(entryLine.c_str()), pal.phosphorBright });
+        // Header filter chips + enabled counter.
+        float filterH = std::max(ui.dp(34.0f), touchMin * 0.88f);
+        float countW = std::min(inner.w * 0.28f, ui.dp(116.0f));
+        float chipGap = ui.dp(5.0f);
+        float chipW = std::max(ui.dp(48.0f), (inner.w - countW - chipGap * 3.0f) / 3.0f);
+        const struct {
+            int mode;
+            int msgId;
+            const char* fallback;
+        } kFilters[3] = {
+            { 0, 1768, "All" },
+            { 1, 1769, "Active" },
+            { 2, 1770, "Disabled" },
+        };
+        for (int f = 0; f < 3; f++) {
+            MuiRect chip = { inner.x + f * (chipW + chipGap), yCursor, chipW, filterH };
+            bool active = (modFilterMode == kFilters[f].mode);
+            std::u32string label = muiDecodeGameText(muiText(kFilters[f].msgId, kFilters[f].fallback));
+            if (ui.button("prefs.mods.filter." + std::to_string(f), chip, label, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal)) {
+                if (!active) {
+                    _gsound_red_butt_press(-1, 0);
+                    modFilterMode = kFilters[f].mode;
+                    resetScroll = true;
+                }
             }
         }
-        lines.push_back({ U"", pal.phosphorPrimary });
-        std::string mountedLine = "Mounted XBase Mod Archives: " + std::to_string(mountedArchives.size());
-        lines.push_back({ muiDecodeUtf8(mountedLine.c_str()), pal.warningAccent });
-        for (const std::string& arch : mountedArchives) {
-            lines.push_back({ U"• " + muiDecodeUtf8(arch.c_str()), pal.phosphorPrimary });
+        std::string countStr = std::to_string(enabledMods) + " / " + std::to_string(totalMods);
+        MuiRect countRect = { inner.right() - countW, yCursor, countW, filterH };
+        muiDrawTextAligned(muiDecodeUtf8(countStr.c_str()), countRect, std::max(cjkMin, ui.dp(12.0f)), pal.warningAccent, MuiAlign::End, MuiAlign::Center);
+        yCursor += filterH + gap;
+
+        // Prominent restart-to-apply banner whenever any mod toggle was modified.
+        if (modsRestartPending) {
+            float bannerH = ui.dp(tall ? 34.0f : 30.0f);
+            MuiRect banner = { inner.x, yCursor, inner.w, bannerH };
+            muiFillRoundRect(banner, ui.dp(4.0f), pal.selectedFill);
+            muiStrokeRoundRect(banner, ui.dp(4.0f), ui.dp(1.2f), pal.warningAccent);
+            std::u32string bannerText = muiDecodeGameText(muiText(1762, "Mod changes saved. Restart game to apply."));
+            float bSz = std::max(cjkMin, muiFitTextSize(bannerText, banner.w - ui.dp(14.0f), ui.dp(11.5f), cjkMin));
+            muiDrawTextAligned(bannerText, banner.inset(ui.dp(6.0f), 0.0f), bSz, pal.warningAccent, MuiAlign::Center, MuiAlign::Center);
+            yCursor += bannerH + gap;
         }
+
+        // Filtered mod entry indices.
+        std::vector<size_t> visibleIndices;
+        visibleIndices.reserve(totalMods);
+        for (size_t i = 0; i < totalMods; i++) {
+            bool en = entries[i].enabled;
+            if (modFilterMode == 1 && !en) continue;
+            if (modFilterMode == 2 && en) continue;
+            visibleIndices.push_back(i);
+        }
+
+        // Diagnostic summary lines placed below the interactive mod rows.
+        float bodySize = std::max(cjkMin, ui.dp(tall ? 12.5f : 11.0f));
+        float lineH = muiLineHeight(bodySize);
+        std::vector<std::pair<std::u32string, MuiColor>> diagLines;
+        std::string handheldVerLine = std::string("Fallout 2 Handheld v") + appVersion() + " (build " + appBuild() + ")";
+        diagLines.push_back({ U"", pal.phosphorPrimary });
+        diagLines.push_back({ U"[ " + muiDecodeGameText(muiText(1453, "CJK Font Diagnostics")) + U" ]", pal.warningAccent });
+        diagLines.push_back({ muiDecodeUtf8(handheldVerLine.c_str()), pal.phosphorBright });
+        diagLines.push_back({ muiDecodeUtf8(chsFontsActive() ? "TrueType CJK Font: ACTIVE" : "TrueType CJK Font: INACTIVE (AAF fallback)"), chsFontsActive() ? pal.phosphorBright : pal.dangerBorder });
+        std::string misansStatus = !cachedHasMisans
+            ? "Not found in VFS"
+            : (cachedMisansSize > 0 ? ("OK (" + std::to_string(std::max<int64_t>(1, cachedMisansSize / 1024)) + " KB)") : "OK");
+        diagLines.push_back({ muiDecodeUtf8("MiSans-Medium.ttf: ") + muiDecodeUtf8(misansStatus.c_str()), cachedHasMisans ? pal.phosphorPrimary : pal.warningAccent });
+        diagLines.push_back({ muiDecodeUtf8("Font Encoding: ") + muiDecodeUtf8(chsFontEncodingName()) + U"  |  Game Charset: " + muiDecodeUtf8(gameCharsetName()), pal.phosphorPrimary });
+        diagLines.push_back({ muiDecodeUtf8("Language: ") + muiDecodeUtf8(settings.system.language.c_str()) + U"  |  Mounted Archives: " + muiDecodeUtf8(std::to_string(cachedMountedArchives.size()).c_str()), pal.phosphorPrimary });
+
+        MuiRect listRect = { inner.x, yCursor, inner.w, std::max(ui.dp(60.0f), inner.bottom() - yCursor) };
+        float rowH = std::max(ui.dp(tall ? 46.0f : 42.0f), touchMin);
+        float rowGap = ui.dp(5.0f);
+        float headerH = ui.dp(22.0f);
+        float modListH = headerH + (visibleIndices.empty() ? rowH : static_cast<float>(visibleIndices.size()) * (rowH + rowGap));
+        float diagH = static_cast<float>(diagLines.size()) * (lineH + ui.dp(3.0f)) + ui.dp(10.0f);
+        float totalH = modListH + diagH;
 
         if (resetScroll) {
             ui.setScroll("prefs.mods", 0.0f);
             resetScroll = false;
         }
-        float totalH = lines.size() * (lineH + ui.dp(3.0f)) + titleH;
-        float offset = ui.scroll("prefs.mods", inner, totalH);
-        muiPushClip(inner);
-        float y = inner.y - offset;
-        for (const auto& entry : lines) {
-            if (entry.first.empty()) {
-                y += lineH * 0.5f;
+        float offset = ui.scroll("prefs.mods", listRect, totalH);
+        muiPushClip(listRect);
+        float y = listRect.y - offset;
+
+        std::u32string sectionTitle = muiDecodeGameText(muiText(1761, "Visual Mod Manager (mods_order.txt)"));
+        if (y + headerH >= listRect.y && y <= listRect.bottom()) {
+            muiDrawTextShadowed(sectionTitle, listRect.x, y, std::max(cjkMin, ui.dp(12.0f)), pal.warningAccent);
+        }
+        y += headerH;
+
+        if (visibleIndices.empty()) {
+            if (y + rowH >= listRect.y && y <= listRect.bottom()) {
+                muiDrawTextAligned(U"(mods_order.txt empty or no matching mods)", { listRect.x, y, listRect.w, rowH }, bodySize, pal.phosphorDim, MuiAlign::Center, MuiAlign::Center);
+            }
+            y += rowH;
+        } else {
+            for (size_t idx : visibleIndices) {
+                if (y + rowH >= listRect.y && y <= listRect.bottom()) {
+                    const SfallModEntry& entry = entries[idx];
+                    MuiRect rowRect = { listRect.x, y, listRect.w - ui.dp(4.0f), rowH };
+                    std::string rowId = "prefs.mods.row." + std::to_string(idx);
+                    bool pressed = false;
+                    bool tapped = ui.touchable(rowId, rowRect, &pressed);
+                    bool focused = ui.isFocused(rowId);
+
+                    bool locked = (entry.policy == SfallModPolicyKind::CoreRequired || entry.policy == SfallModPolicyKind::BlockedX86);
+                    MuiColor bg = pressed ? pal.selectedFill : (entry.enabled ? pal.panelBg : pal.crtBg.withAlpha(220));
+                    MuiColor border = focused ? pal.focusBracket
+                        : (entry.policy == SfallModPolicyKind::BlockedX86 ? pal.dangerBorder.withAlpha(190)
+                            : (entry.enabled ? pal.phosphorPrimary.withAlpha(180) : pal.divider));
+                    muiFillRoundRect(rowRect, ui.dp(4.0f), bg);
+                    muiStrokeRoundRect(rowRect, ui.dp(4.0f), ui.dp(focused ? 1.8f : 1.0f), border);
+
+                    float pillW = std::min(ui.dp(82.0f), rowRect.w * 0.24f);
+                    MuiRect pillRect = { rowRect.right() - pillW - ui.dp(8.0f), rowRect.y + (rowRect.h - ui.dp(26.0f)) * 0.5f, pillW, ui.dp(26.0f) };
+                    MuiColor pillBg = entry.policy == SfallModPolicyKind::BlockedX86 ? pal.dangerPressedFill
+                        : (entry.enabled ? pal.selectedFill : pal.crtBg);
+                    MuiColor pillFg = entry.policy == SfallModPolicyKind::BlockedX86 ? pal.dangerBorder
+                        : (entry.enabled ? pal.phosphorBright : pal.textMuted);
+                    muiFillRoundRect(pillRect, ui.dp(13.0f), pillBg);
+                    muiStrokeRoundRect(pillRect, ui.dp(13.0f), ui.dp(1.0f), pillFg.withAlpha(200));
+                    std::u32string pillLabel = muiDecodeGameText(muiText(
+                        entry.policy == SfallModPolicyKind::BlockedX86 ? 1764 : (entry.enabled ? 1766 : 1767),
+                        entry.policy == SfallModPolicyKind::BlockedX86 ? "x86 Blocked" : (entry.enabled ? "ON" : "OFF")));
+                    float pillSz = std::max(cjkMin, muiFitTextSize(pillLabel, pillRect.w - ui.dp(8.0f), ui.dp(10.5f), cjkMin));
+                    muiDrawTextAligned(pillLabel, pillRect, pillSz, pillFg, MuiAlign::Center, MuiAlign::Center);
+
+                    MuiRect textArea = { rowRect.x + ui.dp(8.0f), rowRect.y + ui.dp(3.0f), pillRect.x - rowRect.x - ui.dp(14.0f), rowRect.h - ui.dp(6.0f) };
+                    std::string titleStr = "#" + std::to_string(idx + 1) + "  " + entry.modPath;
+                    std::u32string titleU32 = muiDecodeUtf8(titleStr.c_str());
+                    float titleSz = std::max(cjkMin, muiFitTextSize(titleU32, textArea.w, ui.dp(tall ? 13.0f : 11.5f), cjkMin));
+                    MuiColor titleColor = entry.policy == SfallModPolicyKind::BlockedX86 ? pal.dangerBorder
+                        : (entry.enabled ? pal.phosphorBright : pal.textMuted);
+                    muiDrawTextAligned(titleU32, { textArea.x, textArea.y, textArea.w, textArea.h * 0.56f }, titleSz, titleColor, MuiAlign::Start, MuiAlign::Center);
+
+                    std::u32string subU32;
+                    MuiColor subCol = pal.textMuted;
+                    if (entry.policy == SfallModPolicyKind::CoreRequired) {
+                        subU32 = U"[" + muiDecodeGameText(muiText(1763, "Core")) + U"]";
+                        subCol = pal.warningAccent;
+                    } else if (entry.policy == SfallModPolicyKind::BlockedX86) {
+                        subU32 = muiDecodeGameText(muiText(1772, "Blocked: PC x86 memory mod causes crashes on Android"));
+                        subCol = pal.dangerBorder;
+                    } else if (entry.policy == SfallModPolicyKind::ExclusiveCarSkin) {
+                        subU32 = U"[" + muiDecodeGameText(muiText(1765, "Car Skin")) + U"]";
+                        subCol = pal.phosphorPrimary;
+                    } else if (!entry.inlineComment.empty()) {
+                        subU32 = muiDecodeUtf8(entry.inlineComment.c_str());
+                    }
+                    if (!subU32.empty()) {
+                        float subSz = std::max(cjkMin, muiFitTextSize(subU32, textArea.w, ui.dp(10.5f), cjkMin));
+                        muiDrawTextAligned(subU32, { textArea.x, textArea.y + textArea.h * 0.52f, textArea.w, textArea.h * 0.48f }, subSz, subCol, MuiAlign::Start, MuiAlign::Center);
+                    }
+
+                    if (tapped) {
+                        const char* rejectReason = nullptr;
+                        if (cachedModDoc.toggleMod(idx, &rejectReason)) {
+                            _gsound_med_butt_press(-1, 0);
+                            if (SfallModOrderDoc::saveAtomically(cachedModOrderPath, cachedModDoc.serialize())) {
+                                modsRestartPending = true;
+                            } else {
+                                muiNotify("Failed to save mods_order.txt", MuiNoticeKind::Warning);
+                            }
+                        } else if (locked && rejectReason != nullptr) {
+                            soundPlayFile("iisxxxx1");
+                            if (std::string(rejectReason) == "core") {
+                                muiNotify(muiText(1771, "Core fix & localization packs cannot be disabled"), MuiNoticeKind::Warning);
+                            } else {
+                                muiNotify(muiText(1772, "Blocked: PC x86 memory mod causes crashes on Android"), MuiNoticeKind::Warning);
+                            }
+                        }
+                    }
+                }
+                y += rowH + rowGap;
+            }
+        }
+
+        y += ui.dp(6.0f);
+        for (const auto& d : diagLines) {
+            if (d.first.empty()) {
+                y += lineH * 0.4f;
                 continue;
             }
-            float fit = muiFitTextSize(entry.first, inner.w, bodySize, ui.dp(9.5f));
-            if (y + lineH >= inner.y && y <= inner.bottom()) {
-                muiDrawTextShadowed(entry.first, inner.x, y, fit, entry.second);
+            float fit = std::max(cjkMin, muiFitTextSize(d.first, listRect.w, bodySize, cjkMin));
+            if (y + lineH >= listRect.y && y <= listRect.bottom()) {
+                muiDrawTextShadowed(d.first, listRect.x, y, fit, d.second);
             }
             y += lineH + ui.dp(3.0f);
         }
@@ -2903,6 +3058,7 @@ namespace {
             edited.steerMode = def.steerMode;
             edited.rumble = def.rumble;
             edited.rightStickSensitivity = def.rightStickSensitivity;
+            edited.cameraFollowMode = def.cameraFollowMode;
             edited.touchWalkConfirm = def.touchWalkConfirm;
             edited.tapDisambiguator = def.tapDisambiguator;
             edited.customWheelSlots = def.customWheelSlots;

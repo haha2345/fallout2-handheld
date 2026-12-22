@@ -124,6 +124,10 @@ bool touchControlsApplyActiveTargetingOn(Object* target);
 // current frame (prevents frame-bleed into combat/exploration shortcuts).
 bool touchControlsGamepadHandledTargetingFrame();
 
+// Per-frame exploration smooth camera follow + motion 60 FPS keepalive.
+// Yields immediately when the user pans manually by touch drag or right stick.
+void touchControlsUpdateCameraFollow();
+
 } // namespace fallout
 
 #endif /* FALLOUT_TOUCH_CONTROLS_H_ */

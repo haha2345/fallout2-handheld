@@ -836,3 +836,25 @@
 {1748}{}{Display & Font}
 {1749}{}{Balances density and touch size for your screen}
 {1750}{}{Small radar, collapsed party badge & mutex interactive cards}
+{1751}{}{Auto}
+{1752}{}{Auto ON}
+{1753}{}{Auto-Combat (tap to toggle, B to stop)}
+{1754}{}{Exploration Camera Follow}
+{1755}{}{Smoothly follow movement; yields immediately to manual pan}
+{1756}{}{Off}
+{1757}{}{Smooth Zone}
+{1758}{}{Center Lock}
+{1759}{}{Minimap hidden (long-press Map button or use Control Center to restore)}
+{1760}{}{Minimap enabled}
+{1761}{}{Visual Mod Manager (mods_order.txt)}
+{1762}{}{Mod changes saved. Restart game to apply.}
+{1763}{}{Core}
+{1764}{}{x86 Blocked}
+{1765}{}{Car Skin}
+{1766}{}{ON}
+{1767}{}{OFF}
+{1768}{}{All}
+{1769}{}{Active}
+{1770}{}{Disabled}
+{1771}{}{Core fix & localization packs cannot be disabled}
+{1772}{}{Blocked: PC x86 memory mod causes crashes on Android}

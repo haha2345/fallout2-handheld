@@ -60,7 +60,7 @@ static const HudLayout kLandscapeLayout = {
             { { { HudElementId::Indicators, 220.0f, 20.0f } } },
             true },
         { HudGroupId::Combat, HudAnchor::Right, HudFlow::Rows, HudAlign::End,
-            { { { HudElementId::TacticalView, 38.0f, 38.0f }, { HudElementId::EndTurn, 94.0f, 38.0f }, { HudElementId::EndCombat, 94.0f, 38.0f } } },
+            { { { HudElementId::TacticalView, 38.0f, 38.0f }, { HudElementId::AutoCombat, 74.0f, 38.0f }, { HudElementId::EndTurn, 92.0f, 38.0f }, { HudElementId::EndCombat, 92.0f, 38.0f } } },
             true },
         { HudGroupId::GamepadHints, HudAnchor::Bottom, HudFlow::Rows, HudAlign::Center,
             { { { HudElementId::GamepadHints, 680.0f, 20.0f } } },

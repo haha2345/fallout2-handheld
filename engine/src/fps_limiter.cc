@@ -14,7 +14,7 @@
 namespace fallout {
 
 namespace {
-    constexpr unsigned int kIdlePowerSaveThresholdMs = 3000;
+    constexpr unsigned int kIdlePowerSaveThresholdMs = 8000;
     constexpr unsigned int kIdlePowerSaveFps = 30;
     constexpr size_t kMaxTrackedLimiters = 16;
     constexpr int kMaxFineSleepSteps = 32;

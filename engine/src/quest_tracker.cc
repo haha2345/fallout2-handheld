@@ -9,6 +9,7 @@
 #include <unordered_map>
 
 #if !defined(QUEST_TRACKER_LOGIC_ONLY)
+#include "exploration_ux.h"
 #include "game.h"
 #include "game_sound.h"
 #include "input.h"
@@ -238,9 +239,60 @@ namespace {
 
 } // namespace
 
+bool questTrackerRepairVanillaDenShiftIfRpuMsg(std::vector<QuestShiftEntry>* entries, bool hasRpuDenQuest212)
+{
+    if (entries == nullptr || !hasRpuDenQuest212) {
+        return false;
+    }
+    // Verify the exact vanilla Den (1501) signature:
+    // GVAR 550 (car part) -> 202 (RPU: 203) and GVAR 551 (Anna's locket) -> 203 (RPU: 204).
+    bool hasVanillaCarPart = false;
+    bool hasVanillaLocket = false;
+    bool hasRpuOrphan = false;
+    for (const QuestShiftEntry& e : *entries) {
+        if (e.location != 1501) {
+            continue;
+        }
+        if (e.gvar == 550 && e.description == 202) {
+            hasVanillaCarPart = true;
+        } else if (e.gvar == 551 && e.description == 203) {
+            hasVanillaLocket = true;
+        } else if (e.gvar == 728 && e.description == 212) {
+            hasRpuOrphan = true;
+        }
+    }
+    if (hasRpuOrphan || !(hasVanillaCarPart && hasVanillaLocket)) {
+        return false;
+    }
+
+    bool modified = false;
+    for (QuestShiftEntry& e : *entries) {
+        if (e.location != 1501) {
+            continue;
+        }
+        int newDesc = e.description;
+        if (e.gvar == 101 && e.description == 201) newDesc = 202;
+        else if (e.gvar == 550 && e.description == 202) newDesc = 203;
+        else if (e.gvar == 551 && e.description == 203) newDesc = 204;
+        else if (e.gvar == 371 && e.description == 204) newDesc = 205;
+        else if (e.gvar == 371 && e.description == 205) newDesc = 206;
+        else if (e.gvar == 450 && e.description == 206) newDesc = 207;
+        else if (e.gvar == 454 && e.description == 207) newDesc = 208;
+        else if (e.gvar == 454 && e.description == 208) newDesc = 209;
+        else if (e.gvar == 454 && e.description == 209) newDesc = 210;
+        else if (e.gvar == 454 && e.description == 210) newDesc = 211;
+        if (newDesc != e.description) {
+            e.description = newDesc;
+            modified = true;
+        }
+    }
+    return modified;
+}
+
 void QuestTrackerState::reset()
 {
     items_.clear();
+    knownRecords_.clear();
     pinnedKeys_.clear();
     toastQueue_.clear();
     nextSeq_ = 1;
@@ -249,10 +301,16 @@ void QuestTrackerState::reset()
 
 void QuestTrackerState::syncBaseline(const std::vector<QuestDefInput>& defs)
 {
-    std::unordered_map<int, QuestItemView> prevByKey;
-    prevByKey.reserve(items_.size());
     for (const QuestItemView& item : items_) {
-        prevByKey[item.questKey] = item;
+        KnownQuestRecord& rec = knownRecords_[item.questKey];
+        if (item.acceptedSeq > 0) {
+            rec.acceptedSeq = item.acceptedSeq;
+        }
+        if (item.completedSeq > 0) {
+            rec.completedSeq = item.completedSeq;
+        }
+        rec.everAccepted = rec.everAccepted || (item.acceptedSeq > 0) || item.completed;
+        rec.everCompleted = rec.everCompleted || item.completed || (item.completedSeq > 0);
     }
 
     items_.clear();
@@ -270,10 +328,12 @@ void QuestTrackerState::syncBaseline(const std::vector<QuestDefInput>& defs)
 
         uint32_t accSeq = 0;
         uint32_t compSeq = 0;
-        auto prevIt = prevByKey.find(key);
-        if (prevIt != prevByKey.end()) {
-            accSeq = prevIt->second.acceptedSeq;
-            compSeq = completed ? prevIt->second.completedSeq : 0;
+        KnownQuestRecord& rec = knownRecords_[key];
+        accSeq = rec.acceptedSeq;
+        compSeq = completed ? rec.completedSeq : 0;
+        rec.everAccepted = true;
+        if (completed) {
+            rec.everCompleted = true;
         }
 
         maxSeenSeq = std::max(maxSeenSeq, std::max(accSeq, compSeq));
@@ -313,21 +373,55 @@ void QuestTrackerState::syncBaseline(const std::vector<QuestDefInput>& defs)
     baselineSynced_ = true;
 }
 
-void QuestTrackerState::pollTransitions(const std::vector<QuestDefInput>& defs)
+QuestPollResult QuestTrackerState::pollTransitions(const std::vector<QuestDefInput>& defs)
 {
+    QuestPollResult result;
+    if (defs.empty()) {
+        return result;
+    }
     if (!baselineSynced_) {
         syncBaseline(defs);
-        return;
+        return result;
     }
 
-    std::unordered_map<int, QuestItemView> prevByKey;
-    prevByKey.reserve(items_.size());
-    for (const QuestItemView& item : items_) {
-        prevByKey[item.questKey] = item;
-    }
+    struct PendingGvarToast {
+        bool hasActive = false;
+        int bestActiveThreshold = -2147483647 - 1;
+        QuestTransitionToast activeToast;
+        bool hasCompleted = false;
+        int bestCompletedThreshold = -2147483647 - 1;
+        QuestTransitionToast completedToast;
+    };
+
+    std::unordered_map<int, PendingGvarToast> toastByGvar;
+    std::vector<int> gvarOrder;
 
     items_.clear();
+    items_.reserve(defs.size());
     std::vector<int> validActiveKeys;
+    validActiveKeys.reserve(defs.size());
+
+    auto noteToastCandidate = [&](int gvar, bool isCompleted, int threshold, const QuestDefInput& def) {
+        auto it = toastByGvar.find(gvar);
+        if (it == toastByGvar.end()) {
+            it = toastByGvar.emplace(gvar, PendingGvarToast {}).first;
+            gvarOrder.push_back(gvar);
+        }
+        PendingGvarToast& pending = it->second;
+        if (!isCompleted) {
+            if (!pending.hasActive || threshold >= pending.bestActiveThreshold) {
+                pending.hasActive = true;
+                pending.bestActiveThreshold = threshold;
+                pending.activeToast = { false, def.locationName, def.description };
+            }
+        } else {
+            if (!pending.hasCompleted || threshold >= pending.bestCompletedThreshold) {
+                pending.hasCompleted = true;
+                pending.bestCompletedThreshold = threshold;
+                pending.completedToast = { true, def.locationName, def.description };
+            }
+        }
+    };
 
     for (const QuestDefInput& def : defs) {
         if (def.gvarValue < def.displayThreshold) {
@@ -335,34 +429,40 @@ void QuestTrackerState::pollTransitions(const std::vector<QuestDefInput>& defs)
         }
         int key = resolveQuestKey(def);
         bool currCompleted = def.gvarValue >= def.completedThreshold;
-        auto prevIt = prevByKey.find(key);
+        KnownQuestRecord& rec = knownRecords_[key];
 
-        uint32_t accSeq = 0;
-        uint32_t compSeq = 0;
+        uint32_t accSeq = rec.acceptedSeq;
+        uint32_t compSeq = rec.completedSeq;
 
-        if (prevIt == prevByKey.end()) {
-            // Transition from hidden (< displayThreshold).
+        if (!rec.everAccepted) {
+            rec.everAccepted = true;
+            accSeq = nextSeq_++;
+            rec.acceptedSeq = accSeq;
             if (!currCompleted) {
-                accSeq = nextSeq_++;
                 compSeq = 0;
-                toastQueue_.push_back({ false, def.locationName, def.description });
+                noteToastCandidate(def.gvar, false, def.displayThreshold, def);
             } else {
                 // Direct jump from hidden to completed.
-                accSeq = nextSeq_++;
+                rec.everCompleted = true;
                 compSeq = nextSeq_++;
+                rec.completedSeq = compSeq;
                 pinnedKeys_.erase(std::remove(pinnedKeys_.begin(), pinnedKeys_.end(), key), pinnedKeys_.end());
-                toastQueue_.push_back({ true, def.locationName, def.description });
+                noteToastCandidate(def.gvar, true, def.completedThreshold, def);
             }
-        } else {
-            accSeq = prevIt->second.acceptedSeq;
-            if (!prevIt->second.completed && currCompleted) {
-                // Active -> Completed transition: auto-unpin and emit completion toast.
-                compSeq = nextSeq_++;
-                pinnedKeys_.erase(std::remove(pinnedKeys_.begin(), pinnedKeys_.end(), key), pinnedKeys_.end());
-                toastQueue_.push_back({ true, def.locationName, def.description });
-            } else {
-                compSeq = currCompleted ? prevIt->second.completedSeq : 0;
-            }
+        } else if (currCompleted && !rec.everCompleted) {
+            // Active -> Completed transition: auto-unpin and emit completion toast at most once.
+            rec.everCompleted = true;
+            compSeq = nextSeq_++;
+            rec.completedSeq = compSeq;
+            pinnedKeys_.erase(std::remove(pinnedKeys_.begin(), pinnedKeys_.end(), key), pinnedKeys_.end());
+            noteToastCandidate(def.gvar, true, def.completedThreshold, def);
+        } else if (!currCompleted) {
+            compSeq = 0;
+        }
+
+        // Preserve monotonic completion flags in knownRecords_ regardless of transient GVAR dips.
+        if (currCompleted) {
+            rec.everCompleted = true;
         }
 
         bool pinned = false;
@@ -374,12 +474,27 @@ void QuestTrackerState::pollTransitions(const std::vector<QuestDefInput>& defs)
         items_.push_back(makeItemView(def, key, currCompleted, accSeq, compSeq, pinned));
     }
 
+    // Emit at most one coalesced toast per GVAR (prefer highest newly-active stage,
+    // otherwise highest newly-completed stage).
+    for (int gvar : gvarOrder) {
+        const PendingGvarToast& pending = toastByGvar[gvar];
+        if (pending.hasActive) {
+            toastQueue_.push_back(pending.activeToast);
+            result.anyAccepted = true;
+        } else if (pending.hasCompleted) {
+            toastQueue_.push_back(pending.completedToast);
+            result.anyCompleted = true;
+        }
+    }
+
     // Prune pinned keys if a quest disappeared below displayThreshold.
     pinnedKeys_.erase(
         std::remove_if(pinnedKeys_.begin(), pinnedKeys_.end(), [&](int k) {
             return std::find(validActiveKeys.begin(), validActiveKeys.end(), k) == validActiveKeys.end();
         }),
         pinnedKeys_.end());
+
+    return result;
 }
 
 std::string QuestTrackerState::serializeMetaIni(int playerLevel) const
@@ -395,8 +510,25 @@ std::string QuestTrackerState::serializeMetaIni(int playerLevel) const
         out << pinnedKeys_[i];
     }
     out << "\n\n[quest_states]\n";
+    std::unordered_map<int, bool> written;
+    written.reserve(items_.size() + knownRecords_.size());
     for (const QuestItemView& item : items_) {
-        out << item.questKey << "=" << item.acceptedSeq << "," << item.completedSeq << "," << (item.completed ? 1 : 0) << "\n";
+        auto recIt = knownRecords_.find(item.questKey);
+        uint32_t outAcc = item.acceptedSeq;
+        uint32_t outComp = item.completedSeq;
+        bool outDone = item.completed;
+        if (recIt != knownRecords_.end()) {
+            outAcc = std::max(outAcc, recIt->second.acceptedSeq);
+            outComp = std::max(outComp, recIt->second.completedSeq);
+            outDone = outDone || recIt->second.everCompleted;
+        }
+        out << item.questKey << "=" << outAcc << "," << outComp << "," << (outDone ? 1 : 0) << "\n";
+        written[item.questKey] = true;
+    }
+    for (const auto& kv : knownRecords_) {
+        if (written.find(kv.first) == written.end() && (kv.second.everAccepted || kv.second.everCompleted)) {
+            out << kv.first << "=" << kv.second.acceptedSeq << "," << kv.second.completedSeq << "," << (kv.second.everCompleted ? 1 : 0) << "\n";
+        }
     }
     if (playerLevel > 0) {
         out << "\n[handheld_save]\n";
@@ -543,6 +675,16 @@ bool QuestTrackerState::deserializeMetaIni(const std::string& iniText)
 
     nextSeq_ = parsedNextSeq;
     pinnedKeys_ = std::move(parsedPins);
+
+    knownRecords_.clear();
+    for (const SavedEntry& se : parsedEntries) {
+        KnownQuestRecord rec;
+        rec.acceptedSeq = se.acceptedSeq;
+        rec.completedSeq = se.completedSeq;
+        rec.everAccepted = true;
+        rec.everCompleted = se.completed || (se.completedSeq > 0);
+        knownRecords_[se.questKey] = rec;
+    }
 
     if (baselineSynced_) {
         std::unordered_map<int, SavedEntry> savedMap;
@@ -752,6 +894,8 @@ namespace {
 
     QuestTrackerState gTrackerState;
     unsigned int gLastQuestPollMs = 0;
+    uint32_t gCachedDefsGen = 0;
+    std::vector<int> gCachedGvarValues;
 
     std::string resolveSlotDirFromIndex(int slotIndex)
     {
@@ -790,11 +934,10 @@ namespace {
         }
     }
 
-    std::vector<QuestDefInput> buildRuntimeQuestDefs()
+    std::vector<QuestDefInput> buildRuntimeQuestDefs(const PipboyQuestDef* rawDefs, int rawCount)
     {
-        std::vector<PipboyQuestDef> rawDefs = pipboyGetQuestDefs();
         std::vector<QuestDefInput> inputs;
-        if (rawDefs.empty() || gGameGlobalVars == nullptr) {
+        if (rawDefs == nullptr || rawCount <= 0 || gGameGlobalVars == nullptr) {
             return inputs;
         }
 
@@ -802,9 +945,10 @@ namespace {
         std::string currentCityName;
         resolveCurrentCity(&currentArea, &currentCityName);
 
-        inputs.reserve(rawDefs.size());
+        inputs.reserve(static_cast<size_t>(rawCount));
         MessageListItem mapMsgItem;
-        for (const PipboyQuestDef& raw : rawDefs) {
+        for (int i = 0; i < rawCount; i++) {
+            const PipboyQuestDef& raw = rawDefs[i];
             if (raw.gvar < 0 || raw.gvar >= gGameGlobalVarsLength) {
                 continue;
             }
@@ -833,6 +977,19 @@ namespace {
         return inputs;
     }
 
+    void snapshotQuestGvars(const PipboyQuestDef* rawDefs, int rawCount, uint32_t gen)
+    {
+        gCachedDefsGen = gen;
+        gCachedGvarValues.resize(static_cast<size_t>(rawCount > 0 ? rawCount : 0));
+        if (rawDefs == nullptr || gGameGlobalVars == nullptr) {
+            return;
+        }
+        for (int i = 0; i < rawCount; i++) {
+            int gvar = rawDefs[i].gvar;
+            gCachedGvarValues[static_cast<size_t>(i)] = (gvar >= 0 && gvar < gGameGlobalVarsLength) ? gGameGlobalVars[gvar] : 0;
+        }
+    }
+
     void refreshCurrentCityFlags(std::vector<QuestItemView>* items)
     {
         if (items == nullptr || !gGameLoaded) {
@@ -853,12 +1010,17 @@ void questTrackerInit()
 {
     gTrackerState.reset();
     gLastQuestPollMs = 0;
+    gCachedDefsGen = 0;
+    gCachedGvarValues.clear();
 }
 
 void questTrackerReset()
 {
     gTrackerState.reset();
     gLastQuestPollMs = 0;
+    gCachedDefsGen = 0;
+    gCachedGvarValues.clear();
+    explorationUxClearQuestToast();
 }
 
 void questTrackerSyncBaseline(int slotIndex)
@@ -875,8 +1037,14 @@ void questTrackerSyncBaseline(int slotIndex)
         }
     }
 
-    std::vector<QuestDefInput> defs = buildRuntimeQuestDefs();
+    explorationUxClearQuestToast();
+
+    int rawCount = 0;
+    uint32_t gen = 0;
+    const PipboyQuestDef* rawDefs = pipboyGetCachedQuestDefs(&rawCount, &gen);
+    std::vector<QuestDefInput> defs = buildRuntimeQuestDefs(rawDefs, rawCount);
     gTrackerState.syncBaseline(defs);
+    snapshotQuestGvars(rawDefs, rawCount, gen);
     gLastQuestPollMs = getTicks();
 }
 
@@ -897,42 +1065,36 @@ void questTrackerPollTransitions(bool forceImmediate)
     }
     gLastQuestPollMs = now;
 
-    std::vector<QuestItemView> prevActive = gTrackerState.getItems(QuestFilterTab::Active);
-    std::vector<QuestItemView> prevDone = gTrackerState.getItems(QuestFilterTab::Completed);
-    std::vector<int> prevActiveKeys;
-    std::vector<int> prevDoneKeys;
-    prevActiveKeys.reserve(prevActive.size());
-    prevDoneKeys.reserve(prevDone.size());
-    for (const QuestItemView& item : prevActive) {
-        prevActiveKeys.push_back(item.questKey);
-    }
-    for (const QuestItemView& item : prevDone) {
-        prevDoneKeys.push_back(item.questKey);
+    int rawCount = 0;
+    uint32_t gen = 0;
+    const PipboyQuestDef* rawDefs = pipboyGetCachedQuestDefs(&rawCount, &gen);
+    if (rawDefs == nullptr || rawCount <= 0 || gGameGlobalVars == nullptr) {
+        return;
     }
 
-    std::vector<QuestDefInput> defs = buildRuntimeQuestDefs();
-    gTrackerState.pollTransitions(defs);
-
-    std::vector<QuestItemView> currDone = gTrackerState.getItems(QuestFilterTab::Completed);
-    bool questCompleted = false;
-    for (const QuestItemView& item : currDone) {
-        if (std::find(prevDoneKeys.begin(), prevDoneKeys.end(), item.questKey) == prevDoneKeys.end()) {
-            questCompleted = true;
-            break;
+    // Zero-allocation fast path: skip string/map construction when no quest GVAR changed.
+    if (gen == gCachedDefsGen && static_cast<int>(gCachedGvarValues.size()) == rawCount) {
+        bool anyChanged = false;
+        for (int i = 0; i < rawCount; i++) {
+            int gvar = rawDefs[i].gvar;
+            int val = (gvar >= 0 && gvar < gGameGlobalVarsLength) ? gGameGlobalVars[gvar] : 0;
+            if (val != gCachedGvarValues[static_cast<size_t>(i)]) {
+                anyChanged = true;
+                break;
+            }
+        }
+        if (!anyChanged) {
+            return;
         }
     }
 
-    std::vector<QuestItemView> currActive = gTrackerState.getItems(QuestFilterTab::Active);
-    bool newQuestAdded = false;
-    for (const QuestItemView& item : currActive) {
-        if (std::find(prevActiveKeys.begin(), prevActiveKeys.end(), item.questKey) == prevActiveKeys.end()) {
-            newQuestAdded = true;
-            break;
-        }
-    }
-    if (questCompleted) {
+    std::vector<QuestDefInput> defs = buildRuntimeQuestDefs(rawDefs, rawCount);
+    QuestPollResult res = gTrackerState.pollTransitions(defs);
+    snapshotQuestGvars(rawDefs, rawCount, gen);
+
+    if (res.anyCompleted) {
         soundPlayFile("ib1p1xx1");
-    } else if (newQuestAdded) {
+    } else if (res.anyAccepted) {
         soundPlayFile("pipon");
     }
 }

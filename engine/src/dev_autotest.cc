@@ -79,6 +79,7 @@
 #include "scripts.h"
 #include "settings.h"
 #include "sfall_arrays.h"
+#include "sfall_ext.h"
 #include "skill.h"
 #include "sound.h"
 #include "stat.h"
@@ -5108,6 +5109,38 @@ static const DevAutotestStep kDevAutotestHandheldV130CfgMigSteps[] = {
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 16, 0, 0, 1, "v130_cfg_mig_00" },
 };
 
+static const DevAutotestStep kDevAutotestHandheldV132E2eSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "v132_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 0, 0, 6, "v132_01_quest_and_setup" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v132_02_wait_minimap_close", "minimap.close" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "v132_03_tap_minimap_close", "minimap.close" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 1, 0, 70, "v132_04_longpress_map_restore" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 2, 0, 8, "v132_05_verify_minimap_restored" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 3, 0, 24, "v132_06_camera_follow_start" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 4, 0, 6, "v132_07_camera_follow_verify" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 15, "v132_08_open_menu" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v132_09_wait_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v132_10_tap_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 240, 0, 0, 3, "v132_11_wait_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v132_12_tap_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 50, 0, 12, "v132_12b_scroll_to_cam_row" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 3, "v132_13_wait_cam_row", "prefs.rows.1754.1" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 5, 0, 4, "v132_14_capture_cam_setting" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "v132_15_tap_mods_tab", "prefs.handheld_tab.4" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "v132_16_wait_mods_filter", "prefs.mods.filter.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 6, 0, 8, "v132_17_mods_and_gamepad_liveness" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 25, 7, 0, 6, "v132_18_capture_and_restore_mods" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldV132CombatHudSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "v132c_00_map" },
+    { DEV_AUTOTEST_ACTION_START_COMBAT, 0, 0, 0, 35, "v132c_01_start_combat" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 4, "v132c_02_wait_auto_pill", "hud.20" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 26, 0, 0, 6, "v132c_03_verify_geom_and_tap_on" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 26, 1, 0, 6, "v132c_04_verify_on_and_tap_off" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 26, 2, 0, 4, "v132c_05_verify_off_pass" },
+};
+
 // simtester P0/stacking regression scenarios (Y700 tablet resolution).
 // Mode 17: NearbyListScreen open when script-initiated talk starts (user P0 softlock).
 static const DevAutotestStep kDevAutotestSimP0NearbyScriptTalkSteps[] = {
@@ -5568,6 +5601,8 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("handheld_v130_functional_e2e", kDevAutotestHandheldV130FunctionalE2eSteps),
     devAutotestScenario("handheld_v130_4x3_e2e", kDevAutotestHandheldV1304x3E2eSteps),
     devAutotestScenario("handheld_v130_cfg_mig", kDevAutotestHandheldV130CfgMigSteps),
+    devAutotestScenario("handheld_v132_e2e", kDevAutotestHandheldV132E2eSteps),
+    devAutotestScenario("handheld_v132_combat_hud", kDevAutotestHandheldV132CombatHudSteps),
     devAutotestScenario("sim_p0_nearby_script_talk", kDevAutotestSimP0NearbyScriptTalkSteps),
     devAutotestScenario("sim_p0_nearby_tap_talk", kDevAutotestSimP0NearbyTapTalkSteps),
     devAutotestScenario("sim_p0_nearby_during_talk", kDevAutotestSimP0NearbyDuringTalkSteps),
@@ -12074,6 +12109,336 @@ void devAutotestTick()
                             devAutotestLog("FAIL: sim_p0_nearby_loot loot.back missing\n");
                         }
                     }
+                }
+            } else if (mode == 25) {
+                // handheld_v132_e2e: Items 1, 2, 5, 6, 7 comprehensive emulator check
+                static float sCamDistBefore = 0.0f;
+                static std::string sModsOrderBackup;
+                static bool sModsBackedUp = false;
+                static size_t sToggledModIdx = static_cast<size_t>(-1);
+                static bool sToggledModInitialEnabled = false;
+                if (phase == 0) {
+                    if (gDude == nullptr || gGameGlobalVars == nullptr) {
+                        devAutotestLog("FAIL: handheld_v132_e2e gDude/gGameGlobalVars null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // Item 1: Quest tracker Den 1501 RPU alignment (GVAR 551 -> Anna's locket {204}, NOT car part {203})
+                    int saved551 = gGameGlobalVars[551];
+                    int saved454 = gGameGlobalVars[454];
+                    gGameGlobalVars[551] = 0;
+                    gGameGlobalVars[454] = 0;
+                    questTrackerSyncBaseline(-1);
+                    QuestTransitionToast t;
+                    while (questTrackerPopToast(&t)) { }
+
+                    gGameGlobalVars[551] = 1;
+                    questTrackerPollTransitions(true);
+                    if (!questTrackerPopToast(&t) || t.isCompleted) {
+                        devAutotestLog("FAIL: v132 Item1 expected new-quest toast for GVAR 551\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    const char* expected204 = messageListRepositoryGetMsg(STANDARD_MESSAGE_LIST_QUESTS, 204);
+                    const char* wrong203 = messageListRepositoryGetMsg(STANDARD_MESSAGE_LIST_QUESTS, 203);
+                    if (expected204 != nullptr && t.description != expected204) {
+                        devAutotestLog("FAIL: v132 Item1 Den 551 toast mismatch got='%s' expected204='%s' wrong203='%s'\n",
+                            t.description.c_str(), expected204, wrong203 ? wrong203 : "");
+                        exit(EXIT_FAILURE);
+                    }
+                    // Dip 551 -> 0 -> 1 must emit ZERO duplicate toasts
+                    gGameGlobalVars[551] = 0;
+                    questTrackerPollTransitions(true);
+                    gGameGlobalVars[551] = 1;
+                    questTrackerPollTransitions(true);
+                    if (questTrackerPopToast(&t)) {
+                        devAutotestLog("FAIL: v132 Item1 duplicate toast after GVAR 551 dip: '%s'\n", t.description.c_str());
+                        exit(EXIT_FAILURE);
+                    }
+                    // Multi-stage jump on GVAR 454 (0 -> 4) must emit <= 1 coalesced toast
+                    gGameGlobalVars[454] = 4;
+                    questTrackerPollTransitions(true);
+                    int count454 = 0;
+                    while (questTrackerPopToast(&t)) {
+                        count454++;
+                    }
+                    if (count454 > 1) {
+                        devAutotestLog("FAIL: v132 Item1 GVAR 454 multi-stage emitted %d toasts (expected <=1)\n", count454);
+                        exit(EXIT_FAILURE);
+                    }
+                    gGameGlobalVars[551] = saved551;
+                    gGameGlobalVars[454] = saved454;
+                    questTrackerSyncBaseline(-1);
+                    devAutotestLog("  v132 Item1 QuestTracker RPU alignment + coalescing OK (count454=%d)\n", count454);
+
+                    settings.handheld.handheld_theme = 2;
+                    settings.handheld.hud_minimap = true;
+                    settings.handheld.camera_follow_mode = 1; // Smooth Zone default
+                } else if (phase == 1) {
+                    if (settings.handheld.hud_minimap) {
+                        devAutotestLog("FAIL: v132 Item6 minimap.close did not hide minimap\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    float mx = 0.0f, my = 0.0f;
+                    if (!muiGetWidgetCenter("hud.6", &mx, &my)) {
+                        devAutotestLog("FAIL: v132 Item6 hud.6 (Map button) not found\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    float px = mx * screenGetWidth();
+                    float py = my * screenGetHeight();
+                    devAutotestStartTouch(px, py, px, py, 55, 0);
+                } else if (phase == 2) {
+                    if (!settings.handheld.hud_minimap) {
+                        devAutotestLog("FAIL: v132 Item6 long-press Map did not restore minimap\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (muiHasModal()) {
+                        devAutotestLog("FAIL: v132 Item6 long-press Map unexpectedly opened a modal screen\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestCaptureNextFrame("01_v132_minimap_restored_16x9");
+                    devAutotestLog("  v132 Item6 Minimap close + long-press Map restore OK\n");
+                } else if (phase == 3) {
+                    // Item 5: Smooth camera follow pulls off-center dude smoothly toward center zone
+                    worldViewPanBy(260.0f, 0.0f);
+                    int dx = 0, dy = 0;
+                    if (tileToScreenXY(gDude->tile, &dx, &dy) == 0) {
+                        int sx0 = 0, sy0 = 0;
+                        worldViewWorldToScreen(dx + 16, dy + 8, &sx0, &sy0);
+                        sCamDistBefore = std::fabs(static_cast<float>(sx0) - screenGetWidth() * 0.5f);
+                    }
+                    int moveTile = tileGetTileInDirection(gDude->tile, ROTATION_NE, 4);
+                    if (tileIsValid(moveTile)) {
+                        playerMoveTo(moveTile, false);
+                    }
+                } else if (phase == 4) {
+                    int dx = 0, dy = 0;
+                    if (tileToScreenXY(gDude->tile, &dx, &dy) == 0) {
+                        int sx1 = 0, sy1 = 0;
+                        worldViewWorldToScreen(dx + 16, dy + 8, &sx1, &sy1);
+                        float distAfter = std::fabs(static_cast<float>(sx1) - screenGetWidth() * 0.5f);
+                        devAutotestLog("  v132 Item5 Camera follow dist: before=%.1f after=%.1f (mode=%d)\n",
+                            sCamDistBefore, distAfter, settings.handheld.camera_follow_mode);
+                        if (sCamDistBefore > screenGetWidth() * 0.22f && distAfter >= sCamDistBefore) {
+                            devAutotestLog("FAIL: v132 Item5 camera follow did not contract toward center\n");
+                            exit(EXIT_FAILURE);
+                        }
+                    }
+                } else if (phase == 50) {
+                    float dx = 0.0f, dy = 0.0f;
+                    MuiRect rowsRect;
+                    if (!muiGetWidgetCenter("prefs.rows.1754.1", &dx, &dy) && muiGetWidgetRect("prefs.rows", &rowsRect)) {
+                        float cx = rowsRect.centerX() * screenGetWidth();
+                        float startY = (rowsRect.y + rowsRect.h * 0.80f) * screenGetHeight();
+                        float endY = (rowsRect.y + rowsRect.h * 0.18f) * screenGetHeight();
+                        devAutotestStartTouch(cx, startY, cx, endY, 0, 15);
+                    }
+                } else if (phase == 5) {
+                    devAutotestCaptureNextFrame("02_v132_camera_follow_setting_16x9");
+                } else if (phase == 6) {
+                    // Item 2: Verify RB switch -> immediate first A press is NOT blocked by transition guard
+                    if (SDL_WasInit(SDL_INIT_GAMECONTROLLER) == 0) {
+                        SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER);
+                    }
+                    int pIdx = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 2, 16, 0);
+                    SDL_GameController* pCtrl = pIdx >= 0 ? SDL_GameControllerOpen(pIdx) : nullptr;
+                    SDL_JoystickID pId = pCtrl ? SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pCtrl)) : -1;
+                    if (pId >= 0) {
+                        SDL_Event rbDown {}, rbUp {}, aDown {}, aUp {};
+                        rbDown.type = SDL_CONTROLLERBUTTONDOWN;
+                        rbDown.cbutton.which = pId;
+                        rbDown.cbutton.button = SDL_CONTROLLER_BUTTON_RIGHTSHOULDER;
+                        rbDown.cbutton.state = SDL_PRESSED;
+                        rbUp = rbDown;
+                        rbUp.type = SDL_CONTROLLERBUTTONUP;
+                        rbUp.cbutton.state = SDL_RELEASED;
+                        gamepadHandleSdlEvent(&rbDown);
+                        gamepadUpdateFrame(SDL_GetTicks());
+                        gamepadSuppressHeldButtons();
+                        gamepadHandleSdlEvent(&rbUp);
+                        aDown.type = SDL_CONTROLLERBUTTONDOWN;
+                        aDown.cbutton.which = pId;
+                        aDown.cbutton.button = SDL_CONTROLLER_BUTTON_A;
+                        aDown.cbutton.state = SDL_PRESSED;
+                        aUp = aDown;
+                        aUp.type = SDL_CONTROLLERBUTTONUP;
+                        aUp.cbutton.state = SDL_RELEASED;
+                        gamepadHandleSdlEvent(&aDown);
+                        gamepadUpdateFrame(SDL_GetTicks());
+                        bool firstAFired = gamepadUiJustPressed(GamepadButton::A);
+                        gamepadHandleSdlEvent(&aUp);
+                        gamepadUpdateFrame(SDL_GetTicks());
+                        if (!firstAFired) {
+                            devAutotestLog("FAIL: v132 Item2 first A press after RB switch was dropped!\n");
+                            if (pCtrl) SDL_GameControllerClose(pCtrl);
+                            if (pIdx >= 0) SDL_JoystickDetachVirtual(pIdx);
+                            exit(EXIT_FAILURE);
+                        }
+                        devAutotestLog("  v132 Item2 RB->immediate A first-press liveness OK\n");
+                    }
+                    if (pCtrl) SDL_GameControllerClose(pCtrl);
+                    if (pIdx >= 0) SDL_JoystickDetachVirtual(pIdx);
+
+                    // Item 7: Backup & exercise Visual Mod Manager on disk
+                    sModsBackedUp = false;
+                    sModsOrderBackup.clear();
+                    sToggledModIdx = static_cast<size_t>(-1);
+                    FILE* f = compat_fopen("mods/mods_order.txt", "rb");
+                    if (f != nullptr) {
+                        char buf[1024];
+                        size_t n = 0;
+                        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+                            sModsOrderBackup.append(buf, n);
+                        }
+                        fclose(f);
+                        sModsBackedUp = true;
+                    }
+                    if (!sModsBackedUp) {
+                        devAutotestLog("FAIL: v132 Item7 mods/mods_order.txt unreadable\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    SfallModOrderDoc doc;
+                    doc.parse(sModsOrderBackup, sfallListDiskMods("mods"));
+                    int toggledRow = -1;
+                    for (size_t i = 0; i < doc.entries().size(); i++) {
+                        if (doc.entries()[i].policy == SfallModPolicyKind::CoreRequired) {
+                            const char* rej = nullptr;
+                            if (doc.toggleMod(i, &rej) || !doc.entries()[i].enabled) {
+                                devAutotestLog("FAIL: v132 Item7 CoreRequired mod '%s' was disabled!\n", doc.entries()[i].modPath.c_str());
+                                exit(EXIT_FAILURE);
+                            }
+                        } else if (doc.entries()[i].policy == SfallModPolicyKind::BlockedX86) {
+                            const char* rej = nullptr;
+                            if (doc.toggleMod(i, &rej) || doc.entries()[i].enabled) {
+                                devAutotestLog("FAIL: v132 Item7 BlockedX86 mod '%s' was enabled!\n", doc.entries()[i].modPath.c_str());
+                                exit(EXIT_FAILURE);
+                            }
+                        } else if (toggledRow < 0) {
+                            std::string rowId = "prefs.mods.row." + std::to_string(i);
+                            float rx = 0.0f, ry = 0.0f;
+                            if (muiGetWidgetCenter(rowId.c_str(), &rx, &ry)) {
+                                toggledRow = static_cast<int>(i);
+                                sToggledModIdx = i;
+                                sToggledModInitialEnabled = doc.entries()[i].enabled;
+                                float px = rx * screenGetWidth();
+                                float py = ry * screenGetHeight();
+                                devAutotestStartTouch(px, py, px, py, 2, 0);
+                            }
+                        }
+                    }
+                    devAutotestLog("  v132 Item7 tested core/x86 locks, tapped visible mod row=%d\n", toggledRow);
+                } else if (phase == 7) {
+                    devAutotestCaptureNextFrame("03_v132_visual_mod_manager_16x9");
+                    if (sToggledModIdx != static_cast<size_t>(-1)) {
+                        std::string updatedText;
+                        FILE* f2 = compat_fopen("mods/mods_order.txt", "rb");
+                        if (f2 != nullptr) {
+                            char buf[1024];
+                            size_t n = 0;
+                            while ((n = fread(buf, 1, sizeof(buf), f2)) > 0) {
+                                updatedText.append(buf, n);
+                            }
+                            fclose(f2);
+                        }
+                        SfallModOrderDoc updatedDoc;
+                        updatedDoc.parse(updatedText, sfallListDiskMods("mods"));
+                        if (sToggledModIdx >= updatedDoc.entries().size()
+                            || updatedDoc.entries()[sToggledModIdx].enabled == sToggledModInitialEnabled) {
+                            devAutotestLog("FAIL: v132 Item7 mod row %zu did not persist toggle to disk (initial=%d)\n",
+                                sToggledModIdx, sToggledModInitialEnabled ? 1 : 0);
+                            if (sModsBackedUp) {
+                                SfallModOrderDoc::saveAtomically("mods/mods_order.txt", sModsOrderBackup);
+                            }
+                            exit(EXIT_FAILURE);
+                        }
+                        devAutotestLog("  v132 Item7 Visual Mod Manager disk toggle + atomic restore OK (row=%zu %d->%d)\n",
+                            sToggledModIdx, sToggledModInitialEnabled ? 1 : 0,
+                            updatedDoc.entries()[sToggledModIdx].enabled ? 1 : 0);
+                    }
+                    if (sModsBackedUp) {
+                        SfallModOrderDoc::saveAtomically("mods/mods_order.txt", sModsOrderBackup);
+                    }
+                    devAutotestLog("  handheld_v132_e2e PASS\n");
+                }
+            } else if (mode == 26) {
+                // handheld_v132_combat_hud: verify AutoCombat capsule geometry & 1-tap toggle
+                auto rectsOverlap = [](const MuiRect& a, const MuiRect& b) {
+                    return a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom();
+                };
+                if (phase == 0) {
+                    if (!isInCombat()) {
+                        devAutotestLog("FAIL: v132c not in combat\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    Object* enemy = devAutotestFindNearestCritter();
+                    if (enemy != nullptr) {
+                        enemy->data.critter.combat.team = 99;
+                        critterSetWhoHitMe(enemy, gDude);
+                        enemy->data.critter.hp = std::max(enemy->data.critter.hp, critterGetStat(enemy, STAT_MAXIMUM_HIT_POINTS));
+                    }
+                    gDude->data.critter.hp = critterGetStat(gDude, STAT_MAXIMUM_HIT_POINTS);
+                    gDude->data.critter.combat.ap = 10;
+                    settings.handheld.handheld_theme = 2;
+                    settings.handheld.combat_auto = false;
+                    const char* kCombatIds[] = { "hud.19", "hud.20", "hud.11", "hud.12" };
+                    std::vector<std::pair<const char*, MuiRect>> present;
+                    float minH = 35.5f * hudGetPixelsPerDp() / std::max(1, screenGetHeight());
+                    for (const char* wid : kCombatIds) {
+                        MuiRect r;
+                        if (muiGetWidgetRect(wid, &r) && r.w > 0.0f && r.h > 0.0f) {
+                            present.push_back({ wid, r });
+                            float pxH = r.h * screenGetHeight();
+                            if (r.x < -0.005f || r.right() > 1.005f || r.y < -0.005f || r.bottom() > 1.005f) {
+                                devAutotestLog("FAIL: v132c widget %s clipped out of screen (%.3f,%.3f)-(%.3f,%.3f)\n",
+                                    wid, r.x, r.y, r.right(), r.bottom());
+                                exit(EXIT_FAILURE);
+                            }
+                            if (pxH + 0.5f < 35.5f * hudGetPixelsPerDp()) {
+                                devAutotestLog("FAIL: v132c widget %s height %.1fpx < 36dp (min %.1fpx)\n",
+                                    wid, pxH, 35.5f * hudGetPixelsPerDp());
+                                exit(EXIT_FAILURE);
+                            }
+                            (void)minH;
+                        }
+                    }
+                    for (size_t i = 0; i < present.size(); i++) {
+                        for (size_t j = i + 1; j < present.size(); j++) {
+                            if (rectsOverlap(present[i].second, present[j].second)) {
+                                devAutotestLog("FAIL: v132c overlap between %s and %s\n", present[i].first, present[j].first);
+                                exit(EXIT_FAILURE);
+                            }
+                        }
+                    }
+                    float ax = 0.0f, ay = 0.0f;
+                    if (!muiGetWidgetCenter("hud.20", &ax, &ay)) {
+                        devAutotestLog("FAIL: v132c hud.20 (AutoCombat pill) missing\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    float px = ax * screenGetWidth();
+                    float py = ay * screenGetHeight();
+                    devAutotestStartTouch(px, py, px, py, 2, 0);
+                } else if (phase == 1) {
+                    if (!settings.handheld.combat_auto) {
+                        devAutotestLog("FAIL: v132c 1st tap on AutoCombat pill did not enable combat_auto\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    if (screenGetWidth() >= 900) {
+                        devAutotestCaptureNextFrame("04_v132_combat_auto_on_16x9");
+                    } else if (screenGetWidth() >= 700) {
+                        devAutotestCaptureNextFrame("04b_v132_combat_auto_on_3x2");
+                    } else {
+                        devAutotestCaptureNextFrame("05_v132_combat_auto_4x3_640x480");
+                    }
+                    float ax = 0.0f, ay = 0.0f;
+                    if (muiGetWidgetCenter("hud.20", &ax, &ay)) {
+                        float px = ax * screenGetWidth();
+                        float py = ay * screenGetHeight();
+                        devAutotestStartTouch(px, py, px, py, 2, 0);
+                    }
+                } else if (phase == 2) {
+                    if (settings.handheld.combat_auto) {
+                        devAutotestLog("FAIL: v132c 2nd tap on AutoCombat pill did not stop combat_auto\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  handheld_v132_combat_hud PASS (%dx%d)\n", screenGetWidth(), screenGetHeight());
                 }
             }
             break;

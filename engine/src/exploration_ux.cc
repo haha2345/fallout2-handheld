@@ -2251,12 +2251,17 @@ namespace {
 
         if (settings.handheld.automap_rich_markers) {
             bool inCombat = isInCombat();
+            bool dudeMovedFar = (gMinimapRichLastDudeTile < 0)
+                || (tileDistanceBetween(gMinimapRichLastDudeTile, gDude->tile) >= 3);
             if (!gMinimapRichValid
                 || gMinimapRichLastMap != curMap
                 || gMinimapRichLastElev != gElevation
-                || gMinimapRichLastDudeTile != gDude->tile
                 || gMinimapRichLastCombat != inCombat
-                || static_cast<uint32_t>(now - gMinimapRichLastRefreshMs) >= kUiScanThrottleMs) {
+                || (dudeMovedFar && static_cast<uint32_t>(now - gMinimapRichLastRefreshMs) >= 250u)
+                || static_cast<uint32_t>(now - gMinimapRichLastRefreshMs) >= 500u) {
+                if (gMinimapRichMarkers.capacity() < 64) {
+                    gMinimapRichMarkers.reserve(64);
+                }
                 explorationUxCollectRichMapMarkers(gElevation, true, true, true, &gMinimapRichMarkers);
                 gMinimapRichLastMap = curMap;
                 gMinimapRichLastElev = gElevation;
@@ -2291,6 +2296,7 @@ namespace {
             _gsound_med_butt_press(-1, 0);
             settings.handheld.hud_minimap = false;
             settingsSave();
+            muiNotify(muiText(1759, "Minimap hidden (long-press Map button or use Control Center to restore)"), MuiNoticeKind::Log);
             return;
         }
         muiFillRoundRect(closeRect, ui.dp(3.0f), closePressed ? pal.dangerPressedFill : pal.crtBg.withAlpha(220));
@@ -2657,6 +2663,11 @@ void explorationUxUpdateQuestToast()
         return;
     }
     advanceQuestToastBanner(static_cast<uint32_t>(SDL_GetTicks()));
+}
+
+void explorationUxClearQuestToast()
+{
+    gActiveQuestToast = ActiveQuestToast {};
 }
 
 void explorationUxDrawOverlay(MuiContext& ui)

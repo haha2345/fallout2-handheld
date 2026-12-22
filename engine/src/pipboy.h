@@ -1,6 +1,7 @@
 #ifndef PIPBOY_H
 #define PIPBOY_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -88,6 +89,10 @@ struct PipboyQuestDef {
 
 // Raw quest definitions loaded from `data/quests.txt` (in table order).
 std::vector<PipboyQuestDef> pipboyGetQuestDefs();
+
+// Zero-allocation cached view of raw quest definitions. Pointer stays valid
+// until the next questInit()/questFree(); [outGeneration] increments on reload.
+const PipboyQuestDef* pipboyGetCachedQuestDefs(int* outCount, uint32_t* outGeneration);
 
 struct PipboyHolodisk {
     int index;

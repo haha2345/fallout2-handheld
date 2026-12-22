@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace fallout {
@@ -33,6 +34,24 @@ struct QuestTransitionToast {
     std::string locationName;
     std::string description;
 };
+
+struct QuestPollResult {
+    bool anyAccepted = false;
+    bool anyCompleted = false;
+};
+
+// Pure-logic quest description tuple used to repair stale vanilla Den (1501)
+// quests.txt IDs when paired with an RPU quests.msg containing quest {212}.
+struct QuestShiftEntry {
+    int location = 0;
+    int description = 0;
+    int gvar = 0;
+};
+
+// Repairs the verified vanilla-vs-RPU Den (location 1501) description ID +1
+// shift (e.g., GVAR 550: 202->203, GVAR 551 Anna's locket: 203->204).
+// Idempotent: returns false if [hasRpuDenQuest212] is false or already aligned.
+bool questTrackerRepairVanillaDenShiftIfRpuMsg(std::vector<QuestShiftEntry>* entries, bool hasRpuDenQuest212);
 
 enum class QuestPinToggleResult : int {
     Unpinned = 0,
@@ -67,8 +86,8 @@ public:
     void syncBaseline(const std::vector<QuestDefInput>& defs);
 
     // Evaluates [defs] against known quest states, updates acceptedSeq/completedSeq,
-    // auto-unpins completed quests, and queues transition toasts.
-    void pollTransitions(const std::vector<QuestDefInput>& defs);
+    // auto-unpins completed quests, and queues coalesced at-most-once transition toasts.
+    QuestPollResult pollTransitions(const std::vector<QuestDefInput>& defs);
 
     std::string serializeMetaIni(int playerLevel = -1) const;
     bool deserializeMetaIni(const std::string& iniText);
@@ -89,7 +108,15 @@ public:
     uint32_t nextSeq() const { return nextSeq_; }
 
 private:
+    struct KnownQuestRecord {
+        uint32_t acceptedSeq = 0;
+        uint32_t completedSeq = 0;
+        bool everAccepted = false;
+        bool everCompleted = false;
+    };
+
     std::vector<QuestItemView> items_;
+    std::unordered_map<int, KnownQuestRecord> knownRecords_;
     std::vector<int> pinnedKeys_;
     std::vector<QuestTransitionToast> toastQueue_;
     uint32_t nextSeq_ = 1;

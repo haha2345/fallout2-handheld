@@ -35,6 +35,7 @@
 #include "object.h"
 #include "party_member.h"
 #include "platform_compat.h"
+#include "quest_tracker.h"
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
@@ -327,6 +328,9 @@ MapDescription _sortlist[24];
 //
 // 0x664410 quest_message_file
 MessageList gQuestsMessageList;
+
+static std::vector<PipboyQuestDef> gCachedQuestDefs;
+static uint32_t gQuestDefsGeneration = 0;
 
 // 0x664418 statcount
 int gPipboyQuestLocationsCount;
@@ -3021,6 +3025,46 @@ static int questInit()
 
     qsort(gQuestDescriptions, gQuestsCount, sizeof(*gQuestDescriptions), questDescriptionCompare);
 
+    // Self-heal stale vanilla data\quests.txt Den (1501) IDs when paired with RPU quests.msg ({212} present).
+    {
+        MessageListItem rpuProbeItem;
+        rpuProbeItem.num = 212;
+        bool hasRpuDenQuest212 = messageListGetItem(&gQuestsMessageList, &rpuProbeItem) == 1
+            && rpuProbeItem.text != nullptr && rpuProbeItem.text[0] != '\0';
+        if (hasRpuDenQuest212 && gQuestsCount > 0) {
+            std::vector<QuestShiftEntry> shiftEntries;
+            shiftEntries.reserve(static_cast<size_t>(gQuestsCount));
+            for (int index = 0; index < gQuestsCount; index++) {
+                shiftEntries.push_back({
+                    gQuestDescriptions[index].location,
+                    gQuestDescriptions[index].description,
+                    gQuestDescriptions[index].gvar,
+                });
+            }
+            if (questTrackerRepairVanillaDenShiftIfRpuMsg(&shiftEntries, true)) {
+                debugPrint("QuestTracker: repaired vanilla Den (1501) quest ID +1 shift for RPU quests.msg\n");
+                for (int index = 0; index < gQuestsCount; index++) {
+                    gQuestDescriptions[index].description = shiftEntries[static_cast<size_t>(index)].description;
+                }
+            }
+        }
+    }
+
+    gCachedQuestDefs.clear();
+    gCachedQuestDefs.reserve(static_cast<size_t>(gQuestsCount));
+    for (int index = 0; index < gQuestsCount; index++) {
+        const QuestDescription& q = gQuestDescriptions[index];
+        PipboyQuestDef def;
+        def.index = index;
+        def.location = q.location;
+        def.description = q.description;
+        def.gvar = q.gvar;
+        def.displayThreshold = q.displayThreshold;
+        def.completedThreshold = q.completedThreshold;
+        gCachedQuestDefs.push_back(def);
+    }
+    gQuestDefsGeneration++;
+
     fileClose(stream);
     messageListRepositorySetStandardMessageList(STANDARD_MESSAGE_LIST_QUESTS, &gQuestsMessageList);
 
@@ -3043,6 +3087,8 @@ static void questFree()
     }
 
     gQuestsCount = 0;
+    gCachedQuestDefs.clear();
+    gQuestDefsGeneration++;
 
     messageListRepositorySetStandardMessageList(STANDARD_MESSAGE_LIST_QUESTS, nullptr);
     messageListFree(&gQuestsMessageList);
@@ -3218,32 +3264,32 @@ std::vector<PipboyQuestLocation> pipboyGetQuests()
     return locations;
 }
 
-std::vector<PipboyQuestDef> pipboyGetQuestDefs()
+const PipboyQuestDef* pipboyGetCachedQuestDefs(int* outCount, uint32_t* outGeneration)
 {
     if (gQuestDescriptions == nullptr || gQuestsCount <= 0) {
         if (questInit() == -1) {
-            return {};
+            if (outCount != nullptr) *outCount = 0;
+            if (outGeneration != nullptr) *outGeneration = gQuestDefsGeneration;
+            return nullptr;
         }
     }
-
-    std::vector<PipboyQuestDef> defs;
-    if (gQuestDescriptions == nullptr || gQuestsCount <= 0) {
-        return defs;
+    if (outCount != nullptr) {
+        *outCount = static_cast<int>(gCachedQuestDefs.size());
     }
-
-    defs.reserve(static_cast<size_t>(gQuestsCount));
-    for (int index = 0; index < gQuestsCount; index++) {
-        const QuestDescription& q = gQuestDescriptions[index];
-        PipboyQuestDef def;
-        def.index = index;
-        def.location = q.location;
-        def.description = q.description;
-        def.gvar = q.gvar;
-        def.displayThreshold = q.displayThreshold;
-        def.completedThreshold = q.completedThreshold;
-        defs.push_back(def);
+    if (outGeneration != nullptr) {
+        *outGeneration = gQuestDefsGeneration;
     }
-    return defs;
+    return gCachedQuestDefs.empty() ? nullptr : gCachedQuestDefs.data();
+}
+
+std::vector<PipboyQuestDef> pipboyGetQuestDefs()
+{
+    int count = 0;
+    const PipboyQuestDef* cached = pipboyGetCachedQuestDefs(&count, nullptr);
+    if (cached == nullptr || count <= 0) {
+        return {};
+    }
+    return std::vector<PipboyQuestDef>(cached, cached + count);
 }
 
 std::vector<PipboyHolodisk> pipboyGetHolodisks()

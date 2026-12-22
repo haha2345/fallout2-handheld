@@ -48,6 +48,7 @@
 #include "sfall_global_scripts.h"
 #include "svga.h"
 #include "text_font.h"
+#include "touch_controls.h"
 #include "window.h"
 #include "window_manager.h"
 #include "window_manager_private.h"
@@ -523,6 +524,7 @@ static void mainLoop()
 
         int keyCode = inputGetInput();
         explorationUxUpdateFrame();
+        touchControlsUpdateCameraFollow();
 
         // SFALL: MainLoopHook.
         sfall_gl_scr_process_main();

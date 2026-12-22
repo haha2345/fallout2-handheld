@@ -17,11 +17,13 @@
 #include "door_targets.h"
 #include "draw.h"
 #include "exploration_ux.h"
+#include "fps_limiter.h"
 #include "game.h"
 #include "game_commands.h"
 #include "game_mouse.h"
 #include "game_sound.h"
 #include "gamepad_input.h"
+#include "gamepad_math.h"
 #include "hud_layout.h"
 #include "input.h"
 #include "interface.h"
@@ -267,6 +269,10 @@ static bool gPrevCombatLtDown = false;
 static Object* gLastSyncedCombatTarget = nullptr;
 static int gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
 static bool gTargetingConsumedGamepadFrame = false;
+static bool gCameraManualPanOverride = false;
+static int gLastFollowDudeTile = -1;
+static unsigned int gLastDudeMotionMs = 0;
+static unsigned int gLastCameraFollowTickMs = 0;
 
 static void cancelR3Magnifier(bool immediate)
 {
@@ -444,6 +450,10 @@ void touchControlsReset()
     gGamepadSnappedTarget = nullptr;
     gLastTargetingMouseMode = GAME_MOUSE_MODE_INVALID;
     gTargetingConsumedGamepadFrame = false;
+    gCameraManualPanOverride = false;
+    gLastFollowDudeTile = -1;
+    gLastDudeMotionMs = 0;
+    gLastCameraFollowTickMs = 0;
     cancelR3Magnifier(true);
 
     if (touchControlsIsEnabled()) {
@@ -554,6 +564,9 @@ bool touchControlsHandleGesture(const Gesture* gesture)
             return false;
         }
 
+        if (gesture->x != gPanPrevX || gesture->y != gPanPrevY) {
+            gCameraManualPanOverride = true;
+        }
         touchControlsMoveView(static_cast<float>(gesture->x - gPanPrevX), static_cast<float>(gesture->y - gPanPrevY), 1.0f, 0.0f, 0.0f);
         gPanPrevX = gesture->x;
         gPanPrevY = gesture->y;
@@ -1151,6 +1164,7 @@ static void touchControlsPerform(TouchAction action, int tile, Object* target)
 
     switch (action) {
     case TOUCH_ACTION_MOVE:
+        gCameraManualPanOverride = false;
         mapHintsSetInteraction(nullptr);
         touchControlsSetGameMouseMode(GAME_MOUSE_MODE_MOVE);
         // Tapping the same tile again runs (see `dudeMoveToTile`).
@@ -1165,11 +1179,13 @@ static void touchControlsPerform(TouchAction action, int tile, Object* target)
         }
         break;
     case TOUCH_ACTION_USE:
+        gCameraManualPanOverride = false;
         mapHintsSetInteraction(target);
         playerPrimaryAction(target);
         touchControlsSetGameMouseMode(GAME_MOUSE_MODE_MOVE);
         break;
     case TOUCH_ACTION_ATTACK:
+        gCameraManualPanOverride = false;
         mapHintsSetInteraction(nullptr);
         touchControlsSetGameMouseMode(GAME_MOUSE_MODE_CROSSHAIR);
         playerAttack(target);
@@ -2148,6 +2164,7 @@ namespace {
         if (gDude == nullptr || !tileIsValid(gDude->tile)) {
             return;
         }
+        gCameraManualPanOverride = false;
         if (tileSetCenter(gDude->tile, TILE_SET_CENTER_REFRESH_WINDOW) == -1) {
             tileSetCenter(gDude->tile, TILE_SET_CENTER_REFRESH_WINDOW | TILE_SET_CENTER_FLAG_IGNORE_SCROLL_RESTRICTIONS);
         }
@@ -2609,6 +2626,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
         float ry = 0.0f;
         gamepadRightStick(&rx, &ry);
         if (rx != 0.0f || ry != 0.0f) {
+            gCameraManualPanOverride = true;
             float sensScale = std::clamp(settings.handheld.right_stick_sensitivity, 50, 200) / 100.0f;
             float panSpeed = kGamepadPanSpeedDpPerSec * sensScale * hudGetPixelsPerDp();
             worldViewPanBy(-rx * panSpeed * dtSec, -ry * panSpeed * dtSec);
@@ -2823,6 +2841,7 @@ static void touchControlsProcessGamepad(unsigned int nowMs)
                 if (stepTile != -1 && stepTile != gLastSteerTile) {
                     bool alternate = wantRun != settings.preferences.running;
                     if (playerMoveTo(stepTile, alternate) == 0) {
+                        gCameraManualPanOverride = false;
                         gLastSteerTile = stepTile;
                         gLastSteerRot = rot;
                         mapHintsSetDestination(-1);
@@ -3294,6 +3313,67 @@ bool touchControlsApplyActiveTargetingOn(Object* target)
 bool touchControlsGamepadHandledTargetingFrame()
 {
     return gTargetingConsumedGamepadFrame;
+}
+
+void touchControlsUpdateCameraFollow()
+{
+    unsigned int nowMs = SDL_GetTicks();
+    if (gLastCameraFollowTickMs == 0) {
+        gLastCameraFollowTickMs = nowMs;
+        if (gDude != nullptr) {
+            gLastFollowDudeTile = gDude->tile;
+        }
+        return;
+    }
+    float dtSec = std::clamp(static_cast<float>(nowMs - gLastCameraFollowTickMs) / 1000.0f, 0.001f, 0.05f);
+    gLastCameraFollowTickMs = nowMs;
+
+    if (!gGameLoaded || gDude == nullptr || isoIsDisabled() || muiHasModal() || windowIsModalShown()) {
+        return;
+    }
+
+    bool tileChanged = (gLastFollowDudeTile != -1 && gDude->tile != gLastFollowDudeTile);
+    bool dudeAnimating = (animationIsBusy(gDude) != 0) || tileChanged;
+    gLastFollowDudeTile = gDude->tile;
+    if (dudeAnimating) {
+        gLastDudeMotionMs = nowMs;
+    }
+
+    // Keep 60 FPS active during movement, combat, or zoom transitions so LTPO
+    // displays do not drop to 30 FPS mid-walk.
+    if (dudeAnimating || isInCombat() || gR3MagnifierActive || gR3RestoringZoom) {
+        fpsLimiterNotifyActivity();
+    }
+
+    bool inGlideTail = (gLastDudeMotionMs != 0 && static_cast<unsigned int>(nowMs - gLastDudeMotionMs) <= 280u);
+    if (isInCombat()
+        || settings.handheld.camera_follow_mode <= 0
+        || gCameraManualPanOverride
+        || !(dudeAnimating || inGlideTail)
+        || !touchControlsViewMayMove()
+        || !gameMouseIsMapInputEnabled()
+        || gameUiIsDisabledByScript()) {
+        return;
+    }
+
+    int sx = 0;
+    int sy = 0;
+    if (!getObjectScreenAnchor(gDude, &sx, &sy)) {
+        return;
+    }
+
+    CameraFollowStep step = computeExplorationCameraFollow(
+        settings.handheld.camera_follow_mode,
+        static_cast<float>(sx),
+        static_cast<float>(sy),
+        static_cast<float>(screenGetWidth()),
+        static_cast<float>(screenGetVisibleHeight()),
+        dtSec,
+        gCameraManualPanOverride);
+    if (std::fabs(step.panDx) >= 0.25f || std::fabs(step.panDy) >= 0.25f) {
+        worldViewPanBy(step.panDx, step.panDy);
+        fpsLimiterNotifyActivity();
+    }
 }
 
 } // namespace fallout

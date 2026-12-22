@@ -69,6 +69,22 @@ void gamepadFilterStick(int16_t rawX, int16_t rawY, float* outX, float* outY);
 // Applies deadzone to a signed 16-bit SDL trigger axis, clamping to [0.0f, 1.0f].
 float gamepadFilterTrigger(int16_t rawVal);
 
+struct CameraFollowStep {
+    float panDx = 0.0f;
+    float panDy = 0.0f;
+};
+
+// Pure-logic smooth exploration camera follow step matching worldViewPanBy(dx, dy)
+// sign convention (positive panDx shifts world objects right on screen).
+// mode: 0 = Off, 1 = Smooth Deadzone (30% center safe box), 2 = Center Lock.
+CameraFollowStep computeExplorationCameraFollow(int mode,
+    float dudeScreenX,
+    float dudeScreenY,
+    float viewW,
+    float viewH,
+    float dtSec,
+    bool manualOverrideActive);
+
 } // namespace fallout
 
 #endif /* FALLOUT_GAMEPAD_MATH_H_ */

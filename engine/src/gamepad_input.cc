@@ -22,7 +22,7 @@ namespace {
     constexpr unsigned int kRepeatInitialDelayMs = 380;
     constexpr unsigned int kRepeatIntervalMs = 110;
     constexpr unsigned int kControllerMirrorWindowMs = 250;
-    constexpr unsigned int kUiTransitionGuardMs = 150;
+    constexpr unsigned int kUiButtonBounceGuardMs = 150;
 
     bool gInitialized = false;
     bool gSubsystemOwned = false;
@@ -65,8 +65,7 @@ namespace {
     bool gHasControllerEvent = false;
     std::array<unsigned int, kButtonCount> gLastControllerBtnMs {};
     std::array<bool, kButtonCount> gHasControllerBtnEvent {};
-    unsigned int gUiTransitionGuardUntilMs = 0;
-    std::array<bool, kButtonCount> gUiGuardNeedsRelease {};
+    std::array<unsigned int, kButtonCount> gSuppressedBounceUntilMs {};
     bool gListeningForRebind = false;
     GamepadButton gCapturedRebindButton = GamepadButton::Count;
 
@@ -397,8 +396,7 @@ namespace {
         gHasControllerEvent = false;
         gLastControllerBtnMs.fill(0);
         gHasControllerBtnEvent.fill(false);
-        gUiTransitionGuardUntilMs = 0;
-        gUiGuardNeedsRelease.fill(false);
+        gSuppressedBounceUntilMs.fill(0);
     }
 
     void resetAllStates()
@@ -491,10 +489,11 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
             }
         } else {
             if (isValidButton(mapped)) {
-                bool guardActive = gUiTransitionGuardUntilMs != 0
-                    && static_cast<int>(gUiTransitionGuardUntilMs - nowMs) > 0;
-                if (!guardActive || !gUiGuardNeedsRelease[btnIndex(mapped)]) {
-                    gSuppressedPhysUntilRelease[btnIndex(mapped)] = false;
+                int idx = btnIndex(mapped);
+                bool bounceActive = gSuppressedBounceUntilMs[idx] != 0
+                    && static_cast<int>(gSuppressedBounceUntilMs[idx] - nowMs) > 0;
+                if (!bounceActive) {
+                    gSuppressedPhysUntilRelease[idx] = false;
                 }
             }
         }
@@ -577,10 +576,11 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
                     return false;
                 }
                 gAcBackButtonDown = false;
-                bool guardActive = gUiTransitionGuardUntilMs != 0
-                    && static_cast<int>(gUiTransitionGuardUntilMs - nowMs) > 0;
-                if (!guardActive || !gUiGuardNeedsRelease[btnIndex(GamepadButton::B)]) {
-                    gSuppressedPhysUntilRelease[btnIndex(GamepadButton::B)] = false;
+                int idxB = btnIndex(GamepadButton::B);
+                bool bounceActive = gSuppressedBounceUntilMs[idxB] != 0
+                    && static_cast<int>(gSuppressedBounceUntilMs[idxB] - nowMs) > 0;
+                if (!bounceActive) {
+                    gSuppressedPhysUntilRelease[idxB] = false;
                 }
                 return true;
             }
@@ -593,10 +593,11 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
                 gLatchedPress[btnIndex(mapped)] = true;
             }
         } else {
-            bool guardActive = gUiTransitionGuardUntilMs != 0
-                && static_cast<int>(gUiTransitionGuardUntilMs - nowMs) > 0;
-            if (!guardActive || !gUiGuardNeedsRelease[btnIndex(mapped)]) {
-                gSuppressedPhysUntilRelease[btnIndex(mapped)] = false;
+            int idx = btnIndex(mapped);
+            bool bounceActive = gSuppressedBounceUntilMs[idx] != 0
+                && static_cast<int>(gSuppressedBounceUntilMs[idx] - nowMs) > 0;
+            if (!bounceActive) {
+                gSuppressedPhysUntilRelease[idx] = false;
             }
         }
         return true;
@@ -638,19 +639,15 @@ void gamepadUpdateFrame(unsigned int nowMs)
     }
     gHardwareButtonDown = hwDown;
 
-    bool guardActive = gUiTransitionGuardUntilMs != 0
-        && static_cast<int>(gUiTransitionGuardUntilMs - nowMs) > 0;
-    if (!guardActive) {
-        gUiTransitionGuardUntilMs = 0;
-        gUiGuardNeedsRelease.fill(false);
-    }
-
     for (int phys = 0; phys < kButtonCount; phys++) {
         bool downNow = physDown[phys] || gLatchedPress[phys];
         gLatchedPress[phys] = false;
         if (!downNow) {
             gSuppressedPhysUntilRelease[phys] = false;
-            gUiGuardNeedsRelease[phys] = false;
+        }
+        if (gSuppressedBounceUntilMs[phys] != 0
+            && static_cast<int>(gSuppressedBounceUntilMs[phys] - nowMs) <= 0) {
+            gSuppressedBounceUntilMs[phys] = 0;
         }
         GamepadButton physBtn = static_cast<GamepadButton>(phys);
         if (gListeningForRebind
@@ -692,10 +689,11 @@ void gamepadUpdateFrame(unsigned int nowMs)
                                  std::array<unsigned int, kButtonCount>& pressStartMs,
                                  std::array<unsigned int, kButtonCount>& heldMs,
                                  std::array<unsigned int, kButtonCount>& nextRepeatMs) {
-        bool isTransitionGuardedAction = guardActive
-            && (idx == btnIndex(GamepadButton::A) || idx == btnIndex(GamepadButton::B));
+        bool bounceBlocked = (phys >= 0 && phys < kButtonCount)
+            && gSuppressedBounceUntilMs[phys] != 0
+            && static_cast<int>(gSuppressedBounceUntilMs[phys] - nowMs) > 0;
         bool effectiveDown = (phys >= 0 && phys < kButtonCount)
-            ? (gRawPhysDown[phys] && !gSuppressedPhysUntilRelease[phys] && !isTransitionGuardedAction)
+            ? (gRawPhysDown[phys] && !gSuppressedPhysUntilRelease[phys] && !bounceBlocked)
             : false;
 
         curDown[idx] = effectiveDown;
@@ -742,10 +740,9 @@ void gamepadSuppressHeldButtons()
 {
     suppressCurrentlyHeldPhysicalButtons();
 
-    const int idxA = btnIndex(GamepadButton::A);
-    const int idxB = btnIndex(GamepadButton::B);
-    for (int idx : { idxA, idxB }) {
-        if (gSuppressedPhysUntilRelease[idx]
+    const unsigned int nowMs = SDL_GetTicks();
+    auto isInvolved = [&](int idx) -> bool {
+        return gSuppressedPhysUntilRelease[idx]
             || gRawPhysDown[idx]
             || gCurrentDown[idx]
             || gUiCurrentDown[idx]
@@ -753,10 +750,27 @@ void gamepadSuppressHeldButtons()
             || gUiJustPressed[idx]
             || gJustReleased[idx]
             || gUiJustReleased[idx]
-            || gLatchedPress[idx]) {
-            gSuppressedPhysUntilRelease[idx] = true;
-            gUiGuardNeedsRelease[idx] = true;
+            || gLatchedPress[idx];
+    };
+
+    const int idxA = btnIndex(GamepadButton::A);
+    const int idxB = btnIndex(GamepadButton::B);
+    const bool abInvolved = isInvolved(idxA) || isInvolved(idxB);
+
+    for (int phys = 0; phys < kButtonCount; phys++) {
+        if (isInvolved(phys)) {
+            if (gRawPhysDown[phys]) {
+                gSuppressedPhysUntilRelease[phys] = true;
+            }
+            gSuppressedBounceUntilMs[phys] = nowMs + kUiButtonBounceGuardMs;
         }
+    }
+
+    // Preserve RP4 Pro A/B cross-talk bounce guard ONLY when A or B actually triggered
+    // the UI transition, so LB/RB/touch tab switches never block a fresh first A press.
+    if (abInvolved) {
+        gSuppressedBounceUntilMs[idxA] = nowMs + kUiButtonBounceGuardMs;
+        gSuppressedBounceUntilMs[idxB] = nowMs + kUiButtonBounceGuardMs;
     }
 
     gLatchedPress.fill(false);
@@ -771,8 +785,6 @@ void gamepadSuppressHeldButtons()
     gUiJustPressed.fill(false);
     gUiJustReleased.fill(false);
     gUiRepeatPressed.fill(false);
-
-    gUiTransitionGuardUntilMs = SDL_GetTicks() + kUiTransitionGuardMs;
 }
 
 void gamepadNotifyTouchEvent()

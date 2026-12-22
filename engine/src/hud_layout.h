@@ -75,6 +75,8 @@ enum class HudElementId {
     PartyOrders,
     // Combat's tactical view (tactical_view.h).
     TacticalView,
+    // Combat HUD one-tap Auto-Combat pill toggle.
+    AutoCombat,
     // Top-left compact wasteland steel status capsule (LED HP/AC + status).
     StatusCapsule,
     // Touch-mode side triggers for LB System Radial & RB Tactical Radial.

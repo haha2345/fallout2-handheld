@@ -137,6 +137,7 @@ namespace {
         { {}, MuiIcon::Count, kNoText }, // Indicators
         { {}, MuiIcon::PartyOrders, { 160, "Party orders" } }, // PartyOrders (HUD state only)
         { { GameCommandType::Hud, kEventTacticalView }, MuiIcon::TacticalView, { 373, "Tactical view" } }, // TacticalView
+        { {}, MuiIcon::Target, { 1753, "Auto-Combat (tap to toggle, B to stop)" } }, // AutoCombat
         { {}, MuiIcon::Count, kNoText }, // StatusCapsule
         { { GameCommandType::Hud, kEventOpenSystemRadial }, MuiIcon::Menu, { 1305, "System Wheel" } }, // RadialSystem
         { { GameCommandType::Hud, kEventOpenTacticalRadial }, MuiIcon::Target, { 1306, "Tactics Wheel" } }, // RadialTactical
@@ -415,6 +416,8 @@ namespace {
             return gCombatButtonsEnabled ? ButtonLook::Normal : ButtonLook::Disabled;
         case HudElementId::TacticalView:
             return tacticalViewIsOn() ? ButtonLook::Active : ButtonLook::Normal;
+        case HudElementId::AutoCombat:
+            return settings.handheld.combat_auto ? ButtonLook::Active : ButtonLook::Normal;
         default:
             return ButtonLook::Normal;
         }
@@ -679,6 +682,33 @@ namespace {
         bool pressed = false;
         bool longPressed = false;
         bool tapped = ui.touchable(widget, rect, &pressed, &longPressed);
+
+        // Allow stopping Auto-Combat immediately on tap or long-press, even mid-animation when !gEnabled.
+        if (id == HudElementId::AutoCombat && settings.handheld.combat_auto && (tapped || longPressed)) {
+            gEndTurnConfirm.reset();
+            gEndTurnConfirmButton = HudElementId::Count;
+            gTooltipWidget.clear();
+            gTooltipVisible = false;
+            muiSkinPlayButtonSound(false);
+            settings.handheld.combat_auto = false;
+            muiNotify(text(HudText { 1751, "Auto" }), MuiNoticeKind::Log);
+            return;
+        }
+
+        // Long-pressing the top-right Map button quickly restores/hides the HUD minimap.
+        if (id == HudElementId::Map && longPressed && gEnabled && look != ButtonLook::Disabled) {
+            gTooltipWidget.clear();
+            gTooltipVisible = false;
+            _gsound_med_butt_press(-1, 0);
+            settings.handheld.hud_minimap = !settings.handheld.hud_minimap;
+            settingsSave();
+            muiNotify(text(settings.handheld.hud_minimap
+                    ? HudText { 1760, "Minimap enabled" }
+                    : HudText { 1759, "Minimap hidden (long-press Map button or use Control Center to restore)" }),
+                MuiNoticeKind::Log);
+            return;
+        }
+
         updateTooltip(ui, widget, rect, pressed, longPressed, muiDecodeGameText(text(info.name)));
 
         std::u32string inventoryCost;
@@ -692,7 +722,18 @@ namespace {
         bool confirmArmed = isConfirmableEndTurn && settings.handheld.end_turn_confirm && !gamepadIsActive() && gEndTurnConfirmButton == id && gEndTurnConfirm.isArmed(ui.now);
 
         const MuiThemePalette& pal = muiSkinPalette();
-        if (id == HudElementId::EndTurn || id == HudElementId::EndCombat) {
+        if (id == HudElementId::AutoCombat) {
+            bool autoOn = settings.handheld.combat_auto;
+            std::u32string label = muiDecodeGameText(text(autoOn ? HudText { 1752, "Auto ON" } : HudText { 1751, "Auto" }));
+            MuiButtonStyle style = autoOn ? MuiButtonStyle::AccentBorder : MuiButtonStyle::Normal;
+            float sz = muiFitTextSize(label, rect.w - ui.dp(10.0f), ui.dp(11.5f), ui.dp(9.5f));
+            muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, label, sz, style, pressed, focused);
+            if (autoOn) {
+                float pulse = 0.55f + 0.45f * std::sin(static_cast<float>(ui.now) * 0.012f);
+                muiStrokeRoundRect(rect.inset(-ui.dp(1.2f)), ui.dp(5.0f), ui.dp(1.8f), pal.phosphorBright.withAlpha(static_cast<Uint8>(130 + 125 * pulse)));
+                muiFillCircle(rect.right() - ui.dp(6.0f), rect.y + ui.dp(6.0f), ui.dp(2.6f), pal.phosphorBright);
+            }
+        } else if (id == HudElementId::EndTurn || id == HudElementId::EndCombat) {
             std::u32string label = muiDecodeGameText(text(id == HudElementId::EndTurn ? HudText { 1364, "End Turn" } : HudText { 1365, "End Combat" }));
             bool activePress = pressed && look != ButtonLook::Disabled;
             muiSkinDrawRedButton(rect, ui.pixelsPerDp, label, ui.dp(11.5f), activePress || confirmArmed, true, focused || confirmArmed);
@@ -741,6 +782,15 @@ namespace {
         }
 
         if (!tapped || !gEnabled || look == ButtonLook::Disabled) {
+            return;
+        }
+
+        if (id == HudElementId::AutoCombat) {
+            gEndTurnConfirm.reset();
+            gEndTurnConfirmButton = HudElementId::Count;
+            muiSkinPlayButtonSound(false);
+            settings.handheld.combat_auto = !settings.handheld.combat_auto;
+            muiNotify(text(settings.handheld.combat_auto ? HudText { 1752, "Auto ON" } : HudText { 1751, "Auto" }), MuiNoticeKind::Log);
             return;
         }
 
@@ -2176,57 +2226,80 @@ namespace {
                 if (!gCombatButtonsVisible) {
                     continue;
                 }
-                if (safeHeightDp < 380.0f) {
-                    float leftBound = (showTouchChrome && toolsGroup.w > 0.0f) ? (toolsGroup.right() + ui.dp(6.0f)) : (safe.x + ui.dp(6.0f));
-                    float anchorRight = weaponGroup.x - ui.dp(6.0f);
-                    float bottomAnchor = showTouchChrome ? (logButton.y - ui.dp(6.0f)) : weaponPanelRect.bottom();
+                float leftBound = (showTouchChrome && toolsGroup.w > 0.0f) ? (toolsGroup.right() + ui.dp(6.0f)) : (safe.x + ui.dp(6.0f));
+                float rightEdge = (safeHeightDp < 380.0f) ? (weaponGroup.x - ui.dp(6.0f)) : weaponPanelRect.right();
+                bool needsCompactWrap = (safeHeightDp < 380.0f) || (rightEdge - groupRect.w < leftBound);
+                if (!needsCompactWrap) {
+                    // Float combat buttons cleanly right above the Weapon Console
+                    // (or above the Modes strip if shown in touch mode).
+                    float anchorTop = (!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y;
+                    groupRect.x = weaponPanelRect.right() - groupRect.w;
+                    groupRect.y = anchorTop - ui.dp(5.0f) - groupRect.h;
+                } else {
+                    float anchorRight = (safeHeightDp < 380.0f) ? (weaponGroup.x - ui.dp(6.0f)) : weaponPanelRect.right();
+                    float bottomAnchor = (safeHeightDp < 380.0f)
+                        ? (showTouchChrome ? (logButton.y - ui.dp(6.0f)) : weaponPanelRect.bottom())
+                        : (((!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y) - ui.dp(5.0f));
                     if (anchorRight - leftBound >= groupRect.w) {
                         groupRect.x = anchorRight - groupRect.w;
                         groupRect.y = bottomAnchor - groupRect.h;
                     } else {
-                        // Compact 2-row Combat dock to the left of Weapon, keeping >= 36dp button targets.
+                        // Compact multi-row Combat dock preserving >= 36dp targets with 0px overlap.
                         int padPx = static_cast<int>(std::lround(ui.dp(4.0f)));
                         int gapPx = static_cast<int>(std::lround(ui.dp(4.0f)));
                         int btnH = static_cast<int>(std::lround(ui.dp(36.0f)));
-                        int textBtnW = static_cast<int>(std::lround(ui.dp(88.0f)));
+                        int autoBtnW = static_cast<int>(std::lround(ui.dp(68.0f)));
+                        int textBtnW = static_cast<int>(std::lround(ui.dp(86.0f)));
                         bool hasTactical = false;
+                        bool hasAuto = false;
                         bool hasEndTurn = false;
                         bool hasEndCombat = false;
                         for (const HudPlacedElement& el : group.elements) {
                             if (el.id == HudElementId::TacticalView) hasTactical = true;
+                            if (el.id == HudElementId::AutoCombat) hasAuto = true;
                             if (el.id == HudElementId::EndTurn) hasEndTurn = true;
                             if (el.id == HudElementId::EndCombat) hasEndCombat = true;
                         }
-                        int row1W = (hasTactical ? btnH : 0) + ((hasTactical && hasEndTurn) ? gapPx : 0) + (hasEndTurn ? textBtnW : 0);
-                        int row2W = hasEndCombat ? textBtnW : 0;
-                        int maxRowW = std::max({ row1W, row2W, btnH });
-                        int rows = ((hasTactical || hasEndTurn) && hasEndCombat) ? 2 : 1;
+                        int row1W = (hasTactical ? btnH : 0) + ((hasTactical && hasAuto) ? gapPx : 0) + (hasAuto ? autoBtnW : 0);
+                        int availW = static_cast<int>(std::floor(std::max(0.0f, anchorRight - leftBound)));
+                        bool endButtonsSideBySide = hasEndTurn && hasEndCombat && (textBtnW * 2 + gapPx + padPx * 2 <= availW);
+                        int row2W = endButtonsSideBySide
+                            ? (textBtnW * 2 + gapPx)
+                            : ((hasEndTurn || hasEndCombat) ? textBtnW : 0);
+                        int row3W = (!endButtonsSideBySide && hasEndTurn && hasEndCombat) ? textBtnW : 0;
+                        int maxRowW = std::max({ row1W, row2W, row3W, btnH });
+                        int numRows = (row1W > 0 ? 1 : 0) + (row2W > 0 ? 1 : 0) + (row3W > 0 ? 1 : 0);
+                        if (numRows < 1) numRows = 1;
                         int panelW = padPx * 2 + maxRowW;
-                        int panelH = padPx * 2 + rows * btnH + (rows > 1 ? gapPx : 0);
+                        int panelH = padPx * 2 + numRows * btnH + (numRows - 1) * gapPx;
+
+                        int curY = padPx;
+                        int row1Y = row1W > 0 ? curY : -1;
+                        if (row1W > 0) curY += btnH + gapPx;
+                        int row2Y = row2W > 0 ? curY : -1;
+                        if (row2W > 0) curY += btnH + gapPx;
+                        int row3Y = row3W > 0 ? curY : -1;
 
                         for (HudPlacedElement& el : group.elements) {
                             if (el.id == HudElementId::TacticalView) {
                                 int rx = padPx + maxRowW - row1W;
-                                el.rect = { rx, padPx, btnH, btnH };
+                                el.rect = { rx, row1Y, btnH, btnH };
+                            } else if (el.id == HudElementId::AutoCombat) {
+                                el.rect = { padPx + maxRowW - autoBtnW, row1Y, autoBtnW, btnH };
                             } else if (el.id == HudElementId::EndTurn) {
-                                el.rect = { padPx + maxRowW - textBtnW, padPx, textBtnW, btnH };
+                                int rx = endButtonsSideBySide ? (padPx + maxRowW - row2W) : (padPx + maxRowW - textBtnW);
+                                el.rect = { rx, row2Y, textBtnW, btnH };
                             } else if (el.id == HudElementId::EndCombat) {
-                                int ry = (hasTactical || hasEndTurn) ? (padPx + btnH + gapPx) : padPx;
+                                int ry = (!endButtonsSideBySide && hasEndTurn) ? row3Y : row2Y;
                                 el.rect = { padPx + maxRowW - textBtnW, ry, textBtnW, btnH };
                             }
                         }
                         group.panel = { 0, 0, panelW, panelH };
                         groupRect.w = static_cast<float>(panelW);
                         groupRect.h = static_cast<float>(panelH);
-                        groupRect.x = std::max(leftBound, anchorRight - groupRect.w);
+                        groupRect.x = std::max(safe.x + ui.dp(4.0f), anchorRight - groupRect.w);
                         groupRect.y = bottomAnchor - groupRect.h;
                     }
-                } else {
-                    // Float combat buttons cleanly right above the Weapon Console
-                    // (or above the Modes strip if shown in touch mode).
-                    float anchorTop = (!gamepadActive && weaponPanelRect.y > weaponGroup.y) ? weaponGroup.y : weaponPanelRect.y;
-                    groupRect.x = weaponPanelRect.right() - groupRect.w;
-                    groupRect.y = anchorTop - ui.dp(5.0f) - groupRect.h;
                 }
                 combatRect = groupRect;
             }

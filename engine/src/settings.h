@@ -438,6 +438,7 @@ struct HandheldSettings {
     bool touch_walk_confirm = false;
     bool end_turn_confirm = true;
     int right_stick_sensitivity = 100;
+    int camera_follow_mode = 1; // 0 = Off, 1 = Smooth Deadzone (default), 2 = Center Lock
     int touch_hud_opacity = 90;
     // Modern CRPG handheld & mobile enhancements (all user-configurable):
     bool active_search_pulse = true;

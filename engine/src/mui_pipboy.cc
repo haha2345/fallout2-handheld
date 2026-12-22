@@ -604,6 +604,7 @@ namespace {
                 section = static_cast<Section>(index);
                 detailKey.clear();
                 finishMovie();
+                muiFocusInvalidateScopeFocus(true);
             }
         }
     }
@@ -650,6 +651,7 @@ namespace {
                 detailKey.clear();
                 // The movie belongs to the videos section.
                 finishMovie();
+                muiFocusInvalidateScopeFocus(true);
             }
         }
     }
