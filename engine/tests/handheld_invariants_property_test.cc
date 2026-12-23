@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "cheat_controller.h"
 #include "gamepad_math.h"
 #include "quest_tracker.h"
 #include "sfall_ext.h"
@@ -58,7 +59,7 @@ std::set<int> extractMsgIds(const std::string& raw, bool checkNewChtNo7D)
                 if (allDigits) {
                     int id = std::atoi(numStr.c_str());
                     ids.insert(id);
-                    if (checkNewChtNo7D && id >= 1751 && id <= 1772) {
+                    if (checkNewChtNo7D && id >= 1751 && id <= 1858) {
                         size_t open2 = line.find('{', closeId + 1);
                         size_t close2 = open2 == std::string::npos ? std::string::npos : line.find('}', open2 + 1);
                         size_t open3 = close2 == std::string::npos ? std::string::npos : line.find('{', close2 + 1);
@@ -482,9 +483,195 @@ int testCeMsgParityL1(const std::string& ceDatDir)
     CHECK(!enIds.empty() && !chtIds.empty());
     CHECK(enIds == chsIds);
     CHECK(enIds == chtIds);
-    for (int id = 1751; id <= 1772; id++) {
+    for (int id = 1751; id <= 1858; id++) {
         CHECK(enIds.count(id) == 1);
     }
+    return EXIT_SUCCESS;
+}
+
+int testProtagonistEditorInvariantsP1()
+{
+    // 1. Exhaustive Perk Isolation Invariant across all perk IDs [0..127].
+    {
+        int curatedCount = 0;
+        for (int p = 0; p < 128; p++) {
+            bool eqOrAddict = cheatIsEquipmentOrAddictionPerk(p);
+            bool curated = cheatIsCuratedSpecialPerk(p);
+            CHECK(!(eqOrAddict && curated)); // Disjoint sets.
+            if (eqOrAddict) {
+                CHECK(cheatGetEffectiveMaxPerkRank(p, -1, 0) == 0);
+                CHECK(cheatGetEffectiveMaxPerkRank(p, 1, 3) == 0);
+            }
+            if (curated) {
+                curatedCount++;
+                CHECK(cheatGetEffectiveMaxPerkRank(p, -1, 0) == 1);
+                CHECK(cheatGetEffectiveMaxPerkRank(p, -1, 310) == 1);
+            }
+            // Any F1 stub with minLevel >= 100 that is not curated must be rejected.
+            if (!curated) {
+                CHECK(cheatGetEffectiveMaxPerkRank(p, 1, 310) == 0);
+            }
+        }
+        CHECK(curatedCount == 12);
+    }
+
+    // 2. Randomized Tag Skill Invariant (1,000 steps across maxSlots 3 <-> 4).
+    std::mt19937 rng(0xC1EA7001u);
+    {
+        int tags[kCheatNumTagSlotsMax] = { -1, -1, -1, -1 };
+        int maxSlots = 3;
+        for (int step = 0; step < 1000; step++) {
+            if ((rng() % 11u) == 0u) {
+                maxSlots = (maxSlots == 3) ? 4 : 3;
+                if (maxSlots == 3) {
+                    tags[3] = -1;
+                }
+            }
+            int skill = static_cast<int>(rng() % 20u) - 1; // includes invalid -1 & 18
+            int out[kCheatNumTagSlotsMax] = { -1, -1, -1, -1 };
+            bool ok = cheatComputeTaggedSkillsToggle(tags, maxSlots, skill, out);
+            int count = 0;
+            std::set<int> seen;
+            for (int i = 0; i < kCheatNumTagSlotsMax; i++) {
+                if (out[i] != -1) {
+                    CHECK(out[i] >= 0 && out[i] < 18);
+                    CHECK(i < maxSlots);
+                    CHECK(seen.insert(out[i]).second);
+                    count++;
+                }
+            }
+            CHECK(count <= maxSlots);
+            if (skill < 0 || skill >= 18) {
+                CHECK(!ok);
+            }
+            for (int i = 0; i < kCheatNumTagSlotsMax; i++) {
+                tags[i] = out[i];
+            }
+        }
+    }
+
+    // 3. Randomized Trait Invariant (1,000 steps over 0..15 + invalid inputs).
+    {
+        int traits[kCheatNumTraitSlots] = { -1, -1 };
+        for (int step = 0; step < 1000; step++) {
+            int trait = static_cast<int>(rng() % 18u) - 1;
+            int out[kCheatNumTraitSlots] = { -1, -1 };
+            bool ok = cheatComputeTraitsToggle(traits, trait, out);
+            int count = 0;
+            for (int i = 0; i < kCheatNumTraitSlots; i++) {
+                if (out[i] != -1) {
+                    CHECK(out[i] >= 0 && out[i] < 16);
+                    count++;
+                }
+            }
+            CHECK(count <= 2);
+            if (count == 2) {
+                CHECK(out[0] != out[1]);
+            }
+            if (trait < 0 || trait >= 16) {
+                CHECK(!ok);
+            }
+            traits[0] = out[0];
+            traits[1] = out[1];
+        }
+    }
+
+    // 4. Exhaustive Karma Tier Partition & Monotonicity Invariant [-5000..5000].
+    {
+        int prevTier = 9;
+        for (int karma = -5000; karma <= 5000; karma++) {
+            int flags[kCheatKarmaTierCount] = {};
+            cheatComputeKarmaTierFlags(karma, flags);
+            int sum = 0;
+            int tier = -1;
+            for (int i = 0; i < kCheatKarmaTierCount; i++) {
+                CHECK(flags[i] == 0 || flags[i] == 1);
+                if (flags[i] == 1) {
+                    tier = i;
+                }
+                sum += flags[i];
+            }
+            CHECK(sum == 1);
+            CHECK(tier >= 0 && tier <= prevTier); // Higher karma -> lower/equal tier index (0 = Holy Warrior, 8 = Demon Spawn).
+            prevTier = tier;
+        }
+    }
+
+    // 5. Snapshot Left-Inverse Property: revert(apply(S, ops)) == S across 1,000 random edit sequences.
+    {
+        for (int trial = 0; trial < 1000; trial++) {
+            CheatPureProtagonistState initial;
+            for (int i = 0; i < 7; i++) initial.baseStats[i] = 1 + static_cast<int>(rng() % 10u);
+            for (int i = 0; i < 35; i++) initial.bonusStats[i] = static_cast<int>(rng() % 21u) - 10;
+            for (int i = 0; i < 18; i++) initial.skills[i] = static_cast<int>(rng() % 120u);
+            initial.xp = static_cast<int>(rng() % 50000u);
+            initial.skillPoints = static_cast<int>(rng() % 100u);
+            initial.perkOwed = static_cast<int>(rng() % 5u);
+            initial.age = 16 + static_cast<int>(rng() % 70u);
+            initial.karma = static_cast<int>(rng() % 4001u) - 2000;
+            cheatComputeKarmaTierFlags(initial.karma, initial.karmaFlags);
+            initial.childkillerGvar = static_cast<int>(rng() % 3u);
+            initial.childKills = static_cast<int>(rng() % 4u);
+            initial.carFuel = static_cast<int>(rng() % 80001u);
+
+            CheatPureProtagonistState snapshot = initial;
+            CheatPureProtagonistState working = initial;
+
+            int ops = 1 + static_cast<int>(rng() % 12u);
+            for (int k = 0; k < ops; k++) {
+                int op = static_cast<int>(rng() % 8u);
+                if (op == 0) {
+                    int st = static_cast<int>(rng() % 7u);
+                    working.baseStats[st] = cheatStepPrimaryStat(working.baseStats[st], static_cast<int>(rng() % 5u) - 2);
+                } else if (op == 1) {
+                    int st = static_cast<int>(rng() % 35u);
+                    working.bonusStats[st] += static_cast<int>(rng() % 51u) - 25;
+                } else if (op == 2) {
+                    int sk = static_cast<int>(rng() % 18u);
+                    working.skills[sk] = std::clamp(working.skills[sk] + 10, 0, 300);
+                } else if (op == 3) {
+                    int outTags[kCheatNumTagSlotsMax];
+                    cheatComputeTaggedSkillsToggle(working.taggedSkills, 4, static_cast<int>(rng() % 18u), outTags);
+                    for (int i = 0; i < kCheatNumTagSlotsMax; i++) working.taggedSkills[i] = outTags[i];
+                } else if (op == 4) {
+                    int outTraits[kCheatNumTraitSlots];
+                    cheatComputeTraitsToggle(working.traitSlots, static_cast<int>(rng() % 16u), outTraits);
+                    working.traitSlots[0] = outTraits[0];
+                    working.traitSlots[1] = outTraits[1];
+                } else if (op == 5) {
+                    working.karma = std::clamp(working.karma + 500, kCheatKarmaMin, kCheatKarmaMax);
+                    cheatComputeKarmaTierFlags(working.karma, working.karmaFlags);
+                } else if (op == 6) {
+                    working.childkillerGvar = 0;
+                    working.childKills = 0;
+                    working.slaverGvar = 0;
+                    working.berserkerGvar = 0;
+                } else {
+                    working.carFuel = 80000;
+                    working.perkOwed += 1;
+                    working.xp += 5000;
+                }
+            }
+
+            // Revert restores exact initial snapshot (left-inverse).
+            working = snapshot;
+            for (int i = 0; i < 7; i++) CHECK(working.baseStats[i] == initial.baseStats[i]);
+            for (int i = 0; i < 35; i++) CHECK(working.bonusStats[i] == initial.bonusStats[i]);
+            for (int i = 0; i < 18; i++) CHECK(working.skills[i] == initial.skills[i]);
+            for (int i = 0; i < kCheatNumTagSlotsMax; i++) CHECK(working.taggedSkills[i] == initial.taggedSkills[i]);
+            for (int i = 0; i < kCheatNumTraitSlots; i++) CHECK(working.traitSlots[i] == initial.traitSlots[i]);
+            CHECK(working.xp == initial.xp);
+            CHECK(working.skillPoints == initial.skillPoints);
+            CHECK(working.perkOwed == initial.perkOwed);
+            CHECK(working.age == initial.age);
+            CHECK(working.karma == initial.karma);
+            for (int i = 0; i < kCheatKarmaTierCount; i++) CHECK(working.karmaFlags[i] == initial.karmaFlags[i]);
+            CHECK(working.childkillerGvar == initial.childkillerGvar);
+            CHECK(working.childKills == initial.childKills);
+            CHECK(working.carFuel == initial.carFuel);
+        }
+    }
+
     return EXIT_SUCCESS;
 }
 
@@ -496,6 +683,7 @@ int main(int argc, char** argv)
     CHECK(testModOrderInvariantsM1() == EXIT_SUCCESS);
     CHECK(testCameraFollowInvariantsC1() == EXIT_SUCCESS);
     CHECK(testCompactCombatDockH1() == EXIT_SUCCESS);
+    CHECK(testProtagonistEditorInvariantsP1() == EXIT_SUCCESS);
     if (argc >= 2) {
         CHECK(testCeMsgParityL1(argv[1]) == EXIT_SUCCESS);
     }

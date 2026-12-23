@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "action_log.h"
+#include "app_update.h"
 #include "art.h"
 #include "autorun.h"
 #include "autosave_ring.h"
@@ -538,6 +539,8 @@ static void mainLoop()
         }
 
         cheatControllerFlushPending();
+        cheatRestoreDudeAmmoIfEnabled();
+        appUpdateTickBackgroundNotice();
 
         devAutotestTick();
 

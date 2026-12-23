@@ -529,6 +529,9 @@ void initSettingsRegistry(bool isMapper)
     SETTING(cheat_infinite_ap);
     SETTING(cheat_god_mode);
     SETTING(cheat_always_hit);
+    SETTING(cheat_infinite_ammo);
+    SETTING(cheat_infinite_car_fuel);
+    SETTING(feedback_endpoint);
 #undef SECT
 
     if (isMapper) {

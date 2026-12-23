@@ -91,6 +91,7 @@
 #include "touch_controls.h"
 #include "touch_hud.h"
 #include "touch_log.h"
+#include "trait.h"
 #include "window_manager.h"
 #include "world_view.h"
 #include "worldmap.h"
@@ -3266,6 +3267,86 @@ static const DevAutotestStep kDevAutotestUpdateInGameSteps[] = {
     { DEV_AUTOTEST_ACTION_CHECK_UPDATE_INSTALLS, 0, 0, 0, 1, "ug09_no_installer" },
 };
 
+// Handheld OTA Project 2: download speed/route label, pause preserving
+// progress bar, resume, clear cache, and in-game non-blocking background OTA.
+static const DevAutotestStep kDevAutotestHandheldOtaResumeSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "ota00_title" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 4, 0, 0, 5, "ota01_downloading", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota01b_banner", "mainmenu.update" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 20, "ota02_dialog_downloading", "mainmenu.update" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota02b_progress", "update.progress" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota02c_pause_btn", "update.pause" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota02d_cancel_btn", "update.cancel" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "ota03_paused", "update.pause" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota03b_progress_kept", "update.progress" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota03c_resume_btn", "update.download" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota03d_clear_btn", "update.reset" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "ota04_resumed", "update.download" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota04b_pause_again", "update.pause" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 7, 3, 0, 10, "ota05_err_kept", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota05b_retry_btn", "update.download" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 5, 0, 0, 10, "ota06_ready", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "ota06b_install_btn", "update.install" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldOtaBgInGameSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "obg00_game" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 3, 0, 0, 5, "obg01_avail", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 25, "obg02_menu" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "obg03_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "obg04_about", "prefs.sections.5" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "obg04b_bg_row", "prefs.about.update.bg" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "obg04c_ingame_hint", "prefs.about.update.ingame" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "obg05_bg_downloading", "prefs.about.update.bg" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "obg05b_bg_bar", "prefs.about.update.bg.progress" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 4, 0, 0, 8, "obg06_bg_downloading_40", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "obg07_bg_paused", "prefs.about.update.bg" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "obg07b_bar_kept", "prefs.about.update.bg.progress" },
+    { DEV_AUTOTEST_ACTION_UPDATE_STATE, 5, 0, 0, 12, "obg08_bg_ready", "v1.3.3" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 0, 0, 0, 1, "obg08b_no_bg_btn_when_ready", "prefs.about.update.bg" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "obg08c_still_guarded", "prefs.about.update.ingame" },
+    { DEV_AUTOTEST_ACTION_CHECK_UPDATE_INSTALLS, 0, 0, 0, 1, "obg08d_no_install" },
+};
+
+// Handheld Project 3: Complete In-Game Error Inspector & One-Click Feedback
+// (woden3702@gmail.com) across Pause Menu, Control Center, and Main Menu.
+static const DevAutotestStep kDevAutotestHandheldFeedbackCenterSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "fb00_game" },
+    { DEV_AUTOTEST_ACTION_RAISE_REPORT, -1, 0, 0, 4, "fb01_inject_hex_err", "gl_k_goris_derobing.int" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 25, "fb02_pause_menu" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb02b_menu_feedback", "menu.feedback" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "fb03_open_from_pause", "menu.feedback" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb03b_tab0", "report.tab.0" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb03c_send_btn", "report.send" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb03d_share_btn", "report.share" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb03e_email_btn", "report.email" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb03f_copy_btn", "report.copy" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "fb04_tab1_full_log", "report.tab.1" },
+    { DEV_AUTOTEST_ACTION_CHECK_REPORT, 2, 0, 0, 1, "fb04b_hex_preserved", "0x8202" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "fb05_tab2_crash", "report.tab.2" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "fb06_cat_mod", "report.cat.2" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "fb07_note_open", "report.note" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb07b_note_done_btn", "report.note.done" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "fb07c_note_close", "report.note.done" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "fb08_send_direct", "report.send" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 20, "fb09_close_report" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 25, "fb10_open_control_center", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "fb10a_handheld_mode", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb10b_cc_feedback", "prefs.header.feedback" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 20, "fb11_open_from_cc", "prefs.header.feedback" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fb11b_cc_opened", "report.send" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "fb12_done" },
+};
+
+static const DevAutotestStep kDevAutotestHandheldFeedbackMainMenuSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "fbm00_title" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fbm01_btn_visible", "mainmenu.feedback" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 20, "fbm02_open_from_title", "mainmenu.feedback" },
+    { DEV_AUTOTEST_ACTION_CHECK_WIDGET, 1, 0, 0, 1, "fbm02b_send_visible", "report.send" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 15, "fbm03_send_ok", "report.send" },
+    { DEV_AUTOTEST_ACTION_BACK, 0, 0, 0, 15, "fbm04_closed" },
+};
+
 // Own SAVEGAME with a copy of the test save in slot 1: cancel once, then delete it.
 static const DevAutotestStep kDevAutotestMuiDeleteSaveSteps[] = {
     { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 30, "d00_start" },
@@ -5141,6 +5222,47 @@ static const DevAutotestStep kDevAutotestHandheldV132CombatHudSteps[] = {
     { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 26, 2, 0, 4, "v132c_05_verify_off_pass" },
 };
 
+static const DevAutotestStep kDevAutotestHandheldProtagonistEditorSteps[] = {
+    { DEV_AUTOTEST_ACTION_NONE, 0, 0, 0, 25, "pe_00_map" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 0, 0, 6, "pe_01_reset_and_prepare" },
+    { DEV_AUTOTEST_ACTION_COMMAND, static_cast<int>(GameCommandType::Menu), 0, 0, 12, "pe_02_open_menu_off" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_03_wait_settings_off", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 1, 0, 4, "pe_04_check_menu_hidden" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "pe_05_tap_settings", "menu.settings" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 180, 0, 0, 4, "pe_06_wait_mode_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "pe_07_tap_mode_handheld", "prefs.mode.handheld" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_08_wait_row1_toggle", "prefs.rows.1710" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "pe_09_enable_editor", "prefs.rows.1710" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_10_wait_header_pill", "prefs.header.cheats" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 2, 0, 4, "pe_11_capture_control_center" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 12, "pe_12_open_editor_from_header", "prefs.header.cheats" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_13_wait_tab0", "cheats.tab.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 3, 0, 4, "pe_14_tab0_status" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_15_tap_tab1", "cheats.tab.1" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_16_wait_tab1", "cheats.stats.max_special" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 4, 0, 4, "pe_17_tab1_stats" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_18_tap_tab2", "cheats.tab.2" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_19_wait_tab2", "cheats.skills.preset.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 5, 0, 4, "pe_20_tab2_skills" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_21_tap_tab3", "cheats.tab.3" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_22_wait_tab3", "cheats.perks.filter.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 6, 0, 4, "pe_23_tab3_perks" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_24_tap_tab4", "cheats.tab.4" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_25_wait_tab4", "cheats.rep.karma_p500" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 7, 0, 4, "pe_26_tab4_rep_supply" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_27_tap_tab5", "cheats.tab.5" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_28_wait_tab5", "cheats.rows.sustain.0" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 8, 0, 6, "pe_29_tab5_runtime_and_revert" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "pe_30_close_editor", "cheats.back" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "pe_31_close_prefs", "prefs.back" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_32_wait_menu_with_cheats", "menu.cheats" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 9, 0, 4, "pe_33_capture_pause_menu" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 10, "pe_34_open_from_pause_menu", "menu.cheats" },
+    { DEV_AUTOTEST_ACTION_WAIT_WIDGET, 120, 0, 0, 4, "pe_35_wait_tab0_from_pause", "cheats.tab.0" },
+    { DEV_AUTOTEST_ACTION_MUI_TAP, 0, 0, 0, 8, "pe_36_close_from_pause", "cheats.back" },
+    { DEV_AUTOTEST_ACTION_HANDHELD_VERIFY, 27, 10, 0, 4, "pe_37_finalize_pass" },
+};
+
 // simtester P0/stacking regression scenarios (Y700 tablet resolution).
 // Mode 17: NearbyListScreen open when script-initiated talk starts (user P0 softlock).
 static const DevAutotestStep kDevAutotestSimP0NearbyScriptTalkSteps[] = {
@@ -5603,6 +5725,11 @@ static const DevAutotestScenario kDevAutotestScenarios[] = {
     devAutotestScenario("handheld_v130_cfg_mig", kDevAutotestHandheldV130CfgMigSteps),
     devAutotestScenario("handheld_v132_e2e", kDevAutotestHandheldV132E2eSteps),
     devAutotestScenario("handheld_v132_combat_hud", kDevAutotestHandheldV132CombatHudSteps),
+    devAutotestScenario("handheld_protagonist_editor", kDevAutotestHandheldProtagonistEditorSteps),
+    devAutotestScenario("handheld_ota_resume", kDevAutotestHandheldOtaResumeSteps),
+    devAutotestScenario("handheld_ota_bg_ingame", kDevAutotestHandheldOtaBgInGameSteps),
+    devAutotestScenario("handheld_feedback_center", kDevAutotestHandheldFeedbackCenterSteps),
+    devAutotestScenario("handheld_feedback_mainmenu", kDevAutotestHandheldFeedbackMainMenuSteps),
     devAutotestScenario("sim_p0_nearby_script_talk", kDevAutotestSimP0NearbyScriptTalkSteps),
     devAutotestScenario("sim_p0_nearby_tap_talk", kDevAutotestSimP0NearbyTapTalkSteps),
     devAutotestScenario("sim_p0_nearby_during_talk", kDevAutotestSimP0NearbyDuringTalkSteps),
@@ -6902,6 +7029,18 @@ void devAutotestTick()
             break;
         }
         case DEV_AUTOTEST_ACTION_CHECK_REPORT: {
+            if (static_cast<int>(step->a) == 2) {
+                std::string tabText = errorReportTestTabText(1);
+                bool ok = step->widget == nullptr || tabText.find(step->widget) != std::string::npos;
+                if (ok && step->target != nullptr) {
+                    ok = tabText.find(step->target) != std::string::npos;
+                }
+                devAutotestLog("  report tab1: %s (checked \"%s\")\n", ok ? "PASS" : "FAIL", step->widget != nullptr ? step->widget : "");
+                if (!ok) {
+                    devAutotestLog("FAIL: %s missing expected text in full diagnostic tab 1\n", step->name);
+                }
+                break;
+            }
             std::string text = step->a == 0 ? errorReportTestShown() : errorReportTestText(ErrorReason::Manual);
             std::vector<std::string> problems;
             if (step->a == 0 && step->widget == nullptr) {
@@ -6964,7 +7103,17 @@ void devAutotestTick()
             break;
         }
         case DEV_AUTOTEST_ACTION_RAISE_REPORT:
-            errorReportTestRaise(static_cast<ErrorReason>(static_cast<int>(step->a)), step->widget);
+            if (static_cast<int>(step->a) == -1) {
+                auto inject = [](const char* scriptName, const char* fmt, ...) {
+                    va_list args;
+                    va_start(args, fmt);
+                    errorReportScriptError(scriptName, fmt, args);
+                    va_end(args);
+                };
+                inject(step->widget != nullptr ? step->widget : "gl_test.int", "Undefined opcode 0x8202 at pc=0x1a2b");
+            } else {
+                errorReportTestRaise(static_cast<ErrorReason>(static_cast<int>(step->a)), step->widget);
+            }
             break;
         case DEV_AUTOTEST_ACTION_UPDATE_STATE:
             appUpdateTestState(static_cast<AppUpdateState>(static_cast<int>(step->a)), step->widget, step->b != 0 ? static_cast<AppUpdateError>(static_cast<int>(step->b)) : AppUpdateError::Download);
@@ -12439,6 +12588,188 @@ void devAutotestTick()
                         exit(EXIT_FAILURE);
                     }
                     devAutotestLog("  handheld_v132_combat_hud PASS (%dx%d)\n", screenGetWidth(), screenGetHeight());
+                }
+            } else if (mode == 27) {
+                // handheld_protagonist_editor: Project 1 6-tab editor, entry points, revert, ammo & fuel hooks
+                static int sOrigStr = 0;
+                static int sOrigCarryBonus = 0;
+                static int sOrigXp = 0;
+                static int sOrigPerkOwed = 0;
+                static int sOrigKarma = 0;
+                static int sOrigChildKills = 0;
+                if (phase == 0) {
+                    if (gDude == nullptr || gGameGlobalVars == nullptr) {
+                        devAutotestLog("FAIL: pe gDude/gGameGlobalVars null\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    settings.handheld.handheld_theme = 2;
+                    settings.handheld.cheats_enabled = false;
+                    cheatResetAllSustainToggles();
+                    settingsSave();
+                    sOrigStr = critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH);
+                    sOrigCarryBonus = critterGetBonusStat(gDude, STAT_CARRY_WEIGHT);
+                    sOrigXp = pcGetStat(PC_STAT_EXPERIENCE);
+                    sOrigPerkOwed = characterEditorGetPerkOwed();
+                    sOrigKarma = gameGetGlobalVar(GVAR_PLAYER_REPUTATION);
+                    sOrigChildKills = killsGetByType(KILL_TYPE_CHILD);
+                    devAutotestLog("  pe setup OK (STR=%d carryBonus=%d XP=%d)\n", sOrigStr, sOrigCarryBonus, sOrigXp);
+                } else if (phase == 1) {
+                    MuiRect r;
+                    if (muiGetWidgetRect("menu.cheats", &r)) {
+                        devAutotestLog("FAIL: pe menu.cheats visible when cheats_enabled==false\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe menu.cheats hidden when disabled OK\n");
+                } else if (phase == 2) {
+                    devAutotestCaptureNextFrame("pe_01_control_center_header");
+                    MuiRect pillRect;
+                    if (!muiGetWidgetRect("prefs.header.cheats", &pillRect)) {
+                        devAutotestLog("FAIL: pe prefs.header.cheats missing after toggle ON\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe Control Center header pill OK\n");
+                } else if (phase == 3) {
+                    devAutotestCaptureNextFrame("pe_02_tab_status");
+                    // Test cure addiction, +XP, +SP, +PerkOwed, Car fuel safety
+                    gameSetGlobalVar(GVAR_ADDICT_JET, 1);
+                    cheatControllerExecuteCommand({ CheatCommandType::CureAllAddictions, 0, 0 });
+                    if (gameGetGlobalVar(GVAR_ADDICT_JET) != 0) {
+                        devAutotestLog("FAIL: pe CureAllAddictions did not clear GVAR_ADDICT_JET\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatControllerExecuteCommand({ CheatCommandType::AddExperience, 1000, 0 });
+                    cheatControllerExecuteCommand({ CheatCommandType::AddSkillPoints, 10, 0 });
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustPerkOwed, 1, 0 });
+                    if (characterEditorGetPerkOwed() != sOrigPerkOwed + 1
+                        || static_cast<int>(characterEditorGetOwedPerkLevels().size()) != characterEditorGetPerkOwed()) {
+                        devAutotestLog("FAIL: pe perkOwed invariant broken\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe tab0 Status OK\n");
+                } else if (phase == 4) {
+                    devAutotestCaptureNextFrame("pe_03_tab_stats");
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustDerivedBonus, STAT_CARRY_WEIGHT, 200 });
+                    if (critterGetBonusStat(gDude, STAT_CARRY_WEIGHT) != sOrigCarryBonus + 200) {
+                        devAutotestLog("FAIL: pe AdjustDerivedBonus carry weight failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // Add Strong Back (+50 carry bonus) and verify ResetDerivedBonuses preserves it
+                    int beforeSb = perkGetRank(gDude, PERK_STRONG_BACK);
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustPerkRank, PERK_STRONG_BACK, 1 });
+                    cheatControllerExecuteCommand({ CheatCommandType::ResetDerivedBonuses, 0, 0 });
+                    int expectedBonus = perkGetCritterBonusStatContribution(gDude, STAT_CARRY_WEIGHT) + itemGetDudeQueuedDrugStatDelta(STAT_CARRY_WEIGHT);
+                    if (critterGetBonusStat(gDude, STAT_CARRY_WEIGHT) != expectedBonus) {
+                        devAutotestLog("FAIL: pe ResetDerivedBonuses drifted carry bonus (%d vs %d)\n",
+                            critterGetBonusStat(gDude, STAT_CARRY_WEIGHT), expectedBonus);
+                        exit(EXIT_FAILURE);
+                    }
+                    if (beforeSb == 0) {
+                        cheatControllerExecuteCommand({ CheatCommandType::AdjustPerkRank, PERK_STRONG_BACK, -1 });
+                    }
+                    devAutotestLog("  pe tab1 Stats + perk baseline reset OK\n");
+                } else if (phase == 5) {
+                    devAutotestCaptureNextFrame("pe_04_tab_skills");
+                    int beforeSm = skillGetValue(gDude, SKILL_SMALL_GUNS);
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustSkillValue, SKILL_SMALL_GUNS, 10 });
+                    if (skillGetValue(gDude, SKILL_SMALL_GUNS) != std::min(300, beforeSm + 10)) {
+                        devAutotestLog("FAIL: pe AdjustSkillValue failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe tab2 Skills OK\n");
+                } else if (phase == 6) {
+                    devAutotestCaptureNextFrame("pe_05_tab_perks");
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustPerkRank, PERK_DERMAL_IMPACT_ARMOR, 1 });
+                    if (perkGetRank(gDude, PERK_DERMAL_IMPACT_ARMOR) != 1) {
+                        devAutotestLog("FAIL: pe curated special perk add failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    // Verify equipment perk cannot be mutated
+                    int eqBefore = perkGetRank(gDude, PERK_POWERED_ARMOR);
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustPerkRank, PERK_POWERED_ARMOR, 1 });
+                    if (perkGetRank(gDude, PERK_POWERED_ARMOR) != eqBefore) {
+                        devAutotestLog("FAIL: pe equipment perk mutated!\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe tab3 Perks OK\n");
+                } else if (phase == 7) {
+                    devAutotestCaptureNextFrame("pe_06_tab_rep_supply");
+                    cheatControllerExecuteCommand({ CheatCommandType::AdjustKarma, 1200, 0 });
+                    if (gameGetGlobalVar(GVAR_KARMA_HOLY_WARRIOR) != 1 || gameGetGlobalVar(GVAR_KARMA_WANDERER) != 0) {
+                        devAutotestLog("FAIL: pe Karma tier flags out of sync\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    gameSetGlobalVar(GVAR_CHILDKILLER_REPUTATION, 2);
+                    killsSetByType(KILL_TYPE_CHILD, 2);
+                    cheatControllerExecuteCommand({ CheatCommandType::ClearInfamy, static_cast<int>(CheatInfamyKind::Childkiller), 0 });
+                    if (gameGetGlobalVar(GVAR_CHILDKILLER_REPUTATION) != 0 || killsGetByType(KILL_TYPE_CHILD) != 0) {
+                        devAutotestLog("FAIL: pe ClearInfamy Childkiller failed\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe tab4 Rep/Supply OK\n");
+                } else if (phase == 8) {
+                    devAutotestCaptureNextFrame("pe_07_tab_runtime");
+                    // Test Infinite Car Fuel hook
+                    gameSetGlobalVar(GVAR_PLAYER_GOT_CAR, 1);
+                    wmCarSetGas(1000);
+                    cheatControllerExecuteCommand({ CheatCommandType::SetSustainToggle, static_cast<int>(CheatSustainToggle::InfiniteCarFuel), 1 });
+                    wmCarUseGas(500);
+                    if (wmCarGasAmount() != CAR_FUEL_MAX) {
+                        devAutotestLog("FAIL: pe InfiniteCarFuel failed (%d)\n", wmCarGasAmount());
+                        exit(EXIT_FAILURE);
+                    }
+                    // Test Infinite Ammo hook on a real magazine weapon (10mm pistol PID 8)
+                    Proto* wp = nullptr;
+                    Object* gun = nullptr;
+                    if (protoGetProto(ProtoId(8), &wp) == 0 && wp != nullptr && objectCreateWithProtoId(&gun, ProtoId(8)) == 0 && gun != nullptr) {
+                        _obj_disconnect(gun, nullptr);
+                        itemAdd(gDude, gun, 1);
+                        Object* prevLeft = critterGetItem1(gDude);
+                        if (prevLeft != nullptr) {
+                            prevLeft->flags &= ~OBJECT_IN_LEFT_HAND;
+                        }
+                        gun->flags |= OBJECT_IN_LEFT_HAND;
+                        ammoSetQuantity(gun, 0);
+                        cheatControllerExecuteCommand({ CheatCommandType::SetSustainToggle, static_cast<int>(CheatSustainToggle::InfiniteAmmo), 1 });
+                        cheatRestoreDudeAmmoIfEnabled();
+                        Object* hand = critterGetItem1(gDude);
+                        if (hand != gun || (ammoGetCapacity(hand) > 0 && ammoGetQuantity(hand) != ammoGetCapacity(hand))) {
+                            devAutotestLog("FAIL: pe InfiniteAmmo did not refill magazine (hand==gun:%d %d/%d)\n",
+                                hand == gun ? 1 : 0, hand != nullptr ? ammoGetQuantity(hand) : -1, hand != nullptr ? ammoGetCapacity(hand) : -1);
+                            exit(EXIT_FAILURE);
+                        }
+                        gun->flags &= ~OBJECT_IN_LEFT_HAND;
+                        if (prevLeft != nullptr) {
+                            prevLeft->flags |= OBJECT_IN_LEFT_HAND;
+                        }
+                    }
+                    // Test Session Revert restores exact initial values!
+                    if (!cheatControllerHasSessionChanges()) {
+                        devAutotestLog("FAIL: pe expected session changes before revert\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatControllerRevertSessionSnapshot();
+                    if (pcGetStat(PC_STAT_EXPERIENCE) != sOrigXp
+                        || characterEditorGetPerkOwed() != sOrigPerkOwed
+                        || gameGetGlobalVar(GVAR_PLAYER_REPUTATION) != sOrigKarma
+                        || killsGetByType(KILL_TYPE_CHILD) != sOrigChildKills
+                        || critterGetBaseStatWithTraitModifier(gDude, STAT_STRENGTH) != sOrigStr) {
+                        devAutotestLog("FAIL: pe RevertSessionSnapshot did not restore original state\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    cheatResetAllSustainToggles();
+                    devAutotestLog("  pe tab5 Runtime + RevertSessionSnapshot OK\n");
+                } else if (phase == 9) {
+                    devAutotestCaptureNextFrame("pe_08_pause_menu_entry");
+                    MuiRect r;
+                    if (!muiGetWidgetRect("menu.cheats", &r)) {
+                        devAutotestLog("FAIL: pe menu.cheats missing when cheats_enabled==true\n");
+                        exit(EXIT_FAILURE);
+                    }
+                    devAutotestLog("  pe pause menu entry visible OK\n");
+                } else if (phase == 10) {
+                    settings.handheld.cheats_enabled = false;
+                    settingsSave();
+                    devAutotestLog("  handheld_protagonist_editor PASS (%dx%d)\n", screenGetWidth(), screenGetHeight());
                 }
             }
             break;

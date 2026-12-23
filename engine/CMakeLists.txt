@@ -1014,6 +1014,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     ce_add_test(gamepad_math_test "src/gamepad_math.cc")
     ce_add_test(combat_tactics_logic_test "src/combat_tactics_logic.cc")
     ce_add_test(crash_archive_policy_test "src/crash_archive_policy.cc")
+    ce_add_test(diagnostic_sanitizer_test)
     ce_add_test(exploration_ux_policy_test "src/exploration_ux_policy.cc")
     ce_add_test(cheat_controller_test "src/cheat_controller.cc")
     target_compile_definitions(cheat_controller_test PRIVATE CHEAT_CONTROLLER_LOGIC_ONLY)
@@ -1077,9 +1078,10 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
         "src/quest_tracker.cc"
         "src/sfall_ext.cc"
         "src/gamepad_math.cc"
+        "src/cheat_controller.cc"
     )
     target_include_directories(handheld_invariants_property_test PRIVATE "src")
-    target_compile_definitions(handheld_invariants_property_test PRIVATE QUEST_TRACKER_LOGIC_ONLY SFALL_MOD_POLICY_ONLY)
+    target_compile_definitions(handheld_invariants_property_test PRIVATE QUEST_TRACKER_LOGIC_ONLY SFALL_MOD_POLICY_ONLY CHEAT_CONTROLLER_LOGIC_ONLY)
     add_test(NAME handheld_invariants_property_test
         COMMAND handheld_invariants_property_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
 
@@ -1095,6 +1097,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             gamepad_math_test
             combat_tactics_logic_test
             crash_archive_policy_test
+            diagnostic_sanitizer_test
             exploration_ux_policy_test
             cheat_controller_test
             sfall_global_vars_test

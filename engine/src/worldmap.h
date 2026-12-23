@@ -392,6 +392,7 @@ int wmGetPartyCurArea(City* areaIdxPtr);
 void wmTownMap();
 int wmCarUseGas(int amount);
 int wmCarFillGas(int amount);
+void wmCarSetGas(int fuel);
 int wmCarGasAmount();
 void wmSetCarInterfaceArt(InterfaceFrameId artIndex);
 bool wmCarIsOutOfGas();

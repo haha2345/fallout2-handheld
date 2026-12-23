@@ -19,6 +19,7 @@ enum class AppUpdateState {
     Error,
     Permission,
     NoAsset,
+    Paused,
 };
 
 enum class AppUpdateError {
@@ -30,6 +31,12 @@ enum class AppUpdateError {
     Install,
 };
 
+enum class AppUpdateRoute {
+    None = 0,
+    Direct = 1,
+    DomesticMirror = 2,
+};
+
 AppUpdateState appUpdateState();
 AppUpdateError appUpdateError();
 // What failed (the platform's words: the installer's status, which check of
@@ -38,18 +45,28 @@ std::string appUpdateErrorDetail();
 std::string appUpdateTag();
 std::string appUpdateNotes();
 void appUpdateProgress(long long* done, long long* total);
+long long appUpdateSpeedBytesPerSec();
+AppUpdateRoute appUpdateRoute();
 bool appUpdateReady();
 bool appUpdateHasRelease();
 void appUpdateCheck(bool manual);
 void appUpdateDownload();
+void appUpdatePause();
 void appUpdateInstall();
 void appUpdateCancel();
 void appUpdateDelete();
 // Only the update dialog opened from the main menu can launch an installer.
 // Closing it revokes that intent, even if a worker finishes later.
 void appUpdateSetActive(bool active);
+// Called cheaply from the in-game loop (internally throttled) to show a
+// non-blocking toast when a background OTA download completes.
+void appUpdateTickBackgroundNotice();
+// Pure transition helper (unit-testable): true when a transition from
+// [previous] to [current] while in-game should display the completion toast.
+bool appUpdateShouldNotifyReady(AppUpdateState previous, AppUpdateState current, bool inGame);
 
 void appUpdateTestState(AppUpdateState state, const char* tag, AppUpdateError error = AppUpdateError::Download);
+void appUpdateTestProgress(long long done, long long total, long long speedBytesPerSec, AppUpdateRoute route);
 int appUpdateTestInstalls();
 
 } // namespace fallout

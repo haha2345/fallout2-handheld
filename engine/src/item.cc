@@ -3563,6 +3563,144 @@ static bool dudeIsAddicted(const ProtoId& drugProtoId)
     return false;
 }
 
+namespace {
+
+    bool gHadDudeJetWithdrawalEvent = false;
+
+    int clearDudeWithdrawalEvent(Object* obj, void* data)
+    {
+        if (obj != gDude) {
+            return 0;
+        }
+        WithdrawalEvent* ev = static_cast<WithdrawalEvent*>(data);
+        if (ev != nullptr) {
+            if (ProtoId(ev->pid) == ItemProtoTypeId::Jet) {
+                gHadDudeJetWithdrawalEvent = true;
+            }
+            if (!ev->active) {
+                perkRemoveEffect(gDude, ev->perk);
+            }
+        }
+        return 1;
+    }
+
+} // namespace
+
+bool itemDudeHasAnyAddiction()
+{
+    if (gDude == nullptr) {
+        return false;
+    }
+    if (dudeIsAddicted(ProtoId::Empty())) {
+        return true;
+    }
+    if (queueFindFirstEvent(gDude, EVENT_TYPE_WITHDRAWAL) != nullptr) {
+        return true;
+    }
+    static constexpr Perk kAddictionPerks[] = {
+        PERK_NUKA_COLA_ADDICTION,
+        PERK_BUFFOUT_ADDICTION,
+        PERK_MENTATS_ADDICTION,
+        PERK_PSYCHO_ADDICTION,
+        PERK_RADAWAY_ADDICTION,
+        PERK_JET_ADDICTION,
+        PERK_TRAGIC_ADDICTION,
+    };
+    for (Perk p : kAddictionPerks) {
+        if (perkGetRank(gDude, p) > 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool itemCureDudeAllAddictions()
+{
+    if (gDude == nullptr) {
+        return false;
+    }
+
+    gHadDudeJetWithdrawalEvent = false;
+    queueClearByEventType(EVENT_TYPE_WITHDRAWAL, clearDudeWithdrawalEvent);
+
+    if (!gHadDudeJetWithdrawalEvent && dudeIsAddicted(ItemProtoTypeId::Jet) && perkGetRank(gDude, PERK_JET_ADDICTION) == 0) {
+        perkRemoveEffect(gDude, PERK_JET_ADDICTION);
+    }
+
+    static constexpr Perk kAddictionPerks[] = {
+        PERK_NUKA_COLA_ADDICTION,
+        PERK_BUFFOUT_ADDICTION,
+        PERK_MENTATS_ADDICTION,
+        PERK_PSYCHO_ADDICTION,
+        PERK_RADAWAY_ADDICTION,
+        PERK_JET_ADDICTION,
+        PERK_TRAGIC_ADDICTION,
+    };
+    for (Perk p : kAddictionPerks) {
+        while (perkGetRank(gDude, p) > 0) {
+            perkRemove(gDude, p);
+        }
+    }
+
+    if (gGameGlobalVars != nullptr) {
+        static constexpr GameGlobalVar kAddictionGvars[] = {
+            GVAR_NUKA_COLA_ADDICT,
+            GVAR_BUFF_OUT_ADDICT,
+            GVAR_MENTATS_ADDICT,
+            GVAR_PSYCHO_ADDICT,
+            GVAR_RADAWAY_ADDICT,
+            GVAR_ALCOHOL_ADDICT,
+            GVAR_ADDICT_TRAGIC,
+            GVAR_ADDICT_JET,
+        };
+        for (GameGlobalVar gv : kAddictionGvars) {
+            if (static_cast<int>(gv) >= 0 && static_cast<int>(gv) < gGameGlobalVarsLength) {
+                gGameGlobalVars[gv] = 0;
+            }
+        }
+        for (int i = 0; i < ADDICTION_COUNT; i++) {
+            int gv = gDrugDescriptions[i].gvar;
+            if (gv >= 0 && gv < gGameGlobalVarsLength) {
+                gGameGlobalVars[gv] = 0;
+            }
+        }
+    }
+
+    dudeDisableState(DUDE_STATE_ADDICTED);
+    return true;
+}
+
+int itemGetDudeQueuedDrugStatDelta(Stat stat)
+{
+    if (gDude == nullptr || !statIsValid(stat)) {
+        return 0;
+    }
+
+    int pendingReversal = 0;
+    DrugEffectEvent* ev = static_cast<DrugEffectEvent*>(queueFindFirstEvent(gDude, EVENT_TYPE_DRUG));
+    while (ev != nullptr) {
+        int startIndex = (ev->stats[0] == -2) ? 1 : 0;
+        for (int i = startIndex; i < 3; i++) {
+            if (ev->stats[i] == stat) {
+                pendingReversal += ev->modifiers[i];
+            }
+        }
+        ev = static_cast<DrugEffectEvent*>(queueFindNextEvent(gDude, EVENT_TYPE_DRUG));
+    }
+
+    int activeDelta = -pendingReversal;
+
+    WithdrawalEvent* wev = static_cast<WithdrawalEvent*>(queueFindFirstEvent(gDude, EVENT_TYPE_WITHDRAWAL));
+    while (wev != nullptr) {
+        if (!wev->active && perkGetRank(gDude, wev->perk) == 0) {
+            activeDelta += perkGetStatBonusContribution(wev->perk, stat);
+        }
+        wev = static_cast<WithdrawalEvent*>(queueFindNextEvent(gDude, EVENT_TYPE_WITHDRAWAL));
+    }
+
+    return activeDelta;
+}
+
 // item_caps_total
 // 0x47A6A8
 int itemGetTotalCaps(Object* obj)

@@ -1,0 +1,19 @@
+name = "fallout2-handheld-feedback"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Optional sender override when using Resend Free Tier:
+# RESEND_FROM = "Fallout2 Feedback <onboarding@resend.dev>"
+# Optional sender override when using Cloudflare Email Routing send_email:
+# CF_EMAIL_FROM = "feedback@yourdomain.com"
+
+# Recommended zero-cost backend secrets (set via `wrangler secret put ...`, never commit):
+#   Option 1 (zero domain, zero 3rd-party account): wrangler secret put GAS_WEBHOOK_URL
+#   Option 2 (zero domain, Resend Free 3,000/mo):   wrangler secret put RESEND_API_KEY
+#   Optional abuse guard:                           wrangler secret put APP_SHARED_KEY
+
+# Option 3 (Cloudflare Email Routing native free binding, requires verified Gmail):
+# [[send_email]]
+# name = "SEND_EMAIL"
+# destination_address = "woden3702@gmail.com"

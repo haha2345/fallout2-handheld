@@ -9,6 +9,7 @@
 #include "app_update.h"
 #include "app_version.h"
 #include "art.h"
+#include "error_report.h"
 #include "fps_limiter.h"
 #include "game.h"
 #include "game_card.h"
@@ -66,6 +67,7 @@ namespace {
         // over the picture.
         unsigned int leaveTime = 0;
         bool pendingUpdate = false;
+        bool pendingFeedback = false;
 
     private:
         // The save Continue loads, -1 - none (or the button is off).
@@ -197,10 +199,33 @@ namespace {
         }
 
         if (update) {
-            std::u32string label = muiDecodeGameText(muiText(appUpdateReady() ? 406 : appUpdateState() == AppUpdateState::Downloading ? 409
-                                                                                                                                      : 405,
-                appUpdateReady() ? "Update ready" : appUpdateState() == AppUpdateState::Downloading ? "Downloading update…"
-                                                                                                    : "Update available"));
+            AppUpdateState upState = appUpdateState();
+            std::u32string label;
+            if (appUpdateReady()) {
+                label = muiDecodeGameText(muiText(406, "Update ready"));
+            } else if (upState == AppUpdateState::Downloading) {
+                long long done = 0;
+                long long total = 0;
+                appUpdateProgress(&done, &total);
+                if (total > 0) {
+                    int pct = std::clamp(static_cast<int>((done * 100LL) / total), 0, 100);
+                    char buf[96];
+                    snprintf(buf, sizeof(buf), muiText(1870, "Downloading in background (%d%%)"), pct);
+                    label = muiDecodeGameText(buf);
+                } else {
+                    label = muiDecodeGameText(muiText(409, "Downloading update…"));
+                }
+            } else if (upState == AppUpdateState::Paused) {
+                long long done = 0;
+                long long total = 0;
+                appUpdateProgress(&done, &total);
+                int pct = total > 0 ? std::clamp(static_cast<int>((done * 100LL) / total), 0, 100) : 0;
+                char buf[96];
+                snprintf(buf, sizeof(buf), muiText(1869, "Update paused (%d%%)"), pct);
+                label = muiDecodeGameText(buf);
+            } else {
+                label = muiDecodeGameText(muiText(405, "Update available"));
+            }
             if (ui.button("mainmenu.update", { column.x, y, column.w, buttonHeight }, label, MuiButtonStyle::AccentBorder)) pendingUpdate = true;
             y += buttonHeight + gap;
         }
@@ -238,6 +263,12 @@ namespace {
         float gap = ui.dp(8.0f);
         float margin = ui.dp(16.0f);
         float x = safe.right() - margin - size * 2.0f - gap;
+        float fbW = std::clamp(ui.dp(96.0f), ui.dp(78.0f), std::max(ui.dp(78.0f), safe.w * 0.22f));
+        MuiRect fbRect = { x - gap - fbW, safe.y + margin, fbW, size };
+        std::u32string fbLabel = muiDecodeGameText(muiText(1871, "Feedback"));
+        if (ui.button("mainmenu.feedback", fbRect, fbLabel, MuiButtonStyle::AccentBorder)) {
+            pendingFeedback = true;
+        }
         for (const Link& link : links) {
             MuiRect rect = { x, safe.y + margin, size, size };
             bool pressed;
@@ -250,7 +281,7 @@ namespace {
         // Whose pages they are: the port's author and version, not Fallout's.
         float right = safe.right() - margin;
         float captionW = size * 2.0f + gap + ui.dp(150.0f);
-        MuiRect caption = { right - captionW, safe.y + margin + size + ui.dp(4.0f), captionW, ui.dp(15.0f) };
+        MuiRect caption = { right - captionW, safe.y + margin + size + ui.dp(7.0f), captionW, ui.dp(15.0f) };
         muiDrawTextAligned(muiDecodeGameText(muiText(463, "Fallout 2 Handheld (haha2345)")), caption, ui.dp(11.0f), theme.textDim, MuiAlign::End, MuiAlign::Center);
         std::string verLine = std::string("v") + appVersion() + " (" + appBuild() + ")";
         MuiRect verRect = { right - captionW, caption.bottom() + ui.dp(1.0f), captionW, ui.dp(14.0f) };
@@ -379,6 +410,10 @@ MainMenuOption muiMainMenuTakeChoice()
     if (gMainMenuScreen->pendingUpdate) {
         gMainMenuScreen->pendingUpdate = false;
         muiUpdateShow();
+    }
+    if (gMainMenuScreen->pendingFeedback) {
+        gMainMenuScreen->pendingFeedback = false;
+        errorReportShowManual();
     }
 
     MainMenuOption choice = gMainMenuScreen->choice;

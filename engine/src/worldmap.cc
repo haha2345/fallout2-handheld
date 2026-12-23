@@ -17,6 +17,7 @@
 #include "art.h"
 #include "automap.h"
 #include "autosave_ring.h"
+#include "cheat_controller.h"
 #include "color.h"
 #include "combat.h"
 #include "combat_ai.h"
@@ -7177,6 +7178,11 @@ static int wmTownMapExit()
 // 0x4C4DA4 wmCarUseGas
 int wmCarUseGas(int amount)
 {
+    if (cheatInfiniteCarFuelActive()) {
+        wmGenData.carFuel = CAR_FUEL_MAX;
+        return 0;
+    }
+
     if (gameGetGlobalVar(GVAR_NEW_RENO_SUPER_CAR) != 0) {
         amount -= amount * 90 / 100;
     }
@@ -7213,6 +7219,11 @@ int wmCarFillGas(int amount)
     wmGenData.carFuel = CAR_FUEL_MAX;
 
     return remaining;
+}
+
+void wmCarSetGas(int fuel)
+{
+    wmGenData.carFuel = std::clamp(fuel, 0, CAR_FUEL_MAX);
 }
 
 // 0x4C4E74 wmCarGasAmount

@@ -3425,6 +3425,7 @@ static int _combat_input()
         }
 
         cheatRestoreDudeApIfEnabled();
+        cheatRestoreDudeAmmoIfEnabled();
 
         bool allowMoveUndoHold = (touchControlsIsEnabled() || touchHudIsEnabled() || gamepadIsActive())
             && combatTacticsCanUndoMove();
@@ -3468,6 +3469,7 @@ static int _combat_input()
 
         cheatControllerFlushPending();
         cheatRestoreDudeApIfEnabled();
+        cheatRestoreDudeAmmoIfEnabled();
 
         if (_combat_turn_running == 0 && _combat_end_due_to_load == 0 && _game_user_wants_to_quit == GAME_QUIT_REQUEST_NONE) {
             combatTacticsUpdateInCombat();
@@ -3990,6 +3992,7 @@ int _combat_attack(Object* attacker, Object* defender, HitMode hitMode, HitLocat
         interfaceRenderActionPoints(attacker->data.critter.combat.ap, _combat_free_move);
         critterSetWhoHitMe(attacker, defender);
         cheatRestoreDudeApIfEnabled();
+        cheatRestoreDudeAmmoIfEnabled();
     }
 
     // SFALL
@@ -4707,7 +4710,9 @@ static int attackComputeCriticalFailure(Attack* attack)
     }
 
     if ((attack->attackerFlags & DAM_LOSE_AMMO) != DAM_NONE) {
-        if (attackType == ATTACK_TYPE_RANGED) {
+        if (attack->attacker == gDude && cheatInfiniteAmmoActive()) {
+            attack->attackerFlags &= ~DAM_LOSE_AMMO;
+        } else if (attackType == ATTACK_TYPE_RANGED) {
             attack->ammoQuantity = ammoGetQuantity(attack->weapon);
         } else {
             attack->attackerFlags &= ~DAM_LOSE_AMMO;
@@ -5842,8 +5847,12 @@ void _combat_anim_finished()
         Object* weapon = critterGetWeaponForHitMode(_main_ctd.attacker, _main_ctd.hitMode);
         if (weapon != nullptr) {
             if (ammoGetCapacity(weapon) > 0) {
-                int ammoQuantity = ammoGetQuantity(weapon);
-                ammoSetQuantity(weapon, ammoQuantity - _main_ctd.ammoQuantity);
+                if (_main_ctd.attacker == gDude && cheatInfiniteAmmoActive()) {
+                    ammoSetQuantity(weapon, ammoGetCapacity(weapon));
+                } else {
+                    int ammoQuantity = ammoGetQuantity(weapon);
+                    ammoSetQuantity(weapon, ammoQuantity - _main_ctd.ammoQuantity);
+                }
 
                 if (_main_ctd.attacker == gDude) {
                     _intface_update_ammo_lights();
@@ -6197,6 +6206,10 @@ CombatBadShot _combat_check_bad_shot(Object* attacker, Object* defender, HitMode
     }
 
     AttackType attackType = weaponGetAttackTypeForHitMode(weapon, hitMode);
+
+    if (attacker == gDude && cheatInfiniteAmmoActive()) {
+        cheatRestoreDudeAmmoIfEnabled();
+    }
 
     if (ammoGetCapacity(weapon) > 0) {
         if (!weaponHasAmmoForAttack(weapon, hitMode)) {

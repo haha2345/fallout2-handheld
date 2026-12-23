@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "recipient": "woden3702@gmail.com",
+  "endpoints": [
+    "https://fallout2-handheld-feedback.pages.dev/v1/feedback",
+    "https://fallout2-handheld-feedback.bracelet-atelier.workers.dev/v1/feedback"
+  ]
+}

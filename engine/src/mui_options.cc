@@ -7,6 +7,7 @@
 #include <string>
 
 #include "dev_autotest.h"
+#include "error_report.h"
 #include "fps_limiter.h"
 #include "game.h"
 #include "input.h"
@@ -41,7 +42,9 @@ namespace {
             None,
             Save,
             Load,
+            Cheats,
             Settings,
+            Feedback,
             Exit,
         };
 
@@ -125,12 +128,17 @@ namespace {
             { "menu.continue", kTextContinue, "Continue", Action::None },
             { "menu.save", kTextSaveGame, "Save game", Action::Save },
             { "menu.load", kTextLoadGame, "Load game", Action::Load },
+            { "menu.cheats", 1773, "Protagonist Editor", Action::Cheats },
             { "menu.settings", kTextSettings, "Settings", Action::Settings },
+            { "menu.feedback", 1871, "Feedback", Action::Feedback },
             { "menu.exit", kTextExit, "Exit", Action::Exit },
         };
-        const Button* buttons[5];
+        const Button* buttons[7];
         int buttonCount = 0;
         for (const Button& button : allButtons) {
+            if (button.action == Action::Cheats && (!settings.handheld.cheats_enabled || gDude == nullptr)) {
+                continue;
+            }
             if (saveLoad || (button.action != Action::Save && button.action != Action::Load)) {
                 buttons[buttonCount++] = &button;
             }
@@ -138,7 +146,7 @@ namespace {
 
         float titleExtra = retro ? ui.dp(compactH ? 18.0f : 22.0f) : 0.0f;
         float availForButtons = safe.h - padding * 2.0f - titleExtra - headerHeight - headerGap - gap * (buttonCount - 1);
-        float buttonHeight = std::min(ui.dp(44.0f), std::max(ui.dp(36.0f), availForButtons / buttonCount));
+        float buttonHeight = std::min(ui.dp(44.0f), std::max(ui.dp(compactH ? 31.0f : 34.0f), availForButtons / buttonCount));
         float width = std::min(safe.w, ui.dp(320.0f));
         float height = padding * 2.0f + titleExtra + headerHeight + headerGap + buttonHeight * buttonCount + gap * (buttonCount - 1);
         MuiRect card = { safe.centerX() - width / 2.0f, safe.centerY() - height / 2.0f, width, height };
@@ -275,8 +283,14 @@ int muiGameMenuRun(bool saveLoad, const std::u32string* place)
                 screen.finished = true;
             }
             break;
+        case GameMenuScreen::Action::Cheats:
+            muiCheatsScreenRun();
+            break;
         case GameMenuScreen::Action::Settings:
             doPreferences(false);
+            break;
+        case GameMenuScreen::Action::Feedback:
+            errorReportShowManual();
             break;
         case GameMenuScreen::Action::Exit:
             showQuitConfirmationDialog();

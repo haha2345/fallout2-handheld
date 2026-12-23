@@ -1155,7 +1155,21 @@ namespace {
             rows.push_back(row);
         }
 
-        // Handheld Tab 1: Gamepad & Controls
+        // Handheld Tab 1: Gamepad & Controls (Protagonist Editor placed at Row 1 for 1-tap access)
+        {
+            Row row { Section::HandheldControls, RowKind::Toggle, 1710, "Enable Protagonist Editor", Origin::Port, 1711, "Off by default for purists; opens from Control Center or Pause Menu" };
+            row.get = [](const Values& values) { return values.cheatsEnabled ? 1.0f : 0.0f; };
+            row.set = [](Values& values, float value) { values.cheatsEnabled = value != 0.0f; };
+            rows.push_back(row);
+        }
+        {
+            Row row { Section::HandheldControls, RowKind::Action, 1712, "Protagonist Editor", Origin::Port };
+            row.actionButtonTextId = 1713;
+            row.actionButtonFallback = "Open Protagonist Editor";
+            row.filesAction = FilesAction::OpenCheats;
+            row.shown = [](const Values& values) { return values.cheatsEnabled; };
+            rows.push_back(row);
+        }
         toggle(Section::HandheldControls, 1444, "Swap A/B & X/Y (Switch Layout)", Origin::Port, &Values::abxySwap);
         {
             Row row { Section::HandheldControls, RowKind::Choice, 1445, "Button Prompt Icons", Origin::Port };
@@ -1214,20 +1228,6 @@ namespace {
             rows.push_back(row);
         }
 #endif
-        {
-            Row row { Section::HandheldControls, RowKind::Toggle, 1710, "Enable Built-in Cheats", Origin::Port, 1711, "Off by default for purists; opens inside Control Center only" };
-            row.get = [](const Values& values) { return values.cheatsEnabled ? 1.0f : 0.0f; };
-            row.set = [](Values& values, float value) { values.cheatsEnabled = value != 0.0f; };
-            rows.push_back(row);
-        }
-        {
-            Row row { Section::HandheldControls, RowKind::Action, 1712, "Built-in Cheats", Origin::Port };
-            row.actionButtonTextId = 1713;
-            row.actionButtonFallback = "Open Built-in Cheats";
-            row.filesAction = FilesAction::OpenCheats;
-            row.shown = [](const Values& values) { return values.cheatsEnabled; };
-            rows.push_back(row);
-        }
 
         // Handheld Tab 2: 5.5" Display & Font
         {
@@ -1429,6 +1429,7 @@ namespace {
         bool pendingReport = false;
         bool pendingShareLogs = false;
         bool pendingUpdate = false;
+        bool pendingBgUpdateAction = false;
         bool pendingDeleteUpdate = false;
         bool waitingUpdate = false;
 
@@ -1653,18 +1654,29 @@ namespace {
 
         bool compactNarrow = muiIsCompactContent(ui) && content.w < ui.dp(500.0f);
 
-        // Top-level Single-Level Control Center mode switcher.
+        // Keep cheats_enabled immediately effective so the header pill and pause menu shortcut react instantly.
+        if (edited.cheatsEnabled != settings.handheld.cheats_enabled) {
+            settings.handheld.cheats_enabled = edited.cheatsEnabled;
+            applied.cheatsEnabled = edited.cheatsEnabled;
+            settingsSave();
+        }
+
+        // Top-level Single-Level Control Center mode switcher (+ quick Editor & Feedback pills).
         float modeBarH = std::max(touchMin, ui.dp(tall ? 42.0f : 38.0f));
         MuiRect modeBar = { content.x, content.y, content.w, modeBarH };
-        float modeGap = ui.dp(8.0f);
-        float modeBtnW = (modeBar.w - modeGap) * 0.5f;
+        float modeGap = ui.dp(6.0f);
+        bool showHeaderCheats = edited.cheatsEnabled && inGame && gDude != nullptr;
+        float feedbackBtnW = std::clamp(modeBar.w * 0.16f, ui.dp(68.0f), ui.dp(106.0f));
+        float cheatsBtnW = showHeaderCheats ? std::clamp(modeBar.w * 0.15f, ui.dp(64.0f), ui.dp(100.0f)) : 0.0f;
+        float extraGaps = modeGap * (showHeaderCheats ? 3.0f : 2.0f);
+        float modeBtnW = (modeBar.w - feedbackBtnW - cheatsBtnW - extraGaps) * 0.5f;
         MuiRect handheldModeRect = { modeBar.x, modeBar.y, modeBtnW, modeBar.h };
         MuiRect vanillaModeRect = { handheldModeRect.right() + modeGap, modeBar.y, modeBtnW, modeBar.h };
 
         auto drawModeButton = [&](const char* id, const MuiRect& rect, std::u32string labelText, bool active) {
             bool pressed = false;
             bool tapped = ui.touchable(id, rect, &pressed);
-            float sz = std::max(cjkMin, muiFitTextSize(labelText, rect.w - ui.dp(12.0f), ui.dp(tall ? 14.0f : 12.0f), cjkMin));
+            float sz = std::max(cjkMin, muiFitTextSize(labelText, rect.w - ui.dp(10.0f), ui.dp(tall ? 14.0f : 12.0f), cjkMin));
             if (retroTheme) {
                 muiSkinDrawIndustrialButton(rect, ui.pixelsPerDp, labelText, sz, active ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, pressed, ui.isFocused(id));
                 if (active) {
@@ -1683,6 +1695,27 @@ namespace {
         }
         if (drawModeButton("prefs.mode.vanilla", vanillaModeRect, muiDecodeGameText(muiText(1656, "Vanilla Game & System")), !handheldMode) && handheldMode) {
             switchTopMode(false);
+        }
+        if (handheldMode && appUpdateHasRelease()) {
+            float dot = ui.dp(3.5f);
+            muiFillCircle(vanillaModeRect.right() - dot - ui.dp(5.0f), vanillaModeRect.y + dot + ui.dp(5.0f), dot, pal.warningAccent);
+            ui.mark("prefs.mode.vanilla.update_dot", { vanillaModeRect.right() - dot * 2.0f - ui.dp(5.0f), vanillaModeRect.y + ui.dp(5.0f), dot * 2.0f, dot * 2.0f });
+        }
+        float nextPillX = vanillaModeRect.right() + modeGap;
+        if (showHeaderCheats) {
+            MuiRect cheatsBtnRect = { nextPillX, modeBar.y, cheatsBtnW, modeBar.h };
+            std::u32string cheatsLabel = muiDecodeGameText(muiText(1774, "Editor"));
+            if (ui.button("prefs.header.cheats", cheatsBtnRect, cheatsLabel, MuiButtonStyle::Primary)) {
+                _gsound_red_butt_press(-1, 0);
+                pendingFiles = FilesAction::OpenCheats;
+            }
+            nextPillX = cheatsBtnRect.right() + modeGap;
+        }
+        MuiRect feedbackBtnRect = { nextPillX, modeBar.y, modeBar.right() - nextPillX, modeBar.h };
+        std::u32string feedbackLabel = muiDecodeGameText(muiText(1871, "Feedback"));
+        if (ui.button("prefs.header.feedback", feedbackBtnRect, feedbackLabel, MuiButtonStyle::AccentBorder)) {
+            _gsound_red_butt_press(-1, 0);
+            pendingReport = true;
         }
 
         float bodyY = modeBar.bottom() + gap;
@@ -1961,7 +1994,10 @@ namespace {
         float line = muiLineHeight(size);
         float rowHeight = ui.dp(tall ? 56.0f : 48.0f);
         bool updates = appUpdateState() != AppUpdateState::Unsupported;
-        bool deleting = updates && !inGame && appUpdateReady() && appUpdateState() != AppUpdateState::Checking && appUpdateState() != AppUpdateState::Installing;
+        AppUpdateState upState = updates ? appUpdateState() : AppUpdateState::Unsupported;
+        bool bgControls = updates && inGame && appUpdateHasRelease() && !appUpdateReady()
+            && upState != AppUpdateState::Checking && upState != AppUpdateState::Installing;
+        bool deleting = updates && !inGame && appUpdateReady() && upState != AppUpdateState::Checking && upState != AppUpdateState::Installing;
         auto notice = muiWrapText(label(kTextAboutNotice, "An unofficial mobile version of Fallout 2 Community Edition: CE's engine changed for touch screens. Not affiliated with or endorsed by Microsoft, Bethesda Softworks, ZeniMax or Interplay. Needs your own copy of Fallout 2."), rect.w - ui.dp(8.0f), size);
         auto logsNote = muiWrapText(label(1489, "Offline logs saved to") + U": Android/media/io.github.imbaner.fallout2ce/logs/", rect.w - ui.dp(8.0f), size);
         // A build that can't update itself says so where the controls are.
@@ -1974,8 +2010,9 @@ namespace {
         float headerHeight = ui.dp(tall ? 44.0f : 36.0f);
         float noticeHeight = notice.size() * line;
         float updateNote = updates && inGame && appUpdateHasRelease() ? line * 2.0f : 0.0f;
+        float bgBarExtra = bgControls && (upState == AppUpdateState::Downloading || upState == AppUpdateState::Paused) ? ui.dp(10.0f) : 0.0f;
         float height = titleHeight + line + gap + noticeHeight + gap + headerHeight * 3.0f
-            + (updates ? rowHeight * (deleting ? 3.0f : 2.0f) + line + updateNote : manual.size() * line) + gap
+            + (updates ? rowHeight * ((deleting || bgControls) ? 3.0f : 2.0f) + line + updateNote + bgBarExtra : manual.size() * line) + gap
             + rowHeight * 5.0f + logsNote.size() * line + gap;
         if (resetScroll) {
             ui.setScroll("prefs.about", 0.0f);
@@ -2044,13 +2081,64 @@ namespace {
             separator();
         } else {
             bool available = appUpdateHasRelease();
-            bool busy = appUpdateState() == AppUpdateState::Checking || appUpdateState() == AppUpdateState::Installing;
+            bool busy = upState == AppUpdateState::Checking || upState == AppUpdateState::Installing;
             std::u32string verb = !inGame && available ? (appUpdateReady() ? label(408, "Install") : label(407, "Update")) : label(411, "Check");
             if (actionRow("prefs.about.update", muiUpdateStatus(), verb, available && !inGame ? MuiButtonStyle::Primary : MuiButtonStyle::Normal, available) && !busy) pendingUpdate = true;
+            if (bgControls) {
+                long long done = 0;
+                long long total = 0;
+                appUpdateProgress(&done, &total);
+                char infoBuf[160];
+                std::u32string bgTitle;
+                std::u32string bgVerb;
+                if (upState == AppUpdateState::Downloading) {
+                    long long spd = appUpdateSpeedBytesPerSec();
+                    std::string routeStr = appUpdateRoute() == AppUpdateRoute::DomesticMirror ? muiText(1864, "Mirror CDN")
+                        : appUpdateRoute() == AppUpdateRoute::Direct                        ? muiText(1865, "GitHub Direct")
+                                                                                            : "";
+                    if (spd >= 1024LL * 1024LL) {
+                        snprintf(infoBuf, sizeof(infoBuf), "%.1f / %.1f MB · %.1f MB/s", done / (1024.0 * 1024.0), total / (1024.0 * 1024.0), spd / (1024.0 * 1024.0));
+                    } else {
+                        snprintf(infoBuf, sizeof(infoBuf), "%.1f / %.1f MB · %lld KB/s", done / (1024.0 * 1024.0), total / (1024.0 * 1024.0), std::max(spd, 0LL) / 1024LL);
+                    }
+                    bgTitle = muiDecodeUtf8(infoBuf);
+                    if (!routeStr.empty()) bgTitle += U" · " + muiDecodeGameText(routeStr.c_str());
+                    bgVerb = label(1859, "Pause");
+                } else if (upState == AppUpdateState::Paused) {
+                    snprintf(infoBuf, sizeof(infoBuf), "%.1f / %.1f MB", done / (1024.0 * 1024.0), total / (1024.0 * 1024.0));
+                    bgTitle = label(1861, "Paused - progress saved") + U" (" + muiDecodeUtf8(infoBuf) + U")";
+                    bgVerb = label(1860, "Resume");
+                } else if (upState == AppUpdateState::Error && appUpdateError() == AppUpdateError::Download && done > 0) {
+                    snprintf(infoBuf, sizeof(infoBuf), "%.1f / %.1f MB", done / (1024.0 * 1024.0), total / (1024.0 * 1024.0));
+                    bgTitle = label(1862, "Download interrupted. Partial progress kept.") + U" (" + muiDecodeUtf8(infoBuf) + U")";
+                    bgVerb = label(1860, "Resume");
+                } else {
+                    std::string tag = appUpdateTag();
+                    bgTitle = muiDecodeUtf8(tag.c_str()) + U" · " + label(1866, "Download in BG");
+                    bgVerb = label(1866, "Download in BG");
+                }
+                if (actionRow("prefs.about.update.bg", bgTitle, bgVerb, MuiButtonStyle::Primary)) {
+                    pendingBgUpdateAction = true;
+                }
+                if (upState == AppUpdateState::Downloading || upState == AppUpdateState::Paused) {
+                    MuiRect bar = { rect.x + ui.dp(4.0f), y + ui.dp(2.0f), rect.w - ui.dp(8.0f), ui.dp(4.0f) };
+                    y += ui.dp(10.0f);
+                    if (visible(bar)) {
+                        muiFillRoundRect(bar, ui.dp(2.0f), theme.button);
+                        float frac = total > 0 ? std::clamp(static_cast<float>(done) / total, 0.0f, 1.0f) : 0.0f;
+                        muiFillRoundRect({ bar.x, bar.y, bar.w * frac, bar.h }, ui.dp(2.0f),
+                            upState == AppUpdateState::Paused ? theme.textDim : theme.accent);
+                        ui.mark("prefs.about.update.bg.progress", bar);
+                    }
+                }
+            }
             if (deleting && actionRow("prefs.about.update.delete", label(426, "Delete downloaded update"), label(kTextDeleteButton, "Delete"), MuiButtonStyle::Danger)) pendingDeleteUpdate = true;
             if (updateNote > 0.0f) {
                 MuiRect hint = { rect.x + ui.dp(4.0f), y, rect.w - ui.dp(8.0f), updateNote };
-                auto lines = muiWrapText(label(428, "Download and install updates from the main menu."), hint.w, size);
+                auto lines = muiWrapText(bgControls
+                        ? label(1868, "Download in background while playing; save and return to the main menu to install.")
+                        : label(428, "Download and install updates from the main menu."),
+                    hint.w, size);
                 for (const auto& value : lines) {
                     muiDrawTextAligned(value, { hint.x, y, hint.w, line }, size, theme.textDim, MuiAlign::Start, MuiAlign::Center);
                     y += line;
@@ -2702,6 +2790,11 @@ namespace {
         }
 
         if (action == FilesAction::OpenCheats) {
+            if (edited.cheatsEnabled != settings.handheld.cheats_enabled) {
+                settings.handheld.cheats_enabled = edited.cheatsEnabled;
+                applied.cheatsEnabled = edited.cheatsEnabled;
+                settingsSave();
+            }
             if (!settings.handheld.cheats_enabled) {
                 return;
             }
@@ -3119,6 +3212,16 @@ namespace {
 
     void PreferencesScreen::runPending()
     {
+        if (pendingBgUpdateAction) {
+            pendingBgUpdateAction = false;
+            AppUpdateState upState = appUpdateState();
+            if (upState == AppUpdateState::Downloading) {
+                appUpdatePause();
+            } else if (upState == AppUpdateState::Available || upState == AppUpdateState::Paused
+                || (upState == AppUpdateState::Error && appUpdateError() == AppUpdateError::Download)) {
+                appUpdateDownload();
+            }
+        }
         if (pendingDeleteUpdate) {
             pendingDeleteUpdate = false;
             appUpdateDelete();

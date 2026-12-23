@@ -49,11 +49,16 @@
 #include "crash_archive_policy.h"
 #include "debug.h"
 #include "dev_autotest.h"
+#include "diagnostic_sanitizer.h"
+#include "input.h"
+#include "kb.h"
 #include "loadsave.h"
 #include "map.h"
 #include "mui.h"
 #include "mui_draw.h"
+#include "mui_notify.h"
 #include "mui_screens.h"
+#include "mui_skin.h"
 #include "platform_compat.h"
 #include "settings.h"
 #include "worldmap.h"
@@ -75,6 +80,7 @@ namespace {
     constexpr const char* kSessionLatestFile = "session_latest.log";
     constexpr const char* kSessionPrevFile = "session_prev.log";
     constexpr const char* kCrashLatestFile = "crash_latest.log";
+    constexpr const char* kHangLatestFile = "hang_latest.log";
     constexpr const char* kNativeCrashPendingFile = "native_crash_last.log";
     constexpr const char* kJavaCrashPendingFile = "java_crash_pending.txt";
     constexpr Uint32 kRunningWriteMs = 5000;
@@ -202,6 +208,15 @@ namespace {
     constexpr size_t kEventsShown = 8;
     constexpr size_t kScriptErrorsKept = 20;
     constexpr size_t kScriptErrorsShown = 5;
+    constexpr size_t kFullEventsKept = 64;
+    constexpr size_t kFullScriptErrorsKept = 64;
+    constexpr size_t kFullScriptLineLength = 320;
+    constexpr size_t kFullEventLineLength = 240;
+    constexpr size_t kSessionLatestTailBytes = 32 * 1024;
+    constexpr size_t kSessionPrevTailBytes = 16 * 1024;
+    constexpr size_t kCrashTailBytes = 32 * 1024;
+    constexpr size_t kHangTailBytes = 24 * 1024;
+    constexpr size_t kNoteMaxBytes = 200;
     constexpr size_t kLineLength = 120;
     // Includes Signal, optional Lib base / Build-id, and up to ~9 stack frames.
     constexpr size_t kStackLinesShown = 12;
@@ -348,6 +363,7 @@ namespace {
     Problem gPending;
     // The report of the window showing (automated tests).
     std::string gShownText;
+    std::string gShownTabText[3];
 
     // Written by the game, read by the platform's watchdog (another thread
     // on Android): the events, the scripts' errors and the texts below.
@@ -355,6 +371,11 @@ namespace {
     std::vector<std::string> gEvents;
     std::vector<ScriptError> gScriptErrors;
     int gScriptErrorsDropped = 0;
+    // Full unmasked diagnostic buffers preserving hex opcodes (e.g. 0x8202)
+    // and extended history for the in-game Diagnostic Center & email relay.
+    std::vector<std::string> gFullEvents;
+    std::vector<ScriptError> gFullScriptErrors;
+    int gFullScriptErrorsDropped = 0;
     bool gContextChanged = false;
 
     // What the platform shows when the game can't (a hang, the browser's
@@ -941,6 +962,436 @@ namespace {
 #endif
     }
 
+    // ---- feedback relay JNI bridge (woden3702@gmail.com)
+
+    void flushSessionLogs();
+
+    enum class FeedbackSendState {
+        Idle = 0,
+        Sending = 1,
+        Sent = 2,
+        QueuedOffline = 3,
+        Error = 4,
+    };
+
+    FeedbackSendState gTestFeedbackState = FeedbackSendState::Idle;
+    std::string gTestFeedbackTicket;
+    std::string gTestFeedbackError;
+
+#ifdef __ANDROID__
+    jstring newFeedbackJstring(JNIEnv* env, const std::string& utf8Text)
+    {
+        std::vector<jchar> out;
+        out.reserve(utf8Text.size());
+        const unsigned char* bytes = reinterpret_cast<const unsigned char*>(utf8Text.data());
+        const size_t len = utf8Text.size();
+        size_t i = 0;
+        while (i < len) {
+            unsigned char b0 = bytes[i];
+            if (b0 < 0x80u) {
+                out.push_back(static_cast<jchar>(b0));
+                i++;
+                continue;
+            }
+            size_t seq = diagnosticUtf8SeqLen(bytes, len, i);
+            if (seq == 0) {
+                out.push_back(static_cast<jchar>(0xFFFD));
+                i++;
+                continue;
+            }
+            uint32_t cp = 0;
+            if (seq == 2) {
+                cp = ((b0 & 0x1Fu) << 6) | (bytes[i + 1] & 0x3Fu);
+            } else if (seq == 3) {
+                cp = ((b0 & 0x0Fu) << 12) | ((bytes[i + 1] & 0x3Fu) << 6) | (bytes[i + 2] & 0x3Fu);
+            } else {
+                cp = ((b0 & 0x07u) << 18) | ((bytes[i + 1] & 0x3Fu) << 12) | ((bytes[i + 2] & 0x3Fu) << 6) | (bytes[i + 3] & 0x3Fu);
+            }
+            i += seq;
+            if (cp <= 0xFFFFu) {
+                out.push_back(static_cast<jchar>(cp));
+            } else {
+                uint32_t v = cp - 0x10000u;
+                out.push_back(static_cast<jchar>(0xD800u + (v >> 10)));
+                out.push_back(static_cast<jchar>(0xDC00u + (v & 0x3FFu)));
+            }
+        }
+        static const jchar kEmpty = 0;
+        return env->NewString(out.empty() ? &kEmpty : out.data(), static_cast<jsize>(out.size()));
+    }
+
+    jclass findMainActivityClass(JNIEnv* env)
+    {
+        if (env == nullptr) {
+            return nullptr;
+        }
+        jobject activity = static_cast<jobject>(SDL_AndroidGetActivity());
+        if (activity == nullptr) {
+            return nullptr;
+        }
+        jclass cls = env->GetObjectClass(activity);
+        env->DeleteLocalRef(activity);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            return nullptr;
+        }
+        return cls;
+    }
+
+    std::string callFeedbackStringGetter(const char* methodName)
+    {
+        std::string result;
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+        jclass cls = findMainActivityClass(env);
+        if (cls == nullptr) {
+            return result;
+        }
+        jmethodID mid = env->GetStaticMethodID(cls, methodName, "()Ljava/lang/String;");
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            mid = nullptr;
+        }
+        jstring value = mid != nullptr ? static_cast<jstring>(env->CallStaticObjectMethod(cls, mid)) : nullptr;
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            value = nullptr;
+        }
+        if (value != nullptr) {
+            result = jstringToUtf8(env, value);
+            env->DeleteLocalRef(value);
+        }
+        env->DeleteLocalRef(cls);
+        return result;
+    }
+#endif
+
+    void feedbackBridgeReset()
+    {
+        if (devAutotestIsEnabled()) {
+            gTestFeedbackState = FeedbackSendState::Idle;
+            gTestFeedbackTicket.clear();
+            gTestFeedbackError.clear();
+            return;
+        }
+#ifdef __ANDROID__
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+        jclass cls = findMainActivityClass(env);
+        if (cls != nullptr) {
+            jmethodID mid = env->GetStaticMethodID(cls, "feedbackReset", "()V");
+            if (!env->ExceptionCheck() && mid != nullptr) {
+                env->CallStaticVoidMethod(cls, mid);
+            }
+            if (env->ExceptionCheck()) {
+                env->ExceptionClear();
+            }
+            env->DeleteLocalRef(cls);
+        }
+#endif
+    }
+
+    void feedbackBridgeSubmit(const std::string& category, const std::string& summary, const std::string& note, const std::string& summaryReport, const std::string& fullEngineText)
+    {
+        if (devAutotestIsEnabled()) {
+            devAutotestNote("report: send direct email to %s cat=%s note_bytes=%zu\n", kPortContactEmail, category.c_str(), note.size());
+            gTestFeedbackState = FeedbackSendState::Sent;
+            gTestFeedbackTicket = "F2-AUTOTEST";
+            gTestFeedbackError.clear();
+            return;
+        }
+#ifdef __ANDROID__
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+        jclass cls = findMainActivityClass(env);
+        if (cls == nullptr) {
+            gTestFeedbackState = FeedbackSendState::QueuedOffline;
+            gTestFeedbackError = "no_jni";
+            return;
+        }
+        if (!settings.handheld.feedback_endpoint.empty()) {
+            jmethodID cfgMid = env->GetStaticMethodID(cls, "feedbackConfigure", "(Ljava/lang/String;)V");
+            if (!env->ExceptionCheck() && cfgMid != nullptr) {
+                jstring jEp = newFeedbackJstring(env, settings.handheld.feedback_endpoint);
+                if (jEp != nullptr && !env->ExceptionCheck()) {
+                    env->CallStaticVoidMethod(cls, cfgMid, jEp);
+                }
+                if (jEp != nullptr) env->DeleteLocalRef(jEp);
+            }
+            if (env->ExceptionCheck()) env->ExceptionClear();
+        }
+        jmethodID mid = env->GetStaticMethodID(cls, "feedbackSubmit", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+        if (!env->ExceptionCheck() && mid != nullptr) {
+            jstring jCat = newFeedbackJstring(env, category);
+            jstring jSum = newFeedbackJstring(env, summary);
+            jstring jNote = newFeedbackJstring(env, note);
+            jstring jRep = newFeedbackJstring(env, summaryReport);
+            jstring jFull = newFeedbackJstring(env, fullEngineText);
+            if (!env->ExceptionCheck()) {
+                env->CallStaticVoidMethod(cls, mid, jCat, jSum, jNote, jRep, jFull);
+            }
+            if (jCat != nullptr) env->DeleteLocalRef(jCat);
+            if (jSum != nullptr) env->DeleteLocalRef(jSum);
+            if (jNote != nullptr) env->DeleteLocalRef(jNote);
+            if (jRep != nullptr) env->DeleteLocalRef(jRep);
+            if (jFull != nullptr) env->DeleteLocalRef(jFull);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        }
+        env->DeleteLocalRef(cls);
+#else
+        (void)category;
+        (void)summary;
+        (void)note;
+        (void)summaryReport;
+        (void)fullEngineText;
+        gTestFeedbackState = FeedbackSendState::QueuedOffline;
+        gTestFeedbackError = "desktop_unsupported";
+#endif
+    }
+
+    FeedbackSendState feedbackBridgeState()
+    {
+        if (devAutotestIsEnabled()) {
+            return gTestFeedbackState;
+        }
+#ifdef __ANDROID__
+        JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+        jclass cls = findMainActivityClass(env);
+        if (cls == nullptr) {
+            return FeedbackSendState::Idle;
+        }
+        jint st = 0;
+        jmethodID mid = env->GetStaticMethodID(cls, "feedbackState", "()I");
+        if (!env->ExceptionCheck() && mid != nullptr) {
+            st = env->CallStaticIntMethod(cls, mid);
+        }
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            st = 0;
+        }
+        env->DeleteLocalRef(cls);
+        if (st >= 0 && st <= 4) {
+            return static_cast<FeedbackSendState>(st);
+        }
+        return FeedbackSendState::Idle;
+#else
+        return gTestFeedbackState;
+#endif
+    }
+
+    std::string feedbackBridgeTicket()
+    {
+        if (devAutotestIsEnabled()) {
+            return gTestFeedbackTicket;
+        }
+#ifdef __ANDROID__
+        return callFeedbackStringGetter("feedbackTicket");
+#else
+        return gTestFeedbackTicket;
+#endif
+    }
+
+    std::string feedbackBridgeError()
+    {
+        if (devAutotestIsEnabled()) {
+            return gTestFeedbackError;
+        }
+#ifdef __ANDROID__
+        return callFeedbackStringGetter("feedbackError");
+#else
+        return gTestFeedbackError;
+#endif
+    }
+
+    // ---- full log readers & diagnostic tab builders
+
+    std::string readLogTailFromPath(const std::string& path, size_t maxBytes)
+    {
+        if (path.empty() || maxBytes == 0) {
+            return std::string();
+        }
+        FILE* stream = fopen(path.c_str(), "rb");
+        if (stream == nullptr) {
+            return std::string();
+        }
+        if (fseek(stream, 0, SEEK_END) != 0) {
+            fclose(stream);
+            return std::string();
+        }
+        long totalLen = ftell(stream);
+        if (totalLen <= 0) {
+            fclose(stream);
+            return std::string();
+        }
+        bool skippedHead = false;
+        long start = 0;
+        if (static_cast<size_t>(totalLen) > maxBytes) {
+            start = totalLen - static_cast<long>(maxBytes);
+            skippedHead = true;
+        }
+        if (fseek(stream, start, SEEK_SET) != 0) {
+            fclose(stream);
+            return std::string();
+        }
+        size_t toRead = static_cast<size_t>(totalLen - start);
+        std::string buf(toRead, '\0');
+        size_t got = fread(&buf[0], 1, toRead, stream);
+        fclose(stream);
+        return sanitizeUtf8LogTail(buf.data(), got, skippedHead);
+    }
+
+    std::vector<std::string> allLoadedModNames()
+    {
+        std::vector<std::string> mods;
+        for (const XBase* base = xbaseGetFirst(); base != nullptr; base = base->next) {
+            if (compat_strnicmp(base->path, "mods", 4) == 0 && (base->path[4] == '\\' || base->path[4] == '/')) {
+                mods.push_back(baseName(base->path));
+            }
+        }
+        return mods;
+    }
+
+    std::string buildSessionInspectorText(const Problem& problem)
+    {
+        std::string out;
+        out += "=== DIAGNOSTIC SUMMARY ===\n";
+        out += codeLine(problem) + "\n";
+        out += buildLine() + "\n";
+
+        std::vector<ScriptError> scripts;
+        int dropped = 0;
+        std::vector<std::string> events;
+        {
+            std::lock_guard<std::mutex> lock(gMutex);
+            scripts = gFullScriptErrors;
+            dropped = gFullScriptErrorsDropped;
+            events = gFullEvents;
+        }
+
+        out += "\n=== FULL SCRIPT ERRORS (hex opcodes preserved: " + std::to_string(scripts.size());
+        if (dropped > 0) {
+            out += ", dropped " + std::to_string(dropped);
+        }
+        out += ") ===\n";
+        if (scripts.empty()) {
+            out += "(none recorded in this session)\n";
+        } else {
+            for (size_t i = 0; i < scripts.size(); i++) {
+                out += "Script: " + scripts[i].text;
+                if (scripts[i].count > 1) {
+                    out += " (x" + std::to_string(scripts[i].count) + ")";
+                }
+                out += "\n";
+            }
+        }
+
+        std::vector<std::string> mods = allLoadedModNames();
+        out += "\n=== MOD LOAD ORDER (" + std::to_string(mods.size()) + ") ===\n";
+        if (mods.empty()) {
+            out += "(no mods)\n";
+        } else {
+            for (size_t i = 0; i < mods.size(); i++) {
+                out += std::to_string(i + 1) + ". " + mods[i] + "\n";
+            }
+        }
+
+        out += "\n=== RECENT EVENTS (" + std::to_string(events.size()) + ") ===\n";
+        if (events.empty()) {
+            out += "(none)\n";
+        } else {
+            for (const std::string& ev : events) {
+                out += "- " + ev + "\n";
+            }
+        }
+
+        if (!devAutotestIsEnabled()) {
+            std::string privDir = privateLogsDir();
+            std::string latest = readLogTailFromPath(joinPath(privDir, kSessionLatestFile), kSessionLatestTailBytes);
+            if (!latest.empty()) {
+                out += "\n=== session_latest.log ===\n" + latest;
+                if (out.back() != '\n') out.push_back('\n');
+            }
+            std::string prev = readLogTailFromPath(joinPath(privDir, kSessionPrevFile), kSessionPrevTailBytes);
+            if (!prev.empty()) {
+                out += "\n=== session_prev.log ===\n" + prev;
+                if (out.back() != '\n') out.push_back('\n');
+            }
+        }
+        return out;
+    }
+
+    std::string buildCrashInspectorText(const Problem& problem)
+    {
+        std::string out;
+        if (!problem.stack.empty()) {
+            out += "=== LAST CRASH STACK (CURRENT REPORT) ===\n";
+            for (const std::string& line : problem.stack) {
+                out += line + "\n";
+            }
+        }
+        if (!problem.previous.empty()) {
+            out += "\n=== PREVIOUS RUN CONTEXT ===\n";
+            for (const std::string& line : problem.previous) {
+                out += line + "\n";
+            }
+        }
+        if (!devAutotestIsEnabled()) {
+            std::string privDir = privateLogsDir();
+            std::string crashLog = readLogTailFromPath(joinPath(privDir, kCrashLatestFile), kCrashTailBytes);
+            if (!crashLog.empty()) {
+                out += "\n=== crash_latest.log ===\n" + crashLog;
+                if (out.back() != '\n') out.push_back('\n');
+            }
+            std::string hangLog = readLogTailFromPath(joinPath(privDir, kHangLatestFile), kHangTailBytes);
+            if (!hangLog.empty()) {
+                out += "\n=== hang_latest.log ===\n" + hangLog;
+                if (out.back() != '\n') out.push_back('\n');
+            }
+        }
+        if (out.empty()) {
+            out = utf8(text(1889, "(No crash or hang stack recorded yet)"));
+            out.push_back('\n');
+        }
+        return out;
+    }
+
+    int defaultCategoryForReason(ErrorReason reason)
+    {
+        switch (reason) {
+        case ErrorReason::Crash:
+            return 0; // crash
+        case ErrorReason::SaveFile:
+        case ErrorReason::SaveHeader:
+        case ErrorReason::SavePart:
+        case ErrorReason::SaveSfall:
+        case ErrorReason::MapFile:
+        case ErrorReason::MapHeader:
+        case ErrorReason::MapVersion:
+        case ErrorReason::MapVariables:
+        case ErrorReason::MapScripts:
+        case ErrorReason::MapObjects:
+        case ErrorReason::MapElevation:
+        case ErrorReason::MapEntrance:
+        case ErrorReason::MapScript:
+        case ErrorReason::MapEncounter:
+            return 3; // save/map
+        default: {
+            std::lock_guard<std::mutex> lock(gMutex);
+            if (!gFullScriptErrors.empty()) {
+                return 2; // script/mod
+            }
+            return 4; // suggestion/general
+        }
+        }
+    }
+
+    constexpr const char* kCategoryCodes[5] = {
+        "crash",
+        "hang",
+        "script_mod",
+        "save_map",
+        "general",
+    };
+
     // ---- the window
 
     class ReportScreen : public MuiScreen {
@@ -948,125 +1399,406 @@ namespace {
         explicit ReportScreen(const Problem& problem)
             : problem(problem)
             , report(buildReport(problem))
+            , categoryIndex(defaultCategoryForReason(problem.reason))
         {
+            if (!devAutotestIsEnabled()) {
+                flushSessionLogs();
+            }
+            tabTexts[0] = report.text;
+            tabTexts[1] = buildSessionInspectorText(problem);
+            tabTexts[2] = buildCrashInspectorText(problem);
+            gShownTabText[0] = tabTexts[0];
+            gShownTabText[1] = tabTexts[1];
+            gShownTabText[2] = tabTexts[2];
+            feedbackBridgeReset();
         }
 
         void build(MuiContext& ui) override;
-        void back() override { finished = true; }
+        void back() override;
+        void key(int keyCode) override;
 
         bool exportSaves = false;
 
     private:
+        void closeNoteEditor(bool keep);
+        void buildNoteEditor(MuiContext& ui);
+        void rebuildWrapped(MuiContext& ui, float contentWidth);
+        void pollSendState();
+
         Problem problem;
         Report report;
+        std::string tabTexts[3];
+        int activeTab = 0;
+        int categoryIndex = 4;
+        std::u32string noteText;
+        std::u32string noteBeforeEdit;
+        bool editingNote = false;
+        bool resetScroll = true;
+
+        FeedbackSendState sendState = FeedbackSendState::Idle;
+        FeedbackSendState lastNotifiedState = FeedbackSendState::Idle;
+        std::string sendTicket;
+        std::string sendError;
+
         Uint32 copiedTime = 0;
         float wrapWidth = -1.0f;
+        int wrappedTab = -1;
         std::vector<std::u32string> wrapped;
         std::vector<std::u32string> bodyLines;
     };
 
+    void ReportScreen::closeNoteEditor(bool keep)
+    {
+        if (!keep) {
+            noteText = noteBeforeEdit;
+        }
+        editingNote = false;
+        endTextInput();
+    }
+
+    void ReportScreen::back()
+    {
+        if (editingNote) {
+            closeNoteEditor(false);
+            return;
+        }
+        finished = true;
+    }
+
+    void ReportScreen::key(int keyCode)
+    {
+        if (!editingNote) {
+            return;
+        }
+        if (keyCode == KEY_BACKSPACE || keyCode == KEY_DELETE) {
+            if (!noteText.empty()) {
+                noteText.pop_back();
+            }
+        } else if (keyCode == KEY_RETURN) {
+            closeNoteEditor(true);
+        }
+    }
+
+    void ReportScreen::pollSendState()
+    {
+        if (sendState != FeedbackSendState::Sending) {
+            return;
+        }
+        FeedbackSendState live = feedbackBridgeState();
+        if (live == FeedbackSendState::Sending) {
+            return;
+        }
+        sendState = live;
+        sendTicket = feedbackBridgeTicket();
+        sendError = feedbackBridgeError();
+        if (live != lastNotifiedState) {
+            lastNotifiedState = live;
+            if (live == FeedbackSendState::Sent) {
+                std::string notice = muiText(1884, "Sent to developer");
+                if (!sendTicket.empty()) {
+                    notice += " (#" + sendTicket + ")";
+                }
+                muiNotify(notice.c_str(), MuiNoticeKind::Log);
+            } else if (live == FeedbackSendState::QueuedOffline) {
+                muiNotify(muiText(1885, "Queued offline for auto-retry"), MuiNoticeKind::Warning);
+            }
+        }
+    }
+
+    void ReportScreen::rebuildWrapped(MuiContext& ui, float innerWidth)
+    {
+        float msgSize = ui.dp(12.0f);
+        float logSize = std::max(muiMinCjkTextPx(ui, 10.0f), ui.dp(10.5f));
+        if (wrapWidth == innerWidth && wrappedTab == activeTab) {
+            return;
+        }
+        wrapWidth = innerWidth;
+        wrappedTab = activeTab;
+        wrapped.clear();
+        for (const std::u32string& value : report.lines) {
+            auto lines = muiWrapText(value, innerWidth, msgSize);
+            wrapped.insert(wrapped.end(), lines.begin(), lines.end());
+        }
+        bodyLines = muiWrapText(muiDecodeUtf8(tabTexts[activeTab].c_str()), std::max(ui.dp(40.0f), innerWidth - ui.dp(16.0f)), logSize);
+    }
+
+    void ReportScreen::buildNoteEditor(MuiContext& ui)
+    {
+        std::u32string typed = ui.takeTextInput();
+        size_t encodedBytes = utf8(noteText).size();
+        for (char32_t ch : typed) {
+            if (ch < 0x20u) {
+                continue;
+            }
+            std::string one;
+            appendUtf8(one, ch);
+            if (encodedBytes + one.size() <= kNoteMaxBytes) {
+                noteText.push_back(ch);
+                encodedBytes += one.size();
+            }
+        }
+
+        const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
+        ui.dim();
+
+        MuiRect safe = ui.safeRect().inset(ui.dp(9.0f));
+        float width = std::min(safe.w, ui.dp(560.0f));
+        MuiRect card = { safe.centerX() - width / 2.0f, safe.y, width, ui.dp(104.0f) };
+        ui.panel(card);
+
+        MuiRect inner = card.inset(ui.dp(10.0f));
+        muiDrawTextAligned(text(1880, "Add note"), { inner.x, inner.y, inner.w, ui.dp(22.0f) }, ui.dp(13.0f), pal.textMuted, MuiAlign::Start, MuiAlign::Center);
+
+        float doneWidth = ui.dp(96.0f);
+        MuiRect field = { inner.x, inner.y + ui.dp(29.0f), inner.w - doneWidth - ui.dp(6.0f), ui.dp(44.0f) };
+        muiFillRoundRect(field, ui.dp(6.0f), pal.crtBg);
+        muiStrokeRoundRect(field, ui.dp(6.0f), ui.dp(1.0f), theme.accent);
+        std::u32string preview = noteText.empty() ? text(1881, "Describe steps or what happened...") : noteText;
+        muiDrawTextAligned(preview, field.inset(ui.dp(8.0f), 0.0f), muiFitTextSize(preview, field.w - ui.dp(16.0f), ui.dp(14.0f), ui.dp(10.5f)),
+            noteText.empty() ? pal.textMuted : pal.phosphorBright, MuiAlign::Start, MuiAlign::Center);
+
+        if (ui.touchable("report.note.field", field)) {
+            beginTextInput();
+        }
+        if (ui.button("report.note.done", { field.right() + ui.dp(6.0f), field.y, doneWidth, field.h }, text(1882, "Done"), MuiButtonStyle::Primary)) {
+            closeNoteEditor(true);
+        } else if (ui.tappedOutside(card)) {
+            closeNoteEditor(false);
+        }
+    }
+
     void ReportScreen::build(MuiContext& ui)
     {
         const MuiTheme& theme = muiTheme();
+        const MuiThemePalette& pal = muiSkinPalette();
         bool environment = report.text.empty();
+        if (!environment) {
+            pollSendState();
+        }
+
+        const bool wasInteractive = ui.isInteractive;
+        if (editingNote) {
+            // Prevent taps inside the note editor modal from clicking through
+            // to underlying tabs, category chips, or report.send.
+            ui.isInteractive = false;
+        }
+
         ui.dim();
         MuiScreenFrame frame = muiScreenFrameLayout(ui);
         const MuiRect& safe = frame.content;
-        float width = std::min(safe.w, ui.dp(560.0f));
-        float height = std::min(safe.h, ui.dp(environment ? 200.0f : 380.0f));
+        float width = std::min(safe.w, ui.dp(environment ? 560.0f : 680.0f));
+        float height = std::min(safe.h, ui.dp(environment ? 200.0f : 460.0f));
         MuiRect card = { safe.centerX() - width / 2.0f, safe.centerY() - height / 2.0f, width, height };
         MuiRect rail = frame.windowed ? muiTabsBeside(ui, card) : frame.tabs;
-        if (muiGameScreenTabs(ui, rail, "report", MuiGameScreenTab::None, false) == MuiGameScreenTab::Back || ui.tappedOutside(card)) {
+        if (!editingNote && (muiGameScreenTabs(ui, rail, "report", MuiGameScreenTab::None, false) == MuiGameScreenTab::Back || ui.tappedOutside(card))) {
             back();
         }
         ui.panel(card);
-        MuiRect inner = card.inset(ui.dp(16.0f));
+        MuiRect inner = card.inset(ui.dp(environment ? 16.0f : 10.0f));
+        float gap = ui.dp(4.0f);
+        float cjkMin = muiMinCjkTextPx(ui, 9.5f);
 
-        MuiRect heading = { inner.x, inner.y, inner.w, ui.dp(30.0f) };
-        muiDrawTextAligned(report.title, heading, muiFitTextSize(report.title, heading.w, ui.dp(18.0f), ui.dp(12.0f)), theme.accent, MuiAlign::Start, MuiAlign::Center);
+        // Heading row + live recipient / status badge on right.
+        float headingH = ui.dp(environment ? 30.0f : 24.0f);
+        float badgeW = environment ? 0.0f : std::min(inner.w * 0.48f, ui.dp(230.0f));
+        MuiRect heading = { inner.x, inner.y, inner.w - (badgeW > 0.0f ? badgeW + gap : 0.0f), headingH };
+        muiDrawTextAligned(report.title, heading, muiFitTextSize(report.title, heading.w, ui.dp(environment ? 18.0f : 15.0f), cjkMin), theme.accent, MuiAlign::Start, MuiAlign::Center);
         ui.mark("report.title", heading);
 
-        float size = ui.dp(13.0f);
-        float line = muiLineHeight(size);
-        if (wrapWidth != inner.w) {
-            wrapWidth = inner.w;
-            wrapped.clear();
-            for (const std::u32string& value : report.lines) {
-                auto lines = muiWrapText(value, inner.w, size);
-                wrapped.insert(wrapped.end(), lines.begin(), lines.end());
+        if (!environment) {
+            std::u32string badgeText;
+            MuiColor badgeColor = theme.textDim;
+            if (sendState == FeedbackSendState::Sending) {
+                badgeText = text(1883, "Sending...");
+                badgeColor = pal.warningAccent;
+            } else if (sendState == FeedbackSendState::Sent) {
+                badgeText = text(1884, "Sent") + (sendTicket.empty() ? U"" : (U" #" + muiDecodeUtf8(sendTicket.c_str())));
+                badgeColor = pal.phosphorBright;
+            } else if (sendState == FeedbackSendState::QueuedOffline) {
+                badgeText = text(1885, "Queued offline");
+                badgeColor = pal.warningAccent;
+            } else if (sendState == FeedbackSendState::Error) {
+                badgeText = text(1886, "Send failed");
+                badgeColor = pal.dangerFg;
+            } else {
+                badgeText = muiDecodeUtf8(kPortContactEmail);
+                badgeColor = theme.accent.withAlpha(220);
             }
-            bodyLines = muiWrapText(muiDecodeUtf8(report.text.c_str()), inner.w - ui.dp(16.0f), ui.dp(11.0f));
+            MuiRect badgeRect = { heading.right() + gap, inner.y, badgeW, headingH };
+            muiDrawTextAligned(badgeText, badgeRect, muiFitTextSize(badgeText, badgeRect.w, ui.dp(10.5f), ui.dp(8.5f)), badgeColor, MuiAlign::End, MuiAlign::Center);
         }
-        float y = heading.bottom() + ui.dp(4.0f);
-        for (const std::u32string& value : wrapped) {
-            muiDrawTextAligned(value, { inner.x, y, inner.w, line }, size, theme.text, MuiAlign::Start, MuiAlign::Center);
-            y += line;
+
+        rebuildWrapped(ui, inner.w);
+        float y = heading.bottom() + ui.dp(2.0f);
+        if (environment || activeTab == 0) {
+            float msgSize = ui.dp(12.0f);
+            float line = muiLineHeight(msgSize);
+            size_t maxMsgLines = environment ? wrapped.size() : std::min<size_t>(wrapped.size(), 2);
+            for (size_t i = 0; i < maxMsgLines; i++) {
+                muiDrawTextAligned(wrapped[i], { inner.x, y, inner.w, line }, msgSize, theme.text, MuiAlign::Start, MuiAlign::Center);
+                y += line;
+            }
         }
-        ui.mark("report.message", { inner.x, heading.bottom(), inner.w, y - heading.bottom() });
+        ui.mark("report.message", { inner.x, heading.bottom(), inner.w, std::max(1.0f, y - heading.bottom()) });
         if (environment) {
             return;
         }
 
-        // The channels, equal, each with what it needs; then the text's
-        // copy and the saves' export.
-        float buttonHeight = ui.dp(40.0f);
-        float captionHeight = muiLineHeight(ui.dp(10.0f));
-        float gap = ui.dp(8.0f);
-        MuiRect bottomRow = { inner.x, inner.bottom() - buttonHeight, inner.w, buttonHeight };
-        MuiRect channelRow = { inner.x, bottomRow.y - gap - captionHeight - buttonHeight, inner.w, buttonHeight };
+        // 3 Inspector Tabs: Summary / Full Script & Session Log / Crash & Hang Stack
+        float tabH = std::max(ui.dp(28.0f), muiMinTouchPx(ui, 28.0f));
+        MuiRect tabRow = { inner.x, y + gap, inner.w, tabH };
+        const int tabMsgIds[3] = { 1872, 1873, 1874 };
+        const char* tabFallbacks[3] = { "Summary", "Full Scripts & Log", "Crash / Hang Stack" };
+        float tabW = (tabRow.w - gap * 2.0f) / 3.0f;
+        for (int t = 0; t < 3; t++) {
+            MuiRect tr = { tabRow.x + t * (tabW + gap), tabRow.y, tabW, tabH };
+            std::string tabId = "report.tab." + std::to_string(t);
+            std::u32string label = text(tabMsgIds[t], tabFallbacks[t]);
+            bool active = (activeTab == t);
+            bool pressed = false;
+            if (ui.touchable(tabId, tr, &pressed) && !active) {
+                activeTab = t;
+                resetScroll = true;
+                wrapWidth = -1.0f;
+                rebuildWrapped(ui, inner.w);
+            }
+            muiFillRoundRect(tr, ui.dp(5.0f), pressed ? theme.buttonPressed : (active ? theme.buttonPrimary : theme.button));
+            muiStrokeRoundRect(tr, ui.dp(5.0f), ui.dp(1.0f), active ? theme.accent : theme.buttonBorder);
+            float sz = muiFitTextSize(label, tr.w - ui.dp(8.0f), ui.dp(11.0f), ui.dp(8.5f));
+            muiDrawTextAligned(label, tr, sz, active && !pressed ? theme.buttonPrimaryText : theme.buttonText, MuiAlign::Center, MuiAlign::Center);
+        }
 
-        struct Channel {
+        // Bottom fixed action controls.
+        float secH = ui.dp(32.0f);
+        float sendH = ui.dp(34.0f);
+        float catH = ui.dp(26.0f);
+        MuiRect bottomRow = { inner.x, inner.bottom() - secH, inner.w, secH };
+        MuiRect sendRow = { inner.x, bottomRow.y - gap - sendH, inner.w, sendH };
+        MuiRect catRow = { inner.x, sendRow.y - gap - catH, inner.w, catH };
+
+        // Quick Category Chips + Optional Note button
+        const int catMsgIds[5] = { 1875, 1876, 1877, 1878, 1879 };
+        const char* catFallbacks[5] = { "Crash", "Hang", "Mod", "Save", "Idea" };
+        float noteBtnW = std::clamp(inner.w * 0.28f, ui.dp(96.0f), ui.dp(168.0f));
+        float chipsAreaW = catRow.w - noteBtnW - gap;
+        float chipW = (chipsAreaW - gap * 4.0f) / 5.0f;
+        for (int c = 0; c < 5; c++) {
+            MuiRect cr = { catRow.x + c * (chipW + gap), catRow.y, chipW, catH };
+            std::string cid = "report.cat." + std::to_string(c);
+            std::u32string clabel = text(catMsgIds[c], catFallbacks[c]);
+            bool sel = (categoryIndex == c);
+            bool pressed = false;
+            if (ui.touchable(cid, cr, &pressed)) {
+                categoryIndex = c;
+            }
+            muiFillRoundRect(cr, ui.dp(4.0f), pressed ? theme.buttonPressed : (sel ? theme.accent.withAlpha(55) : theme.button));
+            muiStrokeRoundRect(cr, ui.dp(4.0f), ui.dp(1.0f), sel ? theme.accent : theme.buttonBorder);
+            muiDrawTextAligned(clabel, cr, muiFitTextSize(clabel, cr.w - ui.dp(4.0f), ui.dp(10.0f), ui.dp(8.0f)), sel ? theme.accent : theme.textDim, MuiAlign::Center, MuiAlign::Center);
+        }
+        MuiRect noteRect = { catRow.right() - noteBtnW, catRow.y, noteBtnW, catH };
+        std::u32string noteLabel = noteText.empty() ? (U"+ " + text(1880, "Add note")) : noteText;
+        if (ui.button("report.note", noteRect, noteLabel, noteText.empty() ? MuiButtonStyle::Normal : MuiButtonStyle::AccentBorder)) {
+            noteBeforeEdit = noteText;
+            editingNote = true;
+            beginTextInput();
+        }
+
+        // Primary One-Click Direct Email Send Button
+        std::u32string sendLabel;
+        MuiButtonStyle sendStyle = MuiButtonStyle::Primary;
+        if (sendState == FeedbackSendState::Sending) {
+            sendLabel = text(1883, "Sending...");
+            sendStyle = MuiButtonStyle::AccentBorder;
+        } else if (sendState == FeedbackSendState::Sent) {
+            sendLabel = text(1884, "Sent to developer") + (sendTicket.empty() ? U"" : (U" (#" + muiDecodeUtf8(sendTicket.c_str()) + U")"));
+            sendStyle = MuiButtonStyle::AccentBorder;
+        } else if (sendState == FeedbackSendState::QueuedOffline) {
+            sendLabel = text(1885, "Queued offline (auto-retry)");
+            sendStyle = MuiButtonStyle::AccentBorder;
+        } else {
+            sendLabel = text(1887, "Send to Developer") + U" (" + muiDecodeUtf8(kPortContactEmail) + U")";
+            sendStyle = MuiButtonStyle::Primary;
+        }
+        if (ui.button("report.send", sendRow, sendLabel, sendStyle) && sendState != FeedbackSendState::Sending) {
+            sendState = FeedbackSendState::Sending;
+            lastNotifiedState = FeedbackSendState::Sending;
+            std::string combinedEngine = tabTexts[1] + "\n" + tabTexts[2];
+            feedbackBridgeSubmit(
+                kCategoryCodes[std::clamp(categoryIndex, 0, 4)],
+                report.summary,
+                utf8(noteText),
+                report.text,
+                combinedEngine);
+            pollSendState();
+        }
+
+        // Secondary fallback channels & utility buttons (all existing widget IDs preserved!)
+        bool copied = copiedTime != 0 && static_cast<uint32_t>(ui.now - copiedTime) < 2000u;
+        struct ActionBtn {
             const char* id;
             std::u32string label;
-            std::u32string caption;
         };
-        std::vector<Channel> channels;
-        channels.push_back({ "report.email", text(kTextEmail, "Email"), muiDecodeUtf8(kPortContactEmail) });
-        channels.push_back({ "report.github", U"GitHub", text(kTextNeedsAccount, "needs an account") });
-        channels.push_back({ "report.share", text(kTextShare, "Share"), text(kTextOfflineLogNote, "offline logs") });
-        float cellWidth = (channelRow.w - gap * (channels.size() - 1)) / channels.size();
-        for (size_t index = 0; index < channels.size(); index++) {
-            MuiRect button = { channelRow.x + index * (cellWidth + gap), channelRow.y, cellWidth, buttonHeight };
-            muiDrawTextAligned(channels[index].caption, { button.x, button.bottom(), button.w, captionHeight }, ui.dp(10.0f), theme.textDim, MuiAlign::Center, MuiAlign::Center);
-            if (ui.button(channels[index].id, button, channels[index].label, MuiButtonStyle::Primary)) {
-                if (strcmp(channels[index].id, "report.email") == 0) {
+        ActionBtn actions[5] = {
+            { "report.share", text(kTextShare, "Share") },
+            { "report.email", text(kTextEmail, "Email") },
+            { "report.github", U"GitHub" },
+            { "report.copy", copied ? text(kTextCopied, "Copied") : text(1888, "Copy tab") },
+            { "report.saves", text(kTextExportSaves, "Export saves") },
+        };
+        float cellW = (bottomRow.w - gap * 4.0f) / 5.0f;
+        for (int i = 0; i < 5; i++) {
+            MuiRect br = { bottomRow.x + i * (cellW + gap), bottomRow.y, cellW, secH };
+            if (ui.button(actions[i].id, br, actions[i].label, MuiButtonStyle::Normal)) {
+                if (i == 0) {
+                    std::string fullSnapshot = tabTexts[1] + "\n" + tabTexts[2];
+                    errorReportExportLogs(fullSnapshot.c_str());
+                } else if (i == 1) {
                     openUrl(emailUrl(report));
-                } else if (strcmp(channels[index].id, "report.github") == 0) {
+                } else if (i == 2) {
                     openUrl(githubUrl(report));
+                } else if (i == 3) {
+                    copyText(tabTexts[activeTab]);
+                    copiedTime = ui.now != 0 ? ui.now : 1;
                 } else {
-                    errorReportExportLogs(report.text.c_str());
+                    exportSaves = true;
+                    finished = true;
                 }
             }
         }
 
-        float half = (bottomRow.w - gap) / 2.0f;
-        bool copied = copiedTime != 0 && static_cast<uint32_t>(ui.now - copiedTime) < 2000u;
-        if (ui.button("report.copy", { bottomRow.x, bottomRow.y, half, buttonHeight }, copied ? text(kTextCopied, "Copied") : text(kTextCopy, "Copy the text"))) {
-            copyText(report.text);
-            copiedTime = ui.now != 0 ? ui.now : 1;
+        // Scrollable full diagnostic log viewer between tab row and category row.
+        MuiRect box = { inner.x, tabRow.bottom() + gap, inner.w, std::max(0.0f, catRow.y - tabRow.bottom() - gap * 2.0f) };
+        muiFillRoundRect(box, ui.dp(4.0f), pal.crtBg);
+        muiStrokeRoundRect(box, ui.dp(4.0f), ui.dp(1.0f), theme.panelBorder);
+        float logSize = std::max(muiMinCjkTextPx(ui, 10.0f), ui.dp(10.5f));
+        float row = muiLineHeight(logSize);
+        MuiRect content = box.inset(ui.dp(6.0f));
+        if (resetScroll) {
+            ui.setScroll("report.text", 0.0f);
+            resetScroll = false;
         }
-        if (ui.button("report.saves", { bottomRow.x + half + gap, bottomRow.y, half, buttonHeight }, text(kTextExportSaves, "Export saves"))) {
-            // Over the window's own loop (the browser's exchange waits in
-            // it): the window closes for it and comes back after.
-            exportSaves = true;
-            finished = true;
-        }
-
-        // The report as it goes, scrolling between.
-        MuiRect box = { inner.x, y + ui.dp(8.0f), inner.w, std::max(0.0f, channelRow.y - y - ui.dp(16.0f)) };
-        muiFillRoundRect(box, ui.dp(4.0f), theme.button);
-        float row = muiLineHeight(ui.dp(11.0f));
-        MuiRect content = box.inset(ui.dp(8.0f));
         float offset = ui.scroll("report.text", content, bodyLines.size() * row);
         muiPushClip(content);
         float rowY = content.y - offset;
         for (const std::u32string& value : bodyLines) {
             if (rowY + row >= content.y && rowY <= content.bottom()) {
-                muiDrawTextAligned(value, { content.x, rowY, content.w, row }, ui.dp(11.0f), theme.textDim, MuiAlign::Start, MuiAlign::Center);
+                MuiColor lineColor = theme.textDim;
+                if (value.compare(0, 3, U"===") == 0 || value.compare(0, 7, U"Signal:") == 0 || value.compare(0, 5, U"Stack") == 0) {
+                    lineColor = theme.accent;
+                } else if (value.compare(0, 7, U"Script:") == 0 || value.find(U"[SCRIPT_ERR]") != std::u32string::npos) {
+                    lineColor = pal.warningAccent;
+                }
+                muiDrawTextAligned(value, { content.x, rowY, content.w, row }, logSize, lineColor, MuiAlign::Start, MuiAlign::Center);
             }
             rowY += row;
         }
         muiPopClip();
+
+        if (editingNote) {
+            ui.isInteractive = wasInteractive;
+            buildNoteEditor(ui);
+        }
     }
 
     void show(const Problem& problem)
@@ -1104,6 +1836,9 @@ namespace {
             muiExchangeSaves(false);
         }
         gShownText.clear();
+        for (int t = 0; t < 3; t++) {
+            gShownTabText[t].clear();
+        }
     }
 
     // ---- the platform's texts (a hang, the browser's engine stopped)
@@ -1155,6 +1890,10 @@ namespace {
         appendJson(json, "email", kPortContactEmail);
         appendJson(json, "emailLabel", utf8(text(kTextEmail, "Email")));
         appendJson(json, "emailNote", kPortContactEmail);
+        appendJson(json, "directSend", utf8(text(1887, "Send to Developer")) + " (" + kPortContactEmail + ")");
+        appendJson(json, "sending", utf8(text(1883, "Sending...")));
+        appendJson(json, "sentOk", utf8(text(1884, "Sent")));
+        appendJson(json, "queuedOffline", utf8(text(1885, "Queued offline")));
         appendJson(json, "github", std::string(kPortIssuesUrl) + "/new");
         appendJson(json, "shareLogs", utf8(text(kTextShare, "Share Logs")));
         appendJson(json, "shareLogsNote", utf8(text(kTextOfflineLogNote, "offline logs")));
@@ -1515,7 +2254,7 @@ namespace {
         if (!usesLogs() || msg == nullptr || msg[0] == '\0') {
             return;
         }
-        std::string line = "[" + formatTimestamp(false) + "] [" + (kind != nullptr ? kind : "EVENT") + "] " + cleanLine(msg);
+        std::string line = "[" + formatTimestamp(false) + "] [" + (kind != nullptr ? kind : "EVENT") + "] " + cleanDiagnosticLine(msg, kFullScriptLineLength);
         Uint32 now = SDL_GetTicks();
         bool immediate = isImportantSessionEvent(kind, msg);
 
@@ -2381,11 +3120,12 @@ void errorReportExportLogs(const char* reportText)
 
 void errorReportScriptError(const char* script, const char* format, va_list args)
 {
-    char buffer[260];
+    char buffer[512];
     if (vsnprintf(buffer, sizeof(buffer), format, args) < 0) {
         return;
     }
-    std::string line = cleanLine(buffer);
+    std::string rawMessage(buffer);
+    std::string line = cleanLine(rawMessage);
     if (line.empty()) {
         return;
     }
@@ -2394,9 +3134,36 @@ void errorReportScriptError(const char* script, const char* format, va_list args
     if (!name.empty() && line.find(name) == std::string::npos) {
         line = cleanLine(name + ": " + line);
     }
+    std::string fullLine = cleanDiagnosticLine(rawMessage, kFullScriptLineLength);
+    if (!name.empty() && fullLine.find(name) == std::string::npos) {
+        fullLine = cleanDiagnosticLine(name + ": " + fullLine, kFullScriptLineLength);
+    }
 
     {
         std::lock_guard<std::mutex> lock(gMutex);
+        // Full unmasked diagnostic buffer (preserves hex opcodes like 0x8202).
+        if (!fullLine.empty()) {
+            bool foundFull = false;
+            for (auto it = gFullScriptErrors.begin(); it != gFullScriptErrors.end(); ++it) {
+                if (it->text == fullLine) {
+                    ScriptError err = *it;
+                    err.count++;
+                    gFullScriptErrors.erase(it);
+                    gFullScriptErrors.push_back(err);
+                    foundFull = true;
+                    break;
+                }
+            }
+            if (!foundFull) {
+                if (gFullScriptErrors.size() >= kFullScriptErrorsKept) {
+                    gFullScriptErrors.erase(gFullScriptErrors.begin());
+                    gFullScriptErrorsDropped++;
+                }
+                gFullScriptErrors.push_back({ fullLine });
+            }
+        }
+
+        // Legacy masked compact buffer for summary compatibility.
         for (auto it = gScriptErrors.begin(); it != gScriptErrors.end(); ++it) {
             if (it->text == line) {
                 // The latest last.
@@ -2417,18 +3184,31 @@ void errorReportScriptError(const char* script, const char* format, va_list args
         gContextChanged = gPlatformTextsDirty = true;
         syncSignalSnapshot();
     }
-    appendSessionLog("SCRIPT_ERR", line.c_str());
+    appendSessionLog("SCRIPT_ERR", !fullLine.empty() ? fullLine.c_str() : line.c_str());
 }
 
 void errorReportEvent(const char* text)
 {
-    std::string line = cleanLine(text != nullptr ? text : "");
+    std::string raw = text != nullptr ? text : "";
+    std::string line = cleanLine(raw);
     if (line.empty()) {
         return;
     }
+    std::string fullLine = cleanDiagnosticLine(raw, kFullEventLineLength);
 
     {
         std::lock_guard<std::mutex> lock(gMutex);
+        if (!fullLine.empty()) {
+            size_t fullKind = fullLine.find(": ");
+            if (fullKind != std::string::npos && !gFullEvents.empty() && gFullEvents.back().compare(0, fullKind + 2, fullLine, 0, fullKind + 2) == 0) {
+                gFullEvents.pop_back();
+            }
+            if (gFullEvents.size() >= kFullEventsKept) {
+                gFullEvents.erase(gFullEvents.begin());
+            }
+            gFullEvents.push_back(fullLine);
+        }
+
         // A run of one kind ("map tap: ...", "inventory: ...") is its latest
         // event: the taps don't push the rest out.
         size_t kind = line.find(": ");
@@ -2442,7 +3222,7 @@ void errorReportEvent(const char* text)
         gContextChanged = gPlatformTextsDirty = true;
         syncSignalSnapshot();
     }
-    appendSessionLog("EVENT", line.c_str());
+    appendSessionLog("EVENT", !fullLine.empty() ? fullLine.c_str() : line.c_str());
 }
 
 void errorReportFlush()
@@ -2570,6 +3350,25 @@ void errorReportFrame()
 std::string errorReportTestShown()
 {
     return gShownText;
+}
+
+std::string errorReportTestTabText(int tab)
+{
+    if (tab >= 0 && tab < 3 && !gShownTabText[tab].empty()) {
+        return gShownTabText[tab];
+    }
+    Problem manual;
+    manual.reason = ErrorReason::Manual;
+    if (tab == 0) {
+        return buildReport(manual).text;
+    }
+    if (tab == 1) {
+        return buildSessionInspectorText(manual);
+    }
+    if (tab == 2) {
+        return buildCrashInspectorText(manual);
+    }
+    return std::string();
 }
 
 std::string errorReportTestShownFitted(int less)

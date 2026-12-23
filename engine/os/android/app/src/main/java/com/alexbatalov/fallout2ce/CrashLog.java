@@ -95,9 +95,15 @@ final class CrashLog {
         writeToLogs(context, "hang_latest.log", content, null);
     }
 
-    static File createDiagnosticSnapshot(Context context, String reportText) {
+    static String buildFullDiagnosticText(Context context, String reportText, String category, String userNote) {
         StringBuilder sb = new StringBuilder();
         sb.append(buildHeader(context, "DIAGNOSTIC SNAPSHOT"));
+        if (category != null && !category.trim().isEmpty()) {
+            sb.append("Category: ").append(category.trim()).append("\n");
+        }
+        if (userNote != null && !userNote.trim().isEmpty()) {
+            sb.append("\n=== PLAYER NOTE ===\n").append(userNote.trim()).append("\n");
+        }
         if (reportText != null && !reportText.isEmpty()) {
             sb.append("\n=== CURRENT REPORT ===\n").append(reportText.trim()).append("\n");
         }
@@ -105,9 +111,12 @@ final class CrashLog {
         appendLogTail(sb, "session_prev.log", new File(privateLogsFolder(context), "session_prev.log"));
         appendLogTail(sb, "crash_latest.log", new File(privateLogsFolder(context), "crash_latest.log"));
         appendLogTail(sb, "hang_latest.log", new File(privateLogsFolder(context), "hang_latest.log"));
+        return sb.toString();
+    }
 
+    static File createDiagnosticSnapshot(Context context, String reportText) {
         String fileName = "diagnostic_" + timestamp() + ".log";
-        String text = sb.toString();
+        String text = buildFullDiagnosticText(context, reportText, null, null);
         File privateFile = writeToLogs(context, fileName, text, "diagnostic_");
         writeToLogs(context, "diagnostic_latest.log", text, null);
         return privateFile;

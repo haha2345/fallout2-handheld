@@ -149,6 +149,7 @@ public class MainActivity extends SDLActivity {
         }
 
         UpdateManager.initialize(this);
+        FeedbackManager.initialize(this);
         registerUpdateReceiver();
         super.onCreate(savedInstanceState);
         updateDisplayDensity();
@@ -549,6 +550,16 @@ public class MainActivity extends SDLActivity {
         return "";
     }
 
+    // One-click feedback relay bridge (error_report.cc).
+    public static void feedbackConfigure(String endpoint) { FeedbackManager.configureEndpoint(endpoint); }
+    public static void feedbackSubmit(String category, String summary, String userNote, String summaryReport, String engineFullText) {
+        FeedbackManager.submitAsync(category, summary, userNote, summaryReport, engineFullText);
+    }
+    public static int feedbackState() { return FeedbackManager.state(); }
+    public static String feedbackTicket() { return FeedbackManager.ticket(); }
+    public static String feedbackError() { return FeedbackManager.error(); }
+    public static void feedbackReset() { FeedbackManager.reset(); }
+
     // The native updater's non-blocking bridge (app_update.cc).
     public static void updateConfigure(String repository) { UpdateManager.configure(repository); }
     public static void updateCheck(boolean manual) { UpdateManager.check(manual); }
@@ -556,8 +567,10 @@ public class MainActivity extends SDLActivity {
     public static int updateError() { return UpdateManager.error(); }
     public static String updateString(int field) { return UpdateManager.string(field); }
     public static long[] updateProgress() { return UpdateManager.progress(); }
+    public static long[] updateSnapshot() { return UpdateManager.snapshot(); }
     public static boolean updateReady() { return UpdateManager.ready(); }
     public static void updateDownload() { UpdateManager.download(); }
+    public static void updatePause() { UpdateManager.pause(); }
     public static void updateCancel() { UpdateManager.cancel(); }
     public static void updateDelete() { UpdateManager.deleteDownload(); }
     public static void updateSetActive(boolean active) { UpdateManager.setActive(active); }

@@ -795,10 +795,10 @@
 {1700}{}{Lv.%d}
 {1701}{}{-> New Manual Slot}
 {1702}{}{Corrupt or unsupported save (will be cleared)}
-{1710}{}{Enable Built-in Cheats}
-{1711}{}{Off by default for purists; opens inside Control Center only}
-{1712}{}{Built-in Cheats}
-{1713}{}{Open Built-in Cheats}
+{1710}{}{Enable Protagonist Editor}
+{1711}{}{Off by default; opens from Control Center or Pause Menu}
+{1712}{}{Protagonist Editor}
+{1713}{}{Open Protagonist Editor}
 {1714}{}{Available in-game only}
 {1715}{}{Combat}
 {1716}{}{Stats}
@@ -858,3 +858,125 @@
 {1770}{}{Disabled}
 {1771}{}{Core fix & localization packs cannot be disabled}
 {1772}{}{Blocked: PC x86 memory mod causes crashes on Android}
+{1773}{}{Protagonist Editor}
+{1774}{}{Editor}
+{1775}{}{Status}
+{1776}{}{Stats}
+{1777}{}{Skills}
+{1778}{}{Perks}
+{1779}{}{Rep/Gear}
+{1780}{}{Runtime}
+{1781}{}{Revert Session}
+{1782}{}{Protagonist only - Vanilla SAVE.DAT}
+{1783}{}{Cure All Addictions}
+{1784}{}{Clear chem withdrawal perks, GVARs & timers}
+{1785}{}{Cure All}
+{1786}{}{Addicted}
+{1787}{}{Clean}
+{1788}{}{Reverted changes from this session}
+{1789}{}{All addictions cured}
+{1790}{}{Acquire the Highwayman first}
+{1791}{}{Carry Weight}
+{1792}{}{Max Hit Points}
+{1793}{}{Max Action Points}
+{1794}{}{Armor Class}
+{1795}{}{Critical Chance (%)}
+{1796}{}{Melee Damage}
+{1797}{}{Sequence}
+{1798}{}{Healing Rate}
+{1799}{}{Damage Resist (%)}
+{1800}{}{Radiation Resist (%)}
+{1801}{}{Poison Resist (%)}
+{1802}{}{Reset Bonuses to Perk Baseline}
+{1803}{}{Infinite Ammo (Protagonist)}
+{1804}{}{Keeps active guns topped up; never duplicates grenades}
+{1805}{}{Tag skill slots are full}
+{1806}{}{Combat 150%}
+{1807}{}{Utility 150%}
+{1808}{}{All 200%}
+{1809}{}{Owned}
+{1810}{}{Standard}
+{1811}{}{At most 2 traits can be selected}
+{1812}{}{Implants}
+{1813}{}{Traits}
+{1814}{}{Select}
+{1815}{}{Selected}
+{1816}{}{No owned perks yet}
+{1817}{}{Refill Held Weapon & +5 Ammo}
+{1818}{}{No magazine weapon equipped}
+{1819}{}{Detects active hand caliber automatically}
+{1820}{}{No town reputation for this map}
+{1821}{}{Clear Childkiller}
+{1822}{}{Clear Slaver}
+{1823}{}{Clear Berserker}
+{1824}{}{Skill Books & Medical Pack}
+{1825}{}{Adv. Power Armor MKII}
+{1826}{}{M72 Gauss Rifle (+2mm EC)}
+{1827}{}{Bozar (+.223 FMJ)}
+{1828}{}{YK42B Pulse Rifle (+MFC)}
+{1829}{}{Alien Blaster (+SEC)}
+{1830}{}{Solar Scorcher}
+{1831}{}{Mega Power Fist (+SEC)}
+{1832}{}{Pip-Boy Medical Enhancer}
+{1833}{}{Exit combat before switching gender}
+{1834}{}{XP}
+{1835}{}{Skill Pts}
+{1836}{}{Perk Picks}
+{1837}{}{Age}
+{1838}{}{Gender}
+{1839}{}{Male}
+{1840}{}{Female}
+{1841}{}{Switch}
+{1842}{}{Car Fuel}
+{1843}{}{Refill 100%}
+{1844}{}{SPECIAL Base Stats (1-10)}
+{1845}{}{Max All SPECIAL to 10}
+{1846}{}{Set All 10}
+{1847}{}{Permanent Derived Bonuses (F2SE)}
+{1848}{}{Karma, Infamy & Town Reputation}
+{1849}{}{Karma}
+{1850}{}{Zero}
+{1851}{}{Town}
+{1852}{}{Caps, Smart Ammo & Supply Packs}
+{1853}{}{Caps}
+{1854}{}{Refill}
+{1855}{}{Skill books, Doctor's Bag & Lingual Enhancer}
+{1856}{}{Single Endgame Gear (+1)}
+{1857}{}{Infinite Car Fuel}
+{1858}{}{Prevents Highwayman fuel cell drain on the world map}
+{1859}{}{Pause}
+{1860}{}{Resume}
+{1861}{}{Paused - progress saved}
+{1862}{}{Download interrupted. Partial progress kept.}
+{1863}{}{Clear Cache}
+{1864}{}{Mirror CDN}
+{1865}{}{GitHub Direct}
+{1866}{}{Download in BG}
+{1867}{}{Update downloaded in background. Save and return to the main menu to install.}
+{1868}{}{Download in background while playing; save and return to the main menu to install.}
+{1869}{}{Update paused (%d%%)}
+{1870}{}{Downloading in background (%d%%)}
+{1871}{}{Feedback}
+{1872}{}{Summary}
+{1873}{}{Full Scripts & Log}
+{1874}{}{Crash / Hang Stack}
+{1875}{}{Crash}
+{1876}{}{Hang}
+{1877}{}{Mod}
+{1878}{}{Save}
+{1879}{}{Idea}
+{1880}{}{Add note}
+{1881}{}{Describe steps or what happened...}
+{1882}{}{Done}
+{1883}{}{Sending...}
+{1884}{}{Sent to developer}
+{1885}{}{Queued offline (auto-retry)}
+{1886}{}{Send failed}
+{1887}{}{Send to Developer}
+{1888}{}{Copy tab}
+{1889}{}{(No crash or hang stack recorded yet)}
+{1890}{}{Offline outbox ready}
+{1891}{}{Complete Log Inspector}
+{1892}{}{Direct Relay}
+{1893}{}{No email app needed}
+{1894}{}{Hex opcodes preserved}

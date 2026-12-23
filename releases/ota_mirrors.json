@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "download_prefixes": [
+    "https://gh-proxy.com/",
+    "https://edgeone.gh-proxy.com/",
+    "https://ghproxy.monkeyray.net/",
+    "https://ghfile.geekertao.top/",
+    "https://v6.gh-proxy.org/"
+  ],
+  "api_prefixes": [
+    "https://gh-proxy.com/"
+  ]
+}

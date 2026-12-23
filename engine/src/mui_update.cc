@@ -19,6 +19,13 @@ namespace {
         return muiDecodeGameText(muiText(id, fallback));
     }
 
+    std::u32string formatPercentText(int id, const char* fallback, int percent)
+    {
+        char buffer[160];
+        snprintf(buffer, sizeof(buffer), muiText(id, fallback), percent);
+        return muiDecodeGameText(buffer);
+    }
+
     std::u32string bytes(long long value)
     {
         char buffer[64];
@@ -26,13 +33,43 @@ namespace {
         return muiDecodeUtf8(buffer) + U" " + muiDecodeGameText(muiText(436, "MB"));
     }
 
-    std::u32string updateError()
+    std::u32string speedText(long long speedBps)
+    {
+        char buffer[64];
+        if (speedBps >= 1024LL * 1024LL) {
+            snprintf(buffer, sizeof(buffer), "%.1f MB/s", speedBps / (1024.0 * 1024.0));
+        } else {
+            snprintf(buffer, sizeof(buffer), "%lld KB/s", std::max(speedBps, 0LL) / 1024LL);
+        }
+        return muiDecodeUtf8(buffer);
+    }
+
+    std::u32string routeLabel(AppUpdateRoute route)
+    {
+        if (route == AppUpdateRoute::DomesticMirror) {
+            return text(1864, "Mirror CDN");
+        }
+        if (route == AppUpdateRoute::Direct) {
+            return text(1865, "GitHub Direct");
+        }
+        return {};
+    }
+
+    int progressPercent(long long done, long long total)
+    {
+        if (total <= 0) return 0;
+        return std::clamp(static_cast<int>((done * 100LL) / total), 0, 100);
+    }
+
+    std::u32string updateError(long long done)
     {
         switch (appUpdateError()) {
         case AppUpdateError::Service:
             return text(416, "GitHub is temporarily unavailable. Try again later.");
         case AppUpdateError::Download:
-            return text(417, "Download interrupted. Try again.");
+            return done > 0
+                ? text(1862, "Download interrupted. Partial progress kept.")
+                : text(417, "Download interrupted. Try again.");
         case AppUpdateError::InvalidApk:
             return text(418, "The update file is damaged or signed with a different key.");
         case AppUpdateError::Install:
@@ -75,9 +112,6 @@ namespace {
             finished = true;
         }
 
-        // The update failed in a way only we can fix (its file's checks, the
-        // installer): the problem window (error_report.h), then this one
-        // again.
         bool report = false;
 
     private:
@@ -104,6 +138,7 @@ namespace {
         if (_game_user_wants_to_quit != GAME_QUIT_REQUEST_NONE || gGameLoaded) back();
         AppUpdateState state = appUpdateState();
         if (!finished) {
+            if (state == AppUpdateState::Error) automatic = false;
             if (state == AppUpdateState::Permission && installRequested) resumeInstall = true;
             if (state == AppUpdateState::Installing) installRequested = false;
             if (state == AppUpdateState::Downloaded && (automatic || resumeInstall)) install();
@@ -146,8 +181,13 @@ namespace {
         float buttonHeight = ui.dp(42.0f);
         MuiRect action = { inner.x, inner.bottom() - buttonHeight, inner.w, buttonHeight };
         bool ready = appUpdateReady();
+        long long done;
+        long long total;
+        appUpdateProgress(&done, &total);
+        bool showBar = state == AppUpdateState::Downloading || state == AppUpdateState::Paused
+            || (state == AppUpdateState::Error && appUpdateError() == AppUpdateError::Download && done > 0);
         bool installNote = state == AppUpdateState::Available || state == AppUpdateState::Downloaded;
-        float statusHeight = state == AppUpdateState::Error || state == AppUpdateState::Permission || installNote ? line * 3.0f : line * 2.0f;
+        float statusHeight = state == AppUpdateState::Error || state == AppUpdateState::Permission || installNote || showBar ? line * 3.0f : line * 2.0f;
         MuiRect status = { inner.x, action.y - statusHeight - ui.dp(8.0f), inner.w, statusHeight };
         MuiRect notes = { inner.x, heading.bottom() + ui.dp(8.0f), inner.w, std::max(0.0f, status.y - heading.bottom() - ui.dp(16.0f)) };
 
@@ -172,21 +212,31 @@ namespace {
         }
         muiPopClip();
 
-        long long done;
-        long long total;
-        appUpdateProgress(&done, &total);
         std::u32string message;
-        if (state == AppUpdateState::Error)
-            message = updateError();
-        else if (state == AppUpdateState::Permission)
+        if (state == AppUpdateState::Error) {
+            message = updateError(done);
+            if (done > 0 && total > 0 && appUpdateError() == AppUpdateError::Download) {
+                message += U" (" + bytes(done) + U" / " + bytes(total) + U")";
+            }
+        } else if (state == AppUpdateState::Permission) {
             message = text(420, "Allow updates to be installed from this app.");
-        else if (state == AppUpdateState::Downloading)
-            message = bytes(done) + U" / " + bytes(total);
-        else if (state == AppUpdateState::Installing)
+        } else if (state == AppUpdateState::Downloading) {
+            int pct = progressPercent(done, total);
+            long long speedBps = appUpdateSpeedBytesPerSec();
+            std::u32string route = routeLabel(appUpdateRoute());
+            message = bytes(done) + U" / " + bytes(total) + U" (" + muiDecodeUtf8(std::to_string(pct).c_str()) + U"%)";
+            if (speedBps > 0) message += U" · " + speedText(speedBps);
+            if (!route.empty()) message += U" · " + route;
+        } else if (state == AppUpdateState::Paused) {
+            int pct = progressPercent(done, total);
+            message = text(1861, "Paused - progress saved") + U": " + bytes(done) + U" / " + bytes(total)
+                + U" (" + muiDecodeUtf8(std::to_string(pct).c_str()) + U"%)";
+        } else if (state == AppUpdateState::Installing) {
             message = text(410, "Preparing installation…");
-        else {
+        } else {
             message = text(422, "Size:") + U" " + bytes(total);
         }
+
         float messageY = status.y;
         for (const auto& value : muiWrapText(message, status.w, ui.dp(12.0f))) {
             muiDrawTextAligned(value, { status.x, messageY, status.w, line }, ui.dp(12.0f), theme.textDim, MuiAlign::Start, MuiAlign::Center);
@@ -199,16 +249,37 @@ namespace {
                 messageY += noteLine;
             }
         }
-        if (state == AppUpdateState::Downloading) {
-            MuiRect track = { status.x, status.bottom() - ui.dp(4.0f), status.w, ui.dp(3.0f) };
-            muiFillRoundRect(track, ui.dp(1.5f), theme.button);
+        if (showBar) {
+            MuiRect track = { status.x, status.bottom() - ui.dp(6.0f), status.w, ui.dp(4.0f) };
+            muiFillRoundRect(track, ui.dp(2.0f), theme.button);
             float progress = total > 0 ? std::clamp(static_cast<float>(done) / total, 0.0f, 1.0f) : 0.0f;
-            muiFillRoundRect({ track.x, track.y, track.w * progress, track.h }, ui.dp(1.5f), theme.accent);
+            muiFillRoundRect({ track.x, track.y, track.w * progress, track.h }, ui.dp(2.0f),
+                state == AppUpdateState::Paused ? theme.textDim : theme.accent);
             ui.mark("update.progress", track);
         }
 
+        float gap = ui.dp(8.0f);
         if (state == AppUpdateState::Downloading) {
-            if (ui.button("update.cancel", action, text(429, "Cancel"))) {
+            float halfW = (action.w - gap) * 0.5f;
+            MuiRect leftBtn = { action.x, action.y, halfW, action.h };
+            MuiRect rightBtn = { action.x + halfW + gap, action.y, halfW, action.h };
+            if (ui.button("update.pause", leftBtn, text(1859, "Pause"), MuiButtonStyle::Primary)) {
+                automatic = false;
+                appUpdatePause();
+            }
+            if (ui.button("update.cancel", rightBtn, text(429, "Cancel"))) {
+                automatic = false;
+                appUpdateCancel();
+            }
+        } else if (state == AppUpdateState::Paused) {
+            float halfW = (action.w - gap) * 0.5f;
+            MuiRect leftBtn = { action.x, action.y, halfW, action.h };
+            MuiRect rightBtn = { action.x + halfW + gap, action.y, halfW, action.h };
+            if (ui.button("update.download", leftBtn, text(1860, "Resume"), MuiButtonStyle::Primary)) {
+                automatic = true;
+                appUpdateDownload();
+            }
+            if (ui.button("update.reset", rightBtn, text(1863, "Clear Cache"))) {
                 automatic = false;
                 appUpdateCancel();
             }
@@ -237,7 +308,10 @@ namespace {
 
 std::u32string muiUpdateStatus()
 {
-    switch (appUpdateState()) {
+    long long done = 0;
+    long long total = 0;
+    AppUpdateState state = appUpdateState();
+    switch (state) {
     case AppUpdateState::Checking:
         return text(412, "Checking…");
     case AppUpdateState::UpToDate:
@@ -245,11 +319,19 @@ std::u32string muiUpdateStatus()
     case AppUpdateState::NoAsset:
         return text(439, "No update is available for this device");
     case AppUpdateState::Downloading:
+        appUpdateProgress(&done, &total);
+        if (total > 0) {
+            return formatPercentText(1870, "Downloading in background (%d%%)", progressPercent(done, total));
+        }
         return text(409, "Downloading update…");
+    case AppUpdateState::Paused:
+        appUpdateProgress(&done, &total);
+        return formatPercentText(1869, "Update paused (%d%%)", progressPercent(done, total));
     case AppUpdateState::Installing:
         return text(410, "Preparing installation…");
     case AppUpdateState::Error:
-        return updateError();
+        appUpdateProgress(&done, &total);
+        return updateError(done);
     default:
         if (appUpdateReady()) return text(406, "Update ready");
         if (appUpdateHasRelease()) return text(405, "Update available");

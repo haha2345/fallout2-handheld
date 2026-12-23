@@ -725,6 +725,13 @@ int killsGetByType(KillType killType)
     return 0;
 }
 
+void killsSetByType(KillType killType, int count)
+{
+    if (killTypeIsValid(killType)) {
+        gKillsByType[killType] = count > 0 ? count : 0;
+    }
+}
+
 // 0x42D8C0 critter_kill_count_load
 int killsLoad(File* stream)
 {

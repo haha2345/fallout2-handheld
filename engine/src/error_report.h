@@ -126,6 +126,9 @@ void errorReportFrame();
 // engine would, with [detail].
 std::string errorReportTestText(ErrorReason reason);
 std::string errorReportTestShown();
+// Full unmasked diagnostic text for inspector tab [tab] (0 = summary,
+// 1 = full script errors & session log, 2 = crash/hang stacks).
+std::string errorReportTestTabText(int tab);
 // The text of the window showing, fitted to [less] characters less of a link
 // than it takes.
 std::string errorReportTestShownFitted(int less);

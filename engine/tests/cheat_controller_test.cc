@@ -165,6 +165,73 @@ int main()
         CHECK(badCount == 0);
     }
 
+    // 6. New Project 1 pure commands, single items, derived stats, and perk isolation.
+    {
+        CheatWorldContext ctx = validWorldContext();
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::CureAllAddictions, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustPerkOwed, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustAge, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ToggleGender, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::RechargeCarFuel, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::MaxAllSpecial, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustDerivedBonus, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ResetDerivedBonuses, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustSkillValue, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ApplySkillPreset, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ToggleTagSkill, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustPerkRank, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ToggleTrait, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustKarma, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::ClearInfamy, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::AdjustCurrentTownRep, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::RefillHeldWeaponAndSpawnAmmo, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::SpawnSingleItem, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::RevertSessionSnapshot, ctx));
+
+        ctx.inventoryOrDialogBlocking = true;
+        CHECK(!cheatEvaluateCommandAllowed(CheatCommandType::AdjustDerivedBonus, ctx));
+        CHECK(!cheatEvaluateCommandAllowed(CheatCommandType::AdjustPerkRank, ctx));
+        CHECK(!cheatEvaluateCommandAllowed(CheatCommandType::RevertSessionSnapshot, ctx));
+        CHECK(cheatEvaluateCommandAllowed(CheatCommandType::SetSustainToggle, ctx));
+
+        size_t singleCount = 0;
+        const CheatSingleItemSpec* singles = cheatGetEndgameSingleItems(&singleCount);
+        CHECK(singles != nullptr && singleCount == 8);
+        for (size_t i = 0; i < singleCount; i++) {
+            CHECK(singles[i].pid > 0);
+            CHECK(singles[i].fallbackName != nullptr && singles[i].fallbackName[0] != '\0');
+        }
+
+        size_t derivedCount = 0;
+        const CheatDerivedStatSpec* derived = cheatGetEditableDerivedStats(&derivedCount);
+        CHECK(derived != nullptr && derivedCount == 11);
+        for (size_t i = 0; i < derivedCount; i++) {
+            CHECK(derived[i].statId >= 0 && derived[i].statId < 35);
+            CHECK(derived[i].stepSmall > 0 && derived[i].stepLarge >= derived[i].stepSmall);
+            CHECK(derived[i].minEffective < derived[i].maxEffective);
+        }
+
+        // Perk safety isolation: equipment, addiction, debuff, and F1 stubs must be non-editable.
+        CHECK(cheatIsEquipmentOrAddictionPerk(53)); // Nuka Cola Addiction
+        CHECK(cheatIsEquipmentOrAddictionPerk(62)); // Powered Armor
+        CHECK(cheatIsEquipmentOrAddictionPerk(70)); // Jet Addiction
+        CHECK(cheatIsEquipmentOrAddictionPerk(72)); // Armor Charisma
+        CHECK(cheatIsEquipmentOrAddictionPerk(117)); // Weapon Enhanced Knockout
+        CHECK(cheatGetEffectiveMaxPerkRank(62, -1, 0) == 0);
+        CHECK(cheatGetEffectiveMaxPerkRank(70, -1, 0) == 0);
+        CHECK(cheatGetEffectiveMaxPerkRank(27, 1, 310) == 0); // Mental Block F1 stub
+        CHECK(cheatGetEffectiveMaxPerkRank(74, -1, 0) == 1);  // Dermal Impact Armor (curated)
+        CHECK(cheatGetEffectiveMaxPerkRank(26, 2, 12) == 2);  // Action Boy (standard)
+
+        // Default caliber ammo resolver sanity.
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(0) == -1);
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(15) == 359); // 2mm EC
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(5) == 34);   // .223 FMJ
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(3) == 38);   // SEC
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(4) == 39);   // MFC
+        CHECK(cheatResolveDefaultAmmoPidForCaliber(999) == -1);
+    }
+
     std::printf("cheat_controller_test: all checks passed\n");
     return EXIT_SUCCESS;
 }

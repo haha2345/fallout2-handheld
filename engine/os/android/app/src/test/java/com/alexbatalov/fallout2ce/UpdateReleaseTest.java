@@ -12,6 +12,9 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
 
 public class UpdateReleaseTest {
     @Test
@@ -101,6 +104,87 @@ public class UpdateReleaseTest {
     }
 
     @Test
+    public void mirrorPrefixAndTransportValidationBlockSsrfAndDowngrade() {
+        assertTrue(UpdateRelease.validMirrorPrefix(""));
+        assertTrue(UpdateRelease.validMirrorPrefix("https://gh-proxy.com/"));
+        assertTrue(UpdateRelease.validMirrorPrefix("https://edgeone.gh-proxy.com/"));
+        for (String bad : new String[] {
+            null,
+            "http://gh-proxy.com/",
+            "https://gh-proxy.com",
+            "https://gh-proxy.com/sub/",
+            "https://gh-proxy.com:8443/",
+            "https://user:pass@gh-proxy.com/",
+            "https://gh-proxy.com/?a=b/",
+            "https://127.0.0.1/",
+            "https://localhost/",
+            "https://10.0.0.1/",
+            "https://192.168.1.1/",
+            "https://172.16.0.1/",
+            "https://169.254.169.254/",
+            "https://gh-proxy.com/\r\n",
+        }) {
+            assertFalse(String.valueOf(bad), UpdateRelease.validMirrorPrefix(bad));
+        }
+        assertFalse(UpdateRelease.trustedTransportUrl("http://127.0.0.1:8080/a.apk", false));
+        assertTrue(UpdateRelease.trustedTransportUrl("http://127.0.0.1:8080/a.apk", true));
+        assertFalse(UpdateRelease.trustedTransportUrl("http://gh-proxy.com/https://github.com/a/b", true));
+    }
+
+    @Test
+    public void candidateDownloadUrlsDeduplicateAndIncludeDirectFallback() {
+        String canonical = "https://github.com/haha2345/fallout2-handheld/releases/download/v1.3.2/Fallout2-Handheld-HF162D-v1.3.2-arm64.apk";
+        List<String> urls = UpdateRelease.candidateDownloadUrls(canonical, Arrays.asList(
+            "https://extra.mirror.example/",
+            "https://gh-proxy.com/",
+            "http://insecure.mirror.example/",
+            "https://192.168.0.1/"
+        ));
+        assertEquals("https://extra.mirror.example/" + canonical, urls.get(0));
+        assertTrue(urls.contains("https://gh-proxy.com/" + canonical));
+        assertTrue(urls.contains(canonical));
+        assertEquals(canonical, urls.get(urls.size() - 1));
+        assertFalse(urls.contains("http://insecure.mirror.example/" + canonical));
+        assertFalse(urls.contains("https://192.168.0.1/" + canonical));
+        assertTrue(UpdateRelease.candidateDownloadUrls("https://evil.example/a.apk", Collections.emptyList()).isEmpty());
+    }
+
+    @Test
+    public void sidecarContentRangeRedirectAndChangelogParsersWork() {
+        String hex = "ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        String expected = "sha256:" + hex.toLowerCase(java.util.Locale.ROOT);
+        assertEquals(expected, UpdateRelease.parseSha256Sidecar(hex + "  app-arm64.apk\n", "app-arm64.apk"));
+        assertEquals(expected, UpdateRelease.parseSha256Sidecar(hex + " *app-arm64.apk\r\n", "app-arm64.apk"));
+        assertEquals(expected, UpdateRelease.parseSha256Sidecar("# comment\n" + hex + "\n", "app-arm64.apk"));
+        assertNull(UpdateRelease.parseSha256Sidecar(hex + "  other.apk\n", "app-arm64.apk"));
+        assertNull(UpdateRelease.parseSha256Sidecar("not-a-hash", "app-arm64.apk"));
+
+        assertArrayEquals(new long[] { 0, 511, 1024 }, UpdateRelease.parseContentRange("bytes 0-511/1024"));
+        assertNull(UpdateRelease.parseContentRange("bytes */1024"));
+        assertNull(UpdateRelease.parseContentRange("bytes 512-511/1024"));
+        assertNull(UpdateRelease.parseContentRange("bytes 0-1024/1024"));
+
+        assertTrue(UpdateRelease.hasZipMagic(new byte[] { 0x50, 0x4B, 0x03, 0x04, 0 }, 5));
+        assertFalse(UpdateRelease.hasZipMagic(new byte[] { '<', 'h', 't', 'm' }, 4));
+        assertTrue(UpdateRelease.isHtmlContentType("text/html; charset=utf-8"));
+        assertFalse(UpdateRelease.isHtmlContentType("application/vnd.android.package-archive"));
+
+        assertEquals("v1.3.3", UpdateRelease.extractTagFromRedirectLocation("https://github.com/haha2345/fallout2-handheld/releases/tag/v1.3.3"));
+        assertNull(UpdateRelease.extractTagFromRedirectLocation("https://github.com/haha2345/fallout2-handheld/releases/tag/v1.3.3-beta"));
+
+        assertEquals("Fallout2-Handheld-HF162D-v1.3.2-arm64.apk",
+            UpdateRelease.expectedHandheldAssetName("v1.3.2", new String[] { "arm64-v8a", "armeabi-v7a" }));
+        assertEquals("Fallout2-Handheld-HF162D-v1.3.2-x86_64.apk",
+            UpdateRelease.expectedHandheldAssetName("v1.3.2", new String[] { "x86_64" }));
+
+        String md = "# Changelog\n## v1.3.2\n- Faster OTA\n- Pause/Resume\n\n## v1.3.1\n- Older";
+        String notes = UpdateRelease.extractChangelogNotes(md, "v1.3.2");
+        assertTrue(notes.contains("Faster OTA"));
+        assertTrue(notes.contains("Pause/Resume"));
+        assertFalse(notes.contains("Older"));
+    }
+
+    @Test
     public void assetsMustBelongToTheSelectedRepositoryAndTag() {
         String repo = "owner/game";
         String tag = "v1.3.0-mobile.7";
@@ -137,7 +221,7 @@ public class UpdateReleaseTest {
     }
 
     @Test
-    public void everySignerMustMatchExactly() {
+    public void everySignerMustMatchExactlyAndReleasePackageIsPinned() {
         byte[][] a = { { 1, 2, 3 }, { 4, 5, 6 } };
         assertTrue(UpdateRelease.sameSigners(a, new byte[][] { { 4, 5, 6 }, { 1, 2, 3 } }));
         assertFalse(UpdateRelease.sameSigners(a, new byte[][] { { 1, 2, 3 }, { 1, 2, 3 } }));
@@ -146,6 +230,10 @@ public class UpdateReleaseTest {
         assertFalse(UpdateRelease.sameSigners(null, a));
         assertFalse(UpdateRelease.sameSigners(new byte[0][], new byte[0][]));
         assertFalse(UpdateRelease.sameSigners(new byte[][] { {} }, new byte[][] { {} }));
+
+        assertFalse(UpdateRelease.matchesPinnedReleaseSigner(UpdateRelease.RELEASE_PACKAGE, a));
+        assertFalse(UpdateRelease.matchesPinnedReleaseSigner(UpdateRelease.RELEASE_PACKAGE, null));
+        assertTrue(UpdateRelease.matchesPinnedReleaseSigner(UpdateRelease.RELEASE_PACKAGE + ".debug", a));
     }
 
     @Test
@@ -161,5 +249,6 @@ public class UpdateReleaseTest {
         assertEquals("*/*", UpdateManager.acceptHeaderForUrl(null));
         assertNull(UpdateManager.signers(null));
         assertArrayEquals(new long[] { 0, 0 }, UpdateManager.progress());
+        assertEquals(0, UpdateManager.snapshot()[3]);
     }
 }

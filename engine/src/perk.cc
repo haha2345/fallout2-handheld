@@ -732,6 +732,16 @@ int perkGetRank(Object* critter, Perk perk)
     return ranksData->ranks[perk];
 }
 
+void perkSetRankRaw(Object* critter, Perk perk, int rank)
+{
+    if (!perkIsValid(perk)) {
+        return;
+    }
+
+    PerkRankData* ranksData = perkGetRankData(critter);
+    ranksData->ranks[perk] = rank > 0 ? rank : 0;
+}
+
 // 0x496B90 perk_name
 char* perkGetName(Perk perk)
 {
@@ -747,6 +757,49 @@ int perkGetMaxRank(Perk perk)
         return 0;
     }
     return gPerkDescriptions[perk].maxRank;
+}
+
+int perkGetMinLevel(Perk perk)
+{
+    if (!perkIsValid(perk)) {
+        return 0;
+    }
+    return gPerkDescriptions[perk].minLevel;
+}
+
+int perkGetStatBonusContribution(Perk perk, Stat stat)
+{
+    if (!perkIsValid(perk) || !statIsValid(stat)) {
+        return 0;
+    }
+
+    const PerkDescription& desc = gPerkDescriptions[perk];
+    int contribution = 0;
+    if (desc.stat == stat) {
+        contribution += desc.statModifier;
+    }
+    if (desc.maxRank == -1 && stat >= STAT_FIRST && stat < PRIMARY_STAT_COUNT) {
+        contribution += desc.stats[stat];
+    }
+    return contribution;
+}
+
+int perkGetCritterBonusStatContribution(Object* critter, Stat stat)
+{
+    if (critter == nullptr || !statIsValid(stat)) {
+        return 0;
+    }
+
+    int total = 0;
+    PerkRankData* ranksData = perkGetRankData(critter);
+    for (int i = PERK_FIRST; i < PERK_COUNT; i++) {
+        int rank = ranksData->ranks[i];
+        if (rank <= 0) {
+            continue;
+        }
+        total += rank * perkGetStatBonusContribution(static_cast<Perk>(i), stat);
+    }
+    return total;
 }
 
 // 0x496BB4 perk_description

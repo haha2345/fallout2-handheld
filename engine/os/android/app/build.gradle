@@ -132,6 +132,7 @@ android {
         }
         versionCode 10000000 + verMajor * 100000 + verMinor * 1000 + verPatch
         versionName appVersion
+        buildConfigField "String", "FEEDBACK_RELAY_URL", "\"${project.findProperty('FEEDBACK_RELAY_URL') ?: (System.getenv('FALLOUT2_FEEDBACK_RELAY_URL') ?: '')}\""
 
         externalNativeBuild {
             cmake {

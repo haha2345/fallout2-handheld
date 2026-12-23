@@ -96,7 +96,7 @@ jobs:
       - name: Run Android JVM tests
         run: |
           set -euo pipefail
-          rm -rf /tmp/android-game-language-test /tmp/android-update-test
+          rm -rf /tmp/android-game-language-test /tmp/android-update-test /tmp/android-feedback-test
           javac -encoding UTF-8 -d /tmp/android-game-language-test \
             -sourcepath engine/os/android/app/src/main/java \
             engine/tests/android/GameLanguageTestMain.java
@@ -108,6 +108,12 @@ jobs:
             engine/tests/android/UpdateReleaseCompatibilityTestMain.java
           java -cp /tmp/android-update-test \
             com.alexbatalov.fallout2ce.UpdateReleaseCompatibilityTestMain
+
+          javac -encoding UTF-8 -d /tmp/android-feedback-test \
+            -sourcepath engine/os/android/app/src/main/java \
+            engine/tests/android/FeedbackClientCompatibilityTestMain.java
+          java -cp /tmp/android-feedback-test \
+            com.alexbatalov.fallout2ce.FeedbackClientCompatibilityTestMain
 
           (cd engine/os/android && bash ./gradlew --no-daemon testDebugUnitTest -PEXCLUDE_NATIVE_LIBS=true)
 

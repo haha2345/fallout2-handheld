@@ -74,6 +74,41 @@ final class ProblemDialog {
         scrollParams.topMargin = Math.round(8 * density);
         layout.addView(scroll, scrollParams);
 
+        // One-click direct send to developer email (woden3702@gmail.com).
+        Button directSend = new Button(activity);
+        String directLabel = texts.optString("directSend", "Send to developer (" + CrashLog.CONTACT_EMAIL + ")");
+        directSend.setText(directLabel);
+        directSend.setAllCaps(false);
+        LinearLayout.LayoutParams sendParams = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        sendParams.topMargin = Math.round(8 * density);
+        final android.os.Handler uiHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+        directSend.setOnClickListener(v -> {
+            directSend.setEnabled(false);
+            directSend.setText(texts.optString("sending", "Sending..."));
+            FeedbackManager.submitAsync("hang", title, "", report, report);
+            Runnable poll = new Runnable() {
+                @Override
+                public void run() {
+                    int st = FeedbackManager.state();
+                    if (st == FeedbackManager.STATE_SENDING) {
+                        uiHandler.postDelayed(this, 250L);
+                        return;
+                    }
+                    if (st == FeedbackManager.STATE_SENT) {
+                        String tk = FeedbackManager.ticket();
+                        directSend.setText(texts.optString("sentOk", "Sent") + (tk.isEmpty() ? "" : " (#" + tk + ")"));
+                    } else if (st == FeedbackManager.STATE_QUEUED_OFFLINE) {
+                        directSend.setText(texts.optString("queuedOffline", "Queued offline (auto-retry)"));
+                    } else {
+                        directSend.setText(directLabel);
+                        directSend.setEnabled(true);
+                    }
+                }
+            };
+            uiHandler.postDelayed(poll, 250L);
+        });
+        layout.addView(directSend, sendParams);
+
         LinearLayout channels = new LinearLayout(activity);
         channels.setOrientation(LinearLayout.HORIZONTAL);
         String emailLabel = texts.optString("emailLabel", "Email");

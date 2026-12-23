@@ -474,6 +474,10 @@ struct HandheldSettings {
     bool cheat_infinite_ap = false;
     bool cheat_god_mode = false;
     bool cheat_always_hit = false;
+    bool cheat_infinite_ammo = false;
+    bool cheat_infinite_car_fuel = false;
+    // Optional custom HTTPS relay endpoint override for one-click feedback.
+    std::string feedback_endpoint;
 };
 
 struct MapperSettings {
