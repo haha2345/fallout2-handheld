@@ -4,6 +4,41 @@
 
 ---
 
+## v1.3.3 (2026-12-23)
+
+本版本一次落地三大独立立项：**内置「废土主角修改器」六大分区升级**、**国内极速免费 OTA 在线更新与后台断点续传**、以及 **游戏内三标签完整报错诊断中心与零成本一键直发开发者邮箱（`woden3702@gmail.com`）**。全部功能均已通过 **WSL2 `ASan+UBSan`（`26/26` C++ 单测含新增 `diagnostic_sanitizer_test`）**、**Android Gradle JVM 单测（`112/112`）**、**3 项独立 `javac` CI 兼容性测试**、**Cloudflare Worker + Pages 国内免代理直连真实发信验收** 以及 **Android 15 模拟器多比例（`16:9` / `4:3`）全链路回归与截图验收**。
+
+### 核心更新与修复
+
+1. **内置「废土主角修改器」六大分区升级（`cheat_controller.{h,cc}` / `mui_cheats.cc` / `critter.{h,cc}` / `perk.{h,cc}` / `item.{h,cc}` / `combat.cc` / `worldmap.{h,cc}`）**
+   - **严格限定主角（`gDude`）作用域**：绝不影响队友或 NPC；支持在控制中心顶栏与游戏暂停菜单快捷打开（默认关闭，按需开启）。
+   - **六大功能页签**：① **状态**（一键回满 HP/AP、清毒、清辐、解除全部部位残废）；② **属性**（`S.P.E.C.I.A.L.` 基础七围直调）；③ **技能**（18 项技能数值与特长 Tag 切换）；④ **专长**（119 项常规专长 / 植入体 / 特征等级增减与「已拥有」筛选）；⑤ **声望物资**（业报声望、瓶盖、经验值、角色等级、最大负重加成及常用物资发放）；⑥ **无痕开关**（新增主角无限弹药与无限汽车能源，连同无限负重/无限 AP/上帝模式/95% 必中共 6 项仅存配置文件、零污染原生 `SAVE.DAT`）及基于会话快照的 **「撤回本次修改」**。
+
+2. **国内极速免费 OTA 在线更新与后台断点续传（`UpdateRelease.java` / `UpdateDownloader.java` / `UpdateManager.java` / `UpdateFileProvider.java` / `app_update.{h,cc}` / `mui_update.cc` / `releases/ota_mirrors.json`）**
+   - **多路 CDN 竞速与热更新镜像清单**：通过 4 路 jsDelivr CDN 动态拉取 `releases/ota_mirrors.json` 国内镜像列表，并发探活竞速选优并在故障时无缝切换备用线路；弹窗与后台进度条实时显示下载速度与线路标识（`国内加速` / `GitHub 直连`）。
+   - **真断点续传与游戏内后台静默下载**：支持 `HTTP 206 Range` + `64 KB` 原子块对齐续传、`ETag` / `Last-Modified` 校验、随时暂停/继续/清除缓存；游戏进行中可在 `设置 → 关于` 开启后台低优先级（`THREAD_PRIORITY_BACKGROUND`）非阻塞下载，不掉帧不影响游玩；下载完成后经严格 SHA-256 校验，并保留「存档并返回主菜单后再安装」的安全护栏。
+
+3. **游戏内三标签完整报错诊断中心与零成本一键直发邮箱（`diagnostic_sanitizer.h` / `error_report.{h,cc}` / `FeedbackClient.java` / `FeedbackManager.java` / `CrashLog.java` / `ProblemDialog.java` / `tools/feedback_relay_worker/` / `releases/feedback_endpoints.json`）**
+   - **完整报错查看器（保留原始十六进制错误码）**：修复原 `cleanLine` 将 `0x8202` 等十六进制错误码脱敏为 `…` 的问题；升级 `ReportScreen` 为三标签诊断中心：**「摘要报告」**、**「完整脚本与日志」**（首屏直显 `0x...` 原始错误码与全部 Mod 加载顺序，支持查看 64 条唯一脚本报错、64 条近期事件及 `session_latest/prev.log`）、**「崩溃与卡死堆栈」**（完整显示 `crash_latest.log` / `hang_latest.log`）。
+   - **零成本（\$0/月）国内直发 `woden3702@gmail.com`**：搭建 Cloudflare Pages（国内免代理直连主端点）+ Worker（备用端点）+ Google Apps Script → Gmail 双路免费转发器（服务端硬编码锁定收件邮箱，单 IP 限流、GZIP 解压、`256 KB` 上限拦截、工单号 `#F2-YYMMDD-XXXXXX` 回显），并支持 5 个分类标签、顶部「补充说明」输入框（修复弹窗按钮被底层页签拦截及点击穿透）、离线发件箱原子暂存与下次联网自动补发，以及 ANR/卡死系统弹窗一键直发。
+   - **三处约定反馈入口与三语对齐**：新增主菜单右上角 **`[问题反馈]`**、暂停菜单 **`[问题反馈]`** 与控制中心顶部栏 **`[问题反馈]`**（不占用游戏 HUD 与轮盘）；简/繁/英 `ce.msg` 对齐扩充至 **946** 条（`MiSans-Medium.ttf` 零缺字，繁体 CP950 零新增 `0x7D` 尾字节冲突），`ce_unit_tests` 扩充至 **26 项**，Android JVM 单测扩充至 **112 项**。
+
+### `v1.3.3` Android 15 模拟器（`16:9` / `4:3`）核心功能验收截图
+
+| 废土主角修改器 — 专长 / 植入体 / 特征（`16:9`） | 废土主角修改器 — 6 项无痕运行时开关（`16:9`） |
+| :---: | :---: |
+| ![v1.3.3 废土主角修改器专长页](docs/screenshots/v1.3.3/01_protagonist_editor_perks_v133.png) | ![v1.3.3 废土主角修改器无痕开关](docs/screenshots/v1.3.3/02_protagonist_editor_runtime_v133.png) |
+
+| OTA 国内加速与断点续传进度弹窗（`16:9`） | 游戏内后台非阻塞 OTA 下载（`16:9`） |
+| :---: | :---: |
+| ![v1.3.3 OTA 国内加速与断点续传](docs/screenshots/v1.3.3/03_ota_domestic_mirror_resume_v133.png) | ![v1.3.3 OTA 游戏内后台下载](docs/screenshots/v1.3.3/04_ota_ingame_background_v133.png) |
+
+| 三标签诊断中心 — 首屏直显 `0x8202` 与全部 Mod（`16:9`） | 控制中心顶栏 `[问题反馈]` 入口（`4:3`） |
+| :---: | :---: |
+| ![v1.3.3 完整报错诊断中心](docs/screenshots/v1.3.3/05_diagnostic_center_full_hex_log_v133.png) | ![v1.3.3 控制中心反馈入口 4:3](docs/screenshots/v1.3.3/06_feedback_entries_4x3_control_center_v133.png) |
+
+---
+
 ## v1.3.2 (2026-12-22)
 
 本版本聚焦 **社区高频体验精修与操控响应打磨**：落地任务顶部弹窗 RPU 精准对齐与防重播、手柄切页/触屏切页签后首按 `A` 键零丢键、探索跑图 60 FPS 保活与微卡顿消除、战斗 HUD 外置「自动战斗」一键胶囊开关、探索镜头平滑自动跟随、小地图关闭引导与长按地图键快捷恢复、以及控制中心内置 `mods_order.txt` Mod 可视化启停管理。全部改进已在 **WSL2 `ASan+UBSan`（`25/25` 含属性测试）**、**Android 15 模拟器多比例（`16:9` / `3:2` / `4:3 640×480`）** 与 **联想拯救者 Y700（2025，Android 16，3040×1904 @ 440dpi，16:10）** 实机完成闭环验收。

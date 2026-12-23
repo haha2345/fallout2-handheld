@@ -1,10 +1,10 @@
-# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.3.2`）
+# 辐射 2 HF 1.6.2D 安卓掌机版构建、验证与部署报告（`v1.3.3`）
 
-> **当前版本**：`v1.3.2`（`versionName=1.3.2`, `versionCode=10103002`；完整更新明细与截图见 [CHANGELOG.md](../CHANGELOG.md)）
+> **当前版本**：`v1.3.3`（`versionName=1.3.3`, `versionCode=10103003`；完整更新明细与截图见 [CHANGELOG.md](../CHANGELOG.md)）
 >
-> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（基线曾于 Retroid Pocket 6 / Android 13 实测）、`4:3`/`3:2` 小屏掌机（`640×480` / `720×960` / `1440×960` Android 15 模拟器实测）及 Android 16 3K 平板（联想拯救者 Y700 2025 `3040×1904 @ 440dpi` 实测）
+> **目标设备形态**：5.5 英寸 `1920×1080`（16:9 横屏）内置实体手柄安卓掌机（基线曾于 Retroid Pocket 6 / Android 13 实测）、`4:3`/`3:2` 小屏掌机（`640×480` / `720×960` / `1440×1080` / `1440×960` Android 15 模拟器实测）及 Android 16 3K 平板（联想拯救者 Y700 2025 `3040×1904 @ 440dpi` 实测）
 > **构建架构**：`arm64-v8a`（NDK `27.3.13750724` / CMake `3.22.1` / AGP `8.7.3` / Gradle `8.9`）
-> **当前验证范围**：**WSL2 `ASan+UBSan` `ce_unit_tests` `25/25`（新增 `handheld_invariants_property_test` 属性测试）、Android 15 模拟器多比例（`16:9 1920×1080` / `3:2 1440×960` / `4:3 640×480` & `720×960 @ 320dpi`）`handheld_v132_e2e` / `handheld_v132_combat_hud` / `handheld_quest_lifecycle` / `handheld_v130_4x3_e2e` 回归通过、联想拯救者 Y700（2025，Android 16，`3040×1904 @ 440dpi`）隔离沙盒实机回归（`handheld_v132_e2e`、`handheld_v132_combat_hud`、`handheld_quest_lifecycle`）3/3 通过且正式版冷启动无崩溃（5 张 `v1.3.2` 截图归档）、`script_serialization_test.py`（`2,328`/`608`）与 `verify_release.py --require-sha256` 正式验签归档**。
+> **当前验证范围**：**`v1.3.3`（三大立项：废土主角修改器六大分区 / 国内极速免费 OTA 后台断点续传 / 游戏内三标签完整报错诊断中心与零成本一键直发 `woden3702@gmail.com`）已通过 WSL2 `ASan+UBSan` `ce_unit_tests` `26/26`（新增 `diagnostic_sanitizer_test`）、Android Gradle JVM 单测 `112/112`（含 `ServerSocket` 回环 HTTP 测试）、3 项独立 `javac` CI 兼容性测试（`GameLanguageTestMain`、`UpdateReleaseCompatibilityTestMain`、`FeedbackClientCompatibilityTestMain`）、Cloudflare Worker + Pages 国内免代理直连真实 GZIP 邮件直发验证（`#F2-261222-511CE8` / `#F2-261222-0FD612`）、三语 `ce.msg` `946` 条对齐零缺字校验（繁体 CP950 零新增 `0x7D`）、Android 15 模拟器 `16:9` & `4:3` 端到端与 6 张归档截图目视验收，以及 `verify_release.py --require-sha256` 正式验签归档**。
 
 ---
 
@@ -12,8 +12,8 @@
 
 | 产物 | 路径 | 规格与校验状态 |
 | :--- | :--- | :--- |
-| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.3.2-arm64.apk` | `v1.3.2`（`10103002`），APK Signature Scheme v2 正式证书验签与 `ce.dat` 全量对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
-| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.3.2-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
+| **Release ARM64 APK** | `releases/Fallout2-Handheld-HF162D-v1.3.3-arm64.apk` | `v1.3.3`（`10103003`），APK Signature Scheme v2 正式证书验签与 `ce.dat` 全量对账通过；精确字节数与下载见 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) |
+| **APK SHA-256 校验文件** | `releases/Fallout2-Handheld-HF162D-v1.3.3-arm64.apk.sha256` | LF 格式标准侧车校验文件，由 `build_apk.ps1` 自动生成并经 `verify_release.py --require-sha256` 核验 |
 | **HF 1.6.2D 掌机兼容修复 DAT** | `releases/zz_hf162d_handheld_fix.dat` | `498,745` 字节，75 个条目（新增置顶 RPU 权威 `data\quests.txt`，通过 DAT2 排序 + zlib 解压校验） |
 | **物理 GBK `.ini` 与攻略覆盖层** | `releases/handheld_overlay/` | 7 个修复后 GBK `.ini`（无 BOM）+ 19 章纯文本全流程真实攻略 `handheld_guide.txt` |
 | **掌机专用 Mod 加载顺序** | `releases/mods_order_handheld.txt` | 调整 `talking_heads_audio.dat` 先于 `talking_heads.dat`；启用 `WM_CHS_v0.5`/`DOGMET`/`Z_UP_video`/`D_car`；置底修复包 |
