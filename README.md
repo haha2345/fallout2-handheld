@@ -1,10 +1,11 @@
-# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版) `v1.3.3`
+# Fallout 2 Handheld (HF 1.6.2D 安卓掌机深度定制版) `v1.3.4`
 
 基于 `fallout2-ce`（Community Edition 移动端分支）重构定制的《辐射 2》Android 掌机版，专为 **5.5 英寸 1080p（16:9 横屏）内置实体手柄安卓掌机**、`4:3 / 3:2` 小屏复古掌机与 Android 平板优化，完整适配 **HF 1.6.2D**（RPU 2.4.34 + 拓展队友 + 语音头像包 + 中文整合）。
 
-- **当前版本**：`v1.3.3`（见 [VERSION](VERSION)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
+- **当前版本**：`v1.3.4`（见 [VERSION](VERSION)，更新记录见 [CHANGELOG.md](CHANGELOG.md)，可直接前往 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载编译签名好的 APK）
 - **开源单仓库**：<https://github.com/haha2345/fallout2-handheld>（已整合 `engine/` C++/Android 引擎源码、构建工具与 HF 1.6.2D 掌机修复层）
 - **问题反馈 / 联系邮箱**：`woden3702@gmail.com`
+- **玩家交流 QQ 群**：`1141653394`
 
 ---
 
@@ -50,7 +51,8 @@
    - **三套实时主题与 `4:3 / 3:2` 紧凑适配**：支持在控制中心实时切换 `现代简绿 / 1998 工业风 / Pip-Boy 2000 复古磷光绿 CRT`（含声纳雷达轮盘与珊瑚红危险警示）及 `85% / 100% / 115%` UI 缩放预设；为 `4:3 / 3:2` 与 3.5 寸小屏重构背包/交易 2 栏布局、HUD 自动避让与 Android 动态密度 `320 dp` 短边保底；
    - **存档直接覆盖、内置金手指与 Zip64 大包导入引导**：存档页面支持直接覆盖已有手动档及快速档转正（配居中新旧存档对比确认弹窗，手柄默认焦点停在取消）；控制中心可按需开启内置金手指（默认关闭、不占轮盘，`SAVE.DAT` 100% 原生兼容）；修复 2–4 GiB Zip64 官方整合包导入偏移问题并在导入完成页清晰提示可安全删除原压缩包；
    - **体验与稳定性精修（`v1.3.2`）**：新增战斗 HUD 外置「自动战斗」一键胶囊开关（开启期间点击/长按/动画中/`B` 键均可即刻停火）、三档探索镜头平滑自动跟随、控制中心内置 `mods_order.txt` Mod 可视化启停管理、小地图长按地图键快捷恢复、RPU 丹恩城任务弹窗对齐防重播、跑图 60 FPS 保活与手柄切页首按 `A` 零丢键修复；
-   - **三大独立立项完整落地（`v1.3.3`）**：① **内置「废土主角修改器」**（六大分区：状态/属性/技能/119 项专长与特征/声望物资/6 项无痕开关含无限弹药与无限汽车能源 + 一键撤回本次修改，严格限定主角 `gDude`）；② **国内极速免费 OTA 在线更新**（4 路 jsDelivr 热更新镜像清单并发竞速、`HTTP 206` 断点续传与游戏内后台非阻塞下载、SHA-256 校验与主菜单安全安装护栏）；③ **游戏内三标签完整报错诊断中心与零成本一键直发邮箱**（首屏直显 `0x8202` 等原始十六进制错误码、全部 Mod 顺序及崩溃堆栈，通过 Cloudflare Pages 国内免代理直连 + Worker 双路转发直达 `woden3702@gmail.com`，主菜单/暂停菜单/控制中心三处直达，支持离线队列自动补发与卡死弹窗直发）。
+   - **三大独立立项完整落地（`v1.3.3`）**：① **内置「废土主角修改器」**（六大分区：状态/属性/技能/119 项专长与特征/声望物资/6 项无痕开关含无限弹药与无限汽车能源 + 一键撤回本次修改，严格限定主角 `gDude`）；② **国内极速免费 OTA 在线更新**（4 路 jsDelivr 热更新镜像清单并发竞速、`HTTP 206` 断点续传与游戏内后台非阻塞下载、SHA-256 校验与主菜单安全安装护栏）；③ **游戏内三标签完整报错诊断中心与零成本一键直发邮箱**（首屏直显 `0x8202` 等原始十六进制错误码、全部 Mod 顺序及崩溃堆栈，通过 Cloudflare Pages 国内免代理直连 + Worker 双路转发直达 `woden3702@gmail.com`，主菜单/暂停菜单/控制中心三处直达，支持离线队列自动补发与卡死弹窗直发）；
+   - **社区实机报错集中清零（`v1.3.4`）**：修复察觉专长查看目标 `snprintf` 崩溃（类型安全 `proto_format_safe.h`）、地图边缘地板光照越界崩溃、战斗动画结束空指针崩溃；中文 `.msg` 字段扩至 4096 并支持无 DBCS 重试与英文回退、彻底移除对话缺文本 `exit(1)` 强杀；修复失焦 `focus paused` 误报卡死弹窗，并为无应用帧崩溃补齐 Android Tombstone 堆栈兜底合并。
 6. **离线黑盒日志与崩溃追溯（无 PC 连接也可排障）**
    - 详见下方「离线崩溃与诊断日志」章节。
 
@@ -71,7 +73,7 @@
   - 下次启动时自动汇总最近崩溃弹窗提示，并永久归档最近 10 份报告。
 - **一键导出/分享日志**：
   - 在 **设定 → 关于 → 导出或分享诊断日志（分享）** 或 **回报问题** 弹窗点击 **分享**，会生成包含 `report + session_latest/prev + crash_latest + hang_latest` 的 `diagnostic_<timestamp>.log`，并通过系统 `ContentProvider` 拉起系统分享面板（兼容微信、QQ、邮件或另存至文件）。
-  - 也可通过电子邮件直接联系 `woden3702@gmail.com` 并附上该 `.log` 文件。
+  - 也可通过电子邮件直接联系 `woden3702@gmail.com` 或加入玩家交流 QQ 群 `1141653394` 并附上该 `.log` 文件。
 
 ---
 
@@ -81,7 +83,7 @@
 > 本开源仓库**不包含**任何受版权保护的《辐射 2》游戏本体资产（`master.dat`、`critter.dat`、`HF 1.6.2D` 整合包、构建产物 `.apk` 等）。请使用您合法拥有的正版《辐射 2》与相应补丁包。
 
 1. **获取安装包（推荐直接下载 GitHub Release 编译成品，或自行从源码构建）**
-   - 直接从 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载 `Fallout2-Handheld-HF162D-v1.3.3-arm64.apk`（或详见下方「从源码构建」本地生成）。
+   - 直接从 [GitHub Releases](https://github.com/haha2345/fallout2-handheld/releases) 下载 `Fallout2-Handheld-HF162D-v1.3.4-arm64.apk`（或详见下方「从源码构建」本地生成）。
 2. **导入游戏数据与掌机修复包**
    - 首次启动可通过 App 内置导入界面导入电脑端 **HF 1.6.2D** 游戏文件夹或压缩包（`.zip` / `.7z` / `.rar`）；
    - 将仓库 `releases/` 目录下的修复包与配置覆盖到设备的游戏目录（或直接运行 `tools/deploy_to_handheld.ps1`）：
@@ -119,7 +121,7 @@ python tools\audit_hf162d.py --game-dir "<你的 HF 1.6.2D 游戏目录>" --buil
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Variant Release -Abi arm64-v8a
 ```
 
-构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-v1.3.2-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
+构建完成后将输出至 `releases/Fallout2-Handheld-HF162D-v1.3.4-arm64.apk` 并自动生成 `.sha256` 校验文件，随后可运行离线整体验收脚本：
 
 ```powershell
 python tools\verify_release.py

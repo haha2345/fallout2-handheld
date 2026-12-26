@@ -47,6 +47,7 @@ public class MainActivity extends SDLActivity {
     // so SDL's thread gets live runtime density (even across wm size/density overrides).
     private static volatile float cachedDisplayDensity = 0.0f;
     private boolean noExit = false;
+    private boolean activityResumed = false;
     // The game played: its folder and its private one (Games.java).
     private Games.Game game;
     // The game's hang watchdog (error_report.h): the game runs on SDL's
@@ -430,6 +431,7 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityResumed = true;
         refreshSafeInsets();
         UpdateManager.resumed(true);
         // Frames stop while it's away: counted from now.
@@ -440,6 +442,7 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        activityResumed = false;
         watchHandler.removeCallbacks(watch);
         if (hangDialog != null) {
             hangDialog.dismiss();
@@ -593,6 +596,18 @@ public class MainActivity extends SDLActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             refreshSafeInsets();
+            if (activityResumed) {
+                watchdog.reset(SystemClock.uptimeMillis());
+                watchHandler.removeCallbacks(watch);
+                watchHandler.postDelayed(watch, WATCH_INTERVAL_MS);
+            }
+        } else {
+            // Notification shade, Game Turbo/Space overlay, or floating window
+            // pauses SDL via nativePause() without triggering onPause().
+            watchHandler.removeCallbacks(watch);
+            if (hangDialog != null) {
+                hangDialog.dismiss();
+            }
         }
     }
 

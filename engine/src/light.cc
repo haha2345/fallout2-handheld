@@ -68,7 +68,7 @@ int lightGetTileIntensity(MapElevation elevation, int tile)
         return 0;
     }
 
-    return std::min(gTileIntensity[elevation][tile], LIGHT_INTENSITY_MAX);
+    return std::clamp(gTileIntensity[elevation][tile], 0, LIGHT_INTENSITY_MAX);
 }
 
 // 0x47A9C4 light_get_tile_true

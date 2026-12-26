@@ -5844,7 +5844,7 @@ void _combat_anim_finished()
     if (_combat_cleanup_enabled) {
         _combat_cleanup_enabled = false;
 
-        Object* weapon = critterGetWeaponForHitMode(_main_ctd.attacker, _main_ctd.hitMode);
+        Object* weapon = _main_ctd.attacker != nullptr ? critterGetWeaponForHitMode(_main_ctd.attacker, _main_ctd.hitMode) : nullptr;
         if (weapon != nullptr) {
             if (ammoGetCapacity(weapon) > 0) {
                 if (_main_ctd.attacker == gDude && cheatInfiniteAmmoActive()) {
@@ -5873,8 +5873,8 @@ void _combat_anim_finished()
         }
 
         if (_scr_end_combat()) {
-            if ((gDude->data.critter.combat.results & DAM_KNOCKED_OUT) != DAM_NONE) {
-                if (attacker->data.critter.combat.team == gDude->data.critter.combat.team) {
+            if (gDude != nullptr && (gDude->data.critter.combat.results & DAM_KNOCKED_OUT) != DAM_NONE) {
+                if (attacker == nullptr || attacker->data.critter.combat.team == gDude->data.critter.combat.team) {
                     _combat_ending_guy = gDude->data.critter.combat.whoHitMe;
                 } else {
                     _combat_ending_guy = attacker;
@@ -5882,9 +5882,9 @@ void _combat_anim_finished()
             }
         }
 
-        attackInit(&_main_ctd, _main_ctd.attacker, nullptr, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
+        attackInit(&_main_ctd, attacker, nullptr, HIT_MODE_PUNCH, HIT_LOCATION_TORSO);
 
-        if ((attacker->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_KNOCKED_DOWN)) != DAM_NONE) {
+        if (attacker != nullptr && (attacker->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_KNOCKED_DOWN)) != DAM_NONE) {
             if ((attacker->data.critter.combat.results & (DAM_KNOCKED_OUT | DAM_DEAD | DAM_LOSE_TURN)) == DAM_NONE) {
                 _combat_standup(attacker);
             }

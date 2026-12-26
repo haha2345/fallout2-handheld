@@ -7,7 +7,11 @@ import org.junit.Test;
 
 public class HangWatchdogTest {
     private static long state(long frames, boolean loading) {
-        return (frames << 1) | (loading ? 1 : 0);
+        return state(frames, false, loading);
+    }
+
+    private static long state(long frames, boolean paused, boolean loading) {
+        return (frames << 2) | (paused ? HangWatchdog.PAUSED_BIT : 0L) | (loading ? HangWatchdog.LOADING_BIT : 0L);
     }
 
     @Test
@@ -41,5 +45,20 @@ public class HangWatchdogTest {
         watchdog.waited(200000);
         assertFalse(watchdog.stalled(200000 + HangWatchdog.LIMIT_MS - 1, state(5, false)));
         assertTrue(watchdog.stalled(200000 + HangWatchdog.LIMIT_MS, state(5, false)));
+    }
+
+    @Test
+    public void pausedUnfocusedStateNeverStallsAndRestartsClockOnResume() {
+        HangWatchdog watchdog = new HangWatchdog();
+        watchdog.reset(0);
+        assertFalse(watchdog.stalled(0, state(42, false, false)));
+        assertFalse(watchdog.stalled(15000, state(42, true, false)));
+        assertFalse(watchdog.stalled(15000 + HangWatchdog.LOADING_LIMIT_MS * 2, state(42, true, false)));
+        assertFalse(watchdog.stalled(15000 + HangWatchdog.LOADING_LIMIT_MS * 2, state(42, true, true)));
+        // Returning from focus pause restarts the 20s stall timer cleanly.
+        long resumedAt = 200000;
+        assertFalse(watchdog.stalled(resumedAt, state(42, true, false)));
+        assertFalse(watchdog.stalled(resumedAt + HangWatchdog.LIMIT_MS - 1, state(42, false, false)));
+        assertTrue(watchdog.stalled(resumedAt + HangWatchdog.LIMIT_MS, state(42, false, false)));
     }
 }

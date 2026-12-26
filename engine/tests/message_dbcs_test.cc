@@ -629,7 +629,8 @@ void testBoundaryConditionsAndLeakFreeFailure()
         fallout::messageListFree(&list);
     }
 
-    // MESSAGE_LIST_ITEM_FIELD_MAX_SIZE (1024) boundary for 2-byte DBCS pairs and 1-byte chars.
+    // MESSAGE_LIST_ITEM_FIELD_MAX_SIZE (4096) boundary: oversized fields truncate cleanly
+    // (without splitting a 2-byte DBCS sequence) and keep loading subsequent entries.
     {
         const size_t maxChars = MESSAGE_LIST_ITEM_FIELD_MAX_SIZE - 1;
         std::string okDbcs = "{1}{}{" + std::string(maxChars - 2, 'a') + "\xB6\x7D}\n";
@@ -639,9 +640,12 @@ void testBoundaryConditionsAndLeakFreeFailure()
         assert(getMessageText(&list, 1).size() == maxChars);
         fallout::messageListFree(&list);
 
-        std::string overflowDbcs = "{1}{}{" + std::string(maxChars - 1, 'a') + "\xB6\x7D}\n";
+        std::string overflowDbcs = "{1}{}{" + std::string(maxChars - 1, 'a') + "\xB6\x7D}\n{2}{}{after}\n";
         assert(fallout::messageListInit(&list));
-        assert(!fallout::messageListLoadFromFile(&list, openMemoryStream(overflowDbcs), "text\\cht\\game\\max_ovf.msg"));
+        assert(fallout::messageListLoadFromFile(&list, openMemoryStream(overflowDbcs), "text\\cht\\game\\max_ovf.msg"));
+        assert(list.entries_num == 2);
+        assert(getMessageText(&list, 1).size() == maxChars - 1);
+        assert(getMessageText(&list, 2) == "after");
         fallout::messageListFree(&list);
 
         std::string okAscii = "{1}{}{" + std::string(maxChars, 'x') + "}\n";
@@ -650,9 +654,51 @@ void testBoundaryConditionsAndLeakFreeFailure()
         assert(getMessageText(&list, 1).size() == maxChars);
         fallout::messageListFree(&list);
 
-        std::string overflowAscii = "{1}{}{" + std::string(maxChars + 1, 'x') + "}\n";
+        std::string overflowAscii = "{1}{}{" + std::string(maxChars + 50, 'x') + "}\n{2}{}{next}\n";
         assert(fallout::messageListInit(&list));
-        assert(!fallout::messageListLoadFromFile(&list, openMemoryStream(overflowAscii), "text\\english\\game\\ascii_ovf.msg"));
+        assert(fallout::messageListLoadFromFile(&list, openMemoryStream(overflowAscii), "text\\english\\game\\ascii_ovf.msg"));
+        assert(list.entries_num == 2);
+        assert(getMessageText(&list, 1).size() == maxChars);
+        assert(getMessageText(&list, 2) == "next");
+        fallout::messageListFree(&list);
+
+        // 2000-byte Chinese dialog entry succeeds intact (previously failed at 1024).
+        std::string longUtf8Body;
+        while (longUtf8Body.size() < 2000) {
+            longUtf8Body += "\xE4\xBD\xA0\xE5\xA5\xBD"; // "你好" (6 bytes)
+        }
+        std::string longUtf8 = "\xEF\xBB\xBF{1}{}{" + longUtf8Body + "}\n";
+        assert(fallout::messageListInit(&list));
+        assert(fallout::messageListLoadFromFile(&list, openMemoryStream(longUtf8), "text\\chinese\\dialog\\long.msg"));
+        assert(getMessageText(&list, 1) == longUtf8Body);
+        fallout::messageListFree(&list);
+    }
+
+    // P1-1 regression: UTF-8 without BOM containing '。' (E3 80 82, trailing 0x82 eats '}' in GBK)
+    // retries with MessageDbcsMode::None and succeeds.
+    {
+        resetEnv();
+        fallout::settings.system.language = "chinese";
+        gVirtualFiles["text/chinese/dialog/utf8_nobom.msg"] = "{100}{}{\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82}\n";
+        fallout::MessageList list = {};
+        assert(fallout::messageListInit(&list));
+        assert(fallout::messageListLoadInLanguage(&list, "dialog\\utf8_nobom.msg", "chinese"));
+        assert(list.entries_num == 1);
+        assert(getMessageText(&list, 100) == "\xE4\xBD\xA0\xE5\xA5\xBD\xE3\x80\x82");
+        fallout::messageListFree(&list);
+    }
+
+    // P1-1 regression: unrecoverable corrupted localized .msg falls back cleanly to English.
+    {
+        resetEnv();
+        fallout::settings.system.language = "chinese";
+        gVirtualFiles["text/chinese/dialog/corrupt.msg"] = "{1}{}{partial}\n}\n{2}{}{broken\n";
+        gVirtualFiles["text/english/dialog/corrupt.msg"] = "{1}{}{English line}\n";
+        fallout::MessageList list = {};
+        assert(fallout::messageListInit(&list));
+        assert(fallout::messageListLoadInLanguage(&list, "dialog\\corrupt.msg", "chinese"));
+        assert(list.entries_num == 1);
+        assert(getMessageText(&list, 1) == "English line");
         fallout::messageListFree(&list);
     }
 }

@@ -34,6 +34,7 @@
 #include "party_member.h"
 #include "perk.h"
 #include "proto.h"
+#include "proto_format_safe.h"
 #include "queue.h"
 #include "random.h"
 #include "scripts.h"
@@ -245,7 +246,9 @@ int objectLookAtFunc(Object* critter, Object* target, void (*fn)(const char* str
             const char* objectName = objectGetName(target);
 
             char formattedText[260];
-            snprintf(formattedText, sizeof(formattedText), messageListItem.text, objectName);
+            formatProtoMsg(formattedText, sizeof(formattedText), messageListItem.text, {
+                ProtoFormatArg::makeStr(objectName),
+            });
 
             fn(formattedText);
         }
@@ -356,8 +359,10 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                     exit(1);
                 }
 
-                char format[80];
-                snprintf(format, sizeof(format), "%s%s", hpMessageListItem.text, weaponMessageListItem.text);
+                char format[256];
+                snprintf(format, sizeof(format), "%s%s",
+                    hpMessageListItem.text != nullptr ? hpMessageListItem.text : "",
+                    weaponMessageListItem.text != nullptr ? weaponMessageListItem.text : "");
 
                 if (ammoGetCaliber(item2) != CALIBER_TYPE_NONE) {
                     const ProtoId ammoTypeProtoId = weaponGetAmmoTypeProtoId(item2);
@@ -367,23 +372,23 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                     const char* weaponName = objectGetName(item2);
                     const int maxiumHitPoints = critterGetStat(target, STAT_MAXIMUM_HIT_POINTS);
                     const int currentHitPoints = critterGetStat(target, STAT_CURRENT_HIT_POINTS);
-                    snprintf(formattedText, sizeof(formattedText),
-                        format,
-                        currentHitPoints,
-                        maxiumHitPoints,
-                        weaponName,
-                        ammoQuantity,
-                        ammoCapacity,
-                        ammoName);
+                    formatProtoMsg(formattedText, sizeof(formattedText), format, {
+                        ProtoFormatArg::makeInt(currentHitPoints),
+                        ProtoFormatArg::makeInt(maxiumHitPoints),
+                        ProtoFormatArg::makeStr(weaponName),
+                        ProtoFormatArg::makeInt(ammoQuantity),
+                        ProtoFormatArg::makeInt(ammoCapacity),
+                        ProtoFormatArg::makeStr(ammoName),
+                    });
                 } else {
                     const char* weaponName = objectGetName(item2);
                     const int maxiumHitPoints = critterGetStat(target, STAT_MAXIMUM_HIT_POINTS);
                     const int currentHitPoints = critterGetStat(target, STAT_CURRENT_HIT_POINTS);
-                    snprintf(formattedText, sizeof(formattedText),
-                        format,
-                        currentHitPoints,
-                        maxiumHitPoints,
-                        weaponName);
+                    formatProtoMsg(formattedText, sizeof(formattedText), format, {
+                        ProtoFormatArg::makeInt(currentHitPoints),
+                        ProtoFormatArg::makeInt(maxiumHitPoints),
+                        ProtoFormatArg::makeStr(weaponName),
+                    });
                 }
             } else {
                 MessageListItem endingMessageListItem;
@@ -401,8 +406,11 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
 
                 const int maxiumHitPoints = critterGetStat(target, STAT_MAXIMUM_HIT_POINTS);
                 const int currentHitPoints = critterGetStat(target, STAT_CURRENT_HIT_POINTS);
-                snprintf(formattedText, sizeof(formattedText), hpMessageListItem.text, currentHitPoints, maxiumHitPoints);
-                stringAppend(formattedText, endingMessageListItem.text);
+                formatProtoMsg(formattedText, sizeof(formattedText), hpMessageListItem.text, {
+                    ProtoFormatArg::makeInt(currentHitPoints),
+                    ProtoFormatArg::makeInt(maxiumHitPoints),
+                });
+                stringAppend(formattedText, endingMessageListItem.text != nullptr ? endingMessageListItem.text : "");
             }
         } else {
             int crippledMsgIdOffset = critterIsCrippled(target) ? -2 : 0;
@@ -446,7 +454,9 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                     exit(1);
                 }
 
-                snprintf(formattedText, sizeof(formattedText), msg.text, hpMessageListItem.text);
+                formatProtoMsg(formattedText, sizeof(formattedText), msg.text, {
+                    ProtoFormatArg::makeStr(hpMessageListItem.text),
+                });
             } else {
                 // %s %s
                 msg.num = 521 + crippledMsgIdOffset;
@@ -463,7 +473,9 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                     exit(1);
                 }
 
-                snprintf(formattedText, sizeof(formattedText), prefixMsg.text, hpMessageListItem.text);
+                formatProtoMsg(formattedText, sizeof(formattedText), prefixMsg.text, {
+                    ProtoFormatArg::makeStr(hpMessageListItem.text),
+                });
             }
         }
 
@@ -503,9 +515,11 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
             }
 
             if (car != 0) {
-                snprintf(formattedText, sizeof(formattedText), carMessageListItem.text, 100 * wmCarGasAmount() / 80000);
+                formatProtoMsg(formattedText, sizeof(formattedText), carMessageListItem.text, {
+                    ProtoFormatArg::makeInt(100 * wmCarGasAmount() / 80000),
+                });
             } else {
-                stringCopy(formattedText, carMessageListItem.text);
+                stringCopy(formattedText, carMessageListItem.text != nullptr ? carMessageListItem.text : "");
             }
 
             fn(formattedText);
@@ -526,7 +540,11 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 const char* ammoName = protoGetName(ammoTypeProtoId);
                 int ammoCapacity = ammoGetCapacity(target);
                 int ammoQuantity = ammoGetQuantity(target);
-                snprintf(formattedText, sizeof(formattedText), weaponMessageListItem.text, ammoQuantity, ammoCapacity, ammoName);
+                formatProtoMsg(formattedText, sizeof(formattedText), weaponMessageListItem.text, {
+                    ProtoFormatArg::makeInt(ammoQuantity),
+                    ProtoFormatArg::makeInt(ammoCapacity),
+                    ProtoFormatArg::makeStr(ammoName),
+                });
                 fn(formattedText);
             }
         } else if (itemType == ITEM_TYPE_AMMO) {
@@ -544,9 +562,9 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 exit(1);
             }
 
-            snprintf(formattedText, sizeof(formattedText),
-                ammoMessageListItem.text,
-                ammoGetArmorClassModifier(target));
+            formatProtoMsg(formattedText, sizeof(formattedText), ammoMessageListItem.text, {
+                ProtoFormatArg::makeInt(ammoGetArmorClassModifier(target)),
+            });
             if (fn == gameDialogRenderSupplementaryMessage) {
                 strcat(ammoFormattedText, formattedText);
             } else {
@@ -559,9 +577,9 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 exit(1);
             }
 
-            snprintf(formattedText, sizeof(formattedText),
-                ammoMessageListItem.text,
-                ammoGetDamageResistanceModifier(target));
+            formatProtoMsg(formattedText, sizeof(formattedText), ammoMessageListItem.text, {
+                ProtoFormatArg::makeInt(ammoGetDamageResistanceModifier(target)),
+            });
             if (fn == gameDialogRenderSupplementaryMessage) {
                 strcat(ammoFormattedText, ", ");
                 strcat(ammoFormattedText, formattedText);
@@ -575,10 +593,10 @@ int objectExamineFunc(Object* critter, Object* target, void (*fn)(const char* st
                 exit(1);
             }
 
-            snprintf(formattedText, sizeof(formattedText),
-                ammoMessageListItem.text,
-                ammoGetDamageMultiplier(target),
-                ammoGetDamageDivisor(target));
+            formatProtoMsg(formattedText, sizeof(formattedText), ammoMessageListItem.text, {
+                ProtoFormatArg::makeInt(ammoGetDamageMultiplier(target)),
+                ProtoFormatArg::makeInt(ammoGetDamageDivisor(target)),
+            });
             if (fn == gameDialogRenderSupplementaryMessage) {
                 strcat(ammoFormattedText, ", ");
                 strcat(ammoFormattedText, formattedText);

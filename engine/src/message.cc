@@ -77,8 +77,14 @@ struct MessageStream {
 static bool _message_find(MessageList* msg, int num, int* out_index);
 static bool _message_add(MessageList* msg, MessageListItem* new_entry);
 static bool _message_parse_number(int* out_num, const char* str);
-static int _message_load_field(MessageStream* stream, char* str, MessageDbcsMode dbcsMode);
+static int _message_load_field(MessageStream* stream, char* str, size_t capacity, MessageDbcsMode dbcsMode);
 static bool messageListLoadFromFileWithMode(MessageList* messageList, File* stream, const char* name, MessageDbcsMode dbcsMode);
+
+static void resetMessageList(MessageList* messageList)
+{
+    messageListFree(messageList);
+    messageListInit(messageList);
+}
 
 static bool isPathSeparator(char ch)
 {
@@ -421,7 +427,35 @@ bool messageListLoadInLanguage(MessageList* messageList, const char* path, const
     }
 
     MessageDbcsMode primaryMode = isEnglish ? MessageDbcsMode::None : messageDbcsModeForLanguage(language);
-    if (!messageListLoadFromFileWithMode(messageList, file_ptr, localized_path, primaryMode)) {
+    bool loaded = messageListLoadFromFileWithMode(messageList, file_ptr, localized_path, primaryMode);
+    if (!loaded) {
+        resetMessageList(messageList);
+        // Retry localized file without DBCS parsing (handles UTF-8 .msg files without BOM
+        // whose trailing multi-byte sequence 0x81..0xFE could swallow a closing '}').
+        if (primaryMode != MessageDbcsMode::None) {
+            File* retryFile = fileOpen(localized_path, "rt");
+            if (retryFile != nullptr) {
+                loaded = messageListLoadFromFileWithMode(messageList, retryFile, localized_path, MessageDbcsMode::None);
+                if (!loaded) {
+                    resetMessageList(messageList);
+                }
+            }
+        }
+    }
+
+    if (!loaded && !isEnglish) {
+        snprintf(localized_path, sizeof(localized_path), "%s\\%s\\%s", "text", ENGLISH, path);
+        File* englishFile = fileOpen(localized_path, "rt");
+        if (englishFile != nullptr) {
+            isEnglish = true;
+            loaded = messageListLoadFromFileWithMode(messageList, englishFile, localized_path, MessageDbcsMode::None);
+            if (!loaded) {
+                resetMessageList(messageList);
+            }
+        }
+    }
+
+    if (!loaded) {
         return false;
     }
 
@@ -464,8 +498,8 @@ static bool messageListLoadFromFileWithMode(MessageList* messageList, File* stre
 {
     File* file_ptr = stream;
     const char* localized_path = name;
-    char num[MESSAGE_LIST_ITEM_FIELD_MAX_SIZE];
-    char audio[MESSAGE_LIST_ITEM_FIELD_MAX_SIZE];
+    char num[64];
+    char audio[256];
     char text[MESSAGE_LIST_ITEM_FIELD_MAX_SIZE];
     int rc;
     bool success = false;
@@ -489,17 +523,17 @@ static bool messageListLoadFromFileWithMode(MessageList* messageList, File* stre
     entry.text = text;
 
     while (1) {
-        rc = _message_load_field(&messageStream, num, dbcsMode);
+        rc = _message_load_field(&messageStream, num, sizeof(num), dbcsMode);
         if (rc != 0) {
             break;
         }
 
-        if (_message_load_field(&messageStream, audio, dbcsMode) != 0) {
+        if (_message_load_field(&messageStream, audio, sizeof(audio), dbcsMode) != 0) {
             debugPrint("\nError loading audio field.\n", localized_path);
             goto err;
         }
 
-        if (_message_load_field(&messageStream, text, dbcsMode) != 0) {
+        if (_message_load_field(&messageStream, text, sizeof(text), dbcsMode) != 0) {
             debugPrint("\nError loading text field.\n", localized_path);
             goto err;
         }
@@ -705,23 +739,26 @@ static bool _message_parse_number(int* out_num, const char* str)
     return success;
 }
 
-// Read next message file field, the `str` should be at least
-// `MESSAGE_LIST_ITEM_FIELD_MAX_SIZE` bytes long.
+// Read next message file field, the `str` should be at least `capacity` bytes long.
+// Oversized fields are truncated cleanly (without splitting a 2-byte DBCS sequence)
+// while continuing to consume until the closing '}' so one long line never fails the file.
 //
 // Returns:
 // 0 - ok
 // 1 - eof
 // 2 - mismatched delimeters
 // 3 - unterminated field
-// 4 - limit exceeded (> `MESSAGE_LIST_ITEM_FIELD_MAX_SIZE`)
 //
 // 0x484FB4 message_load_field
-static int _message_load_field(MessageStream* stream, char* str, MessageDbcsMode dbcsMode)
+static int _message_load_field(MessageStream* stream, char* str, size_t capacity, MessageDbcsMode dbcsMode)
 {
     int ch;
-    int len;
+    size_t len = 0;
+    bool truncated = false;
 
-    len = 0;
+    if (capacity == 0) {
+        return 4;
+    }
 
     while (1) {
         ch = stream->readByte();
@@ -766,37 +803,44 @@ static int _message_load_field(MessageStream* stream, char* str, MessageDbcsMode
                 return 3;
             }
             if (isMessageDbcsTrailByte(trail, dbcsMode)) {
-                if (len + 2 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
-                    debugPrint("\nError reading message file - text exceeds limit.\n");
-                    return 4;
+                if (!truncated) {
+                    if (len + 2 >= capacity) {
+                        truncated = true;
+                    } else {
+                        *(str + len) = static_cast<char>(ch);
+                        *(str + len + 1) = static_cast<char>(trail);
+                        len += 2;
+                    }
                 }
-                *(str + len) = static_cast<char>(ch);
-                *(str + len + 1) = static_cast<char>(trail);
-                len += 2;
                 continue;
             }
             stream->unreadByte(trail);
-            if (len + 1 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
-                debugPrint("\nError reading message file - text exceeds limit.\n");
-                return 4;
+            if (!truncated) {
+                if (len + 1 >= capacity) {
+                    truncated = true;
+                } else {
+                    *(str + len) = static_cast<char>(ch);
+                    len++;
+                }
             }
-            *(str + len) = static_cast<char>(ch);
-            len++;
             continue;
         }
 
         if (ch == '}') {
             *(str + len) = '\0';
+            if (truncated) {
+                debugPrint("\nWarning: message field exceeded %zu bytes and was truncated.\n", capacity - 1);
+            }
             return 0;
         }
 
-        if (ch != '\n') {
-            if (len + 1 >= MESSAGE_LIST_ITEM_FIELD_MAX_SIZE) {
-                debugPrint("\nError reading message file - text exceeds limit.\n");
-                return 4;
+        if (ch != '\n' && !truncated) {
+            if (len + 1 >= capacity) {
+                truncated = true;
+            } else {
+                *(str + len) = static_cast<char>(ch);
+                len++;
             }
-            *(str + len) = static_cast<char>(ch);
-            len++;
         }
     }
 

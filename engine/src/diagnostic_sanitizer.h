@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fallout {
 
@@ -142,6 +143,61 @@ inline std::string sanitizeUtf8LogTail(const char* raw, size_t len, bool skipped
         }
         out.append(raw + i, seq);
         i += seq;
+    }
+    return out;
+}
+
+// Returns true when a captured crash stack contains at least one app frame
+// belonging to libfallout2-ce.so beyond the signal handler itself (Stack #0/#1).
+inline bool diagnosticStackHasAppFrames(const std::vector<std::string>& stack)
+{
+    for (const std::string& line : stack) {
+        if (line.rfind("Stack #", 0) != 0) {
+            continue;
+        }
+        size_t pos = 7;
+        if (pos >= line.size() || line[pos] < '0' || line[pos] > '9') {
+            continue;
+        }
+        int idx = 0;
+        while (pos < line.size() && line[pos] >= '0' && line[pos] <= '9') {
+            idx = idx * 10 + (line[pos] - '0');
+            pos++;
+        }
+        if (idx >= 2 && line.find("so+0x") != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Merges a fallback Android Tombstone stack into a primary native crash stack,
+// preserving primary lines and appending unique non-empty fallback lines.
+inline std::vector<std::string> mergeCrashStacks(
+    const std::vector<std::string>& primary,
+    const std::vector<std::string>& fallback)
+{
+    std::vector<std::string> out = primary;
+    bool insertedSeparator = false;
+    for (const std::string& line : fallback) {
+        if (line.empty()) {
+            continue;
+        }
+        bool duplicate = false;
+        for (const std::string& existing : out) {
+            if (existing == line) {
+                duplicate = true;
+                break;
+            }
+        }
+        if (duplicate) {
+            continue;
+        }
+        if (!primary.empty() && !insertedSeparator) {
+            out.push_back("--- Android Tombstone ---");
+            insertedSeparator = true;
+        }
+        out.push_back(line);
     }
     return out;
 }

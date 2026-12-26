@@ -387,6 +387,7 @@ namespace {
 
     std::atomic<unsigned int> gFrames { 0 };
     std::atomic<int> gLoading { 0 };
+    std::atomic<int> gFocused { 1 };
 
     bool gStarted = false;
     bool gRunningMarked = false;
@@ -3270,8 +3271,16 @@ void errorReportStart()
             problem.detail = reason.empty() ? pendingCrash.detail : (reason + "+" + pendingCrash.detail);
         }
         problem.previous = !previous.empty() ? previous : pendingCrash.previous;
+        bool mergedSystemStack = false;
         if (!pendingCrash.stack.empty()) {
             problem.stack = pendingCrash.stack;
+            if (problem.reason == ErrorReason::Crash && !diagnosticStackHasAppFrames(pendingCrash.stack)) {
+                std::vector<std::string> sysStack = exitStack(process);
+                if (!sysStack.empty()) {
+                    problem.stack = mergeCrashStacks(problem.stack, sysStack);
+                    mergedSystemStack = true;
+                }
+            }
         } else if (problem.reason == ErrorReason::Crash) {
             problem.stack = exitStack(process);
         }
@@ -3279,7 +3288,7 @@ void errorReportStart()
             std::string reportArchive = buildReport(problem).text;
             if (!reportArchive.empty()) {
                 writeArchiveFile(("crash_report_" + formatTimestamp(true) + ".log").c_str(), reportArchive);
-                if (pendingCrash.stack.empty()) {
+                if (pendingCrash.stack.empty() || mergedSystemStack) {
                     writeArchiveFile(kCrashLatestFile, reportArchive);
                 }
             } else {
@@ -3299,6 +3308,7 @@ void errorReportStart()
 
 void errorReportFocus(bool active)
 {
+    gFocused.store(active ? 1 : 0, std::memory_order_relaxed);
     if (!gStarted) {
         return;
     }
@@ -3477,7 +3487,10 @@ namespace {
 // The activity's hang watchdog (MainActivity.java), on its own thread.
 extern "C" JNIEXPORT jlong JNICALL Java_com_alexbatalov_fallout2ce_MainActivity_nativeWatchState(JNIEnv* env, jclass clazz)
 {
-    return (static_cast<jlong>(gFrames.load()) << 1) | gLoading.load();
+    const jlong frames = static_cast<jlong>(gFrames.load(std::memory_order_relaxed));
+    const jlong loading = gLoading.load(std::memory_order_relaxed) != 0 ? 1 : 0;
+    const jlong paused = gFocused.load(std::memory_order_relaxed) == 0 ? 2 : 0;
+    return (frames << 2) | paused | loading;
 }
 
 extern "C" JNIEXPORT jstring JNICALL Java_com_alexbatalov_fallout2ce_MainActivity_nativeReportTexts(JNIEnv* env, jclass clazz)

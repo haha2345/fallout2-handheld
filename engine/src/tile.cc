@@ -1645,25 +1645,26 @@ void tileRenderFloorsInRect(Rect* rect, MapElevation elevation)
     int minX;
     int temp;
 
+    if (gSquareGridWidth <= 0 || gSquareGridHeight <= 0) {
+        return;
+    }
+
     squareTileScreenToCoord(rect->left, rect->top, elevation, &temp, &minY);
     squareTileScreenToCoord(rect->right, rect->top, elevation, &minX, &temp);
     squareTileScreenToCoord(rect->left, rect->bottom, elevation, &maxX, &temp);
     squareTileScreenToCoord(rect->right, rect->bottom, elevation, &temp, &maxY);
 
-    if (minX < 0) {
-        minX = 0;
+    if (maxX < 0 || minX >= gSquareGridWidth || maxY < 0 || minY >= gSquareGridHeight) {
+        return;
     }
 
-    if (minX >= gSquareGridWidth) {
-        minX = gSquareGridWidth - 1;
-    }
+    minX = std::clamp(minX, 0, gSquareGridWidth - 1);
+    maxX = std::clamp(maxX, 0, gSquareGridWidth - 1);
+    minY = std::clamp(minY, 0, gSquareGridHeight - 1);
+    maxY = std::clamp(maxY, 0, gSquareGridHeight - 1);
 
-    if (minY < 0) {
-        minY = 0;
-    }
-
-    if (minX >= gSquareGridHeight) {
-        minY = gSquareGridHeight - 1;
+    if (minX > maxX || minY > maxY) {
+        return;
     }
 
     lightGetAmbientIntensity();
@@ -1895,6 +1896,10 @@ static void tileRenderFloor(const TileFrmId& frmId, int x, int y, Rect* rect)
         height = gTileWindowHeight - top;
     }
 
+    if (gTileWindowBuffer == nullptr || gTileWindowWidth <= 0 || gTileWindowHeight <= 0 || gTileWindowPitch <= 0) {
+        goto out;
+    }
+
     if (x >= gTileWindowWidth || x > rect->right || y >= gTileWindowHeight || y > rect->bottom) goto out;
 
     frameWidth = artGetWidth(art);
@@ -1926,6 +1931,13 @@ static void tileRenderFloor(const TileFrmId& frmId, int x, int y, Rect* rect)
         }
     }
 
+    if (x < 0 || y < 0 || v77 <= 0 || v76 <= 0) goto out;
+    if (x + v77 > gTileWindowWidth) {
+        v77 = gTileWindowWidth - x;
+    }
+    if (y + v76 > gTileWindowHeight) {
+        v76 = gTileWindowHeight - y;
+    }
     if (v77 <= 0 || v76 <= 0) goto out;
 
     tile = tileFromScreenXY(savedX, savedY + 13);
@@ -1934,7 +1946,10 @@ static void tileRenderFloor(const TileFrmId& frmId, int x, int y, Rect* rect)
         int ambientIntensity = lightGetAmbientIntensity();
         for (int i = 0; i < 10; i++) {
             // NOTE: Calls `lightGetTileIntensity` twice.
-            _verticies[i].intensity = std::max(lightGetTileIntensity(elev, tile + _verticies[i].offsets[parity]), ambientIntensity);
+            _verticies[i].intensity = std::clamp(
+                std::max(lightGetTileIntensity(elev, tile + _verticies[i].offsets[parity]), ambientIntensity),
+                0,
+                LIGHT_INTENSITY_MAX);
         }
 
         int v23 = 0;
@@ -2060,6 +2075,14 @@ static void tileRenderFloor(const TileFrmId& frmId, int x, int y, Rect* rect)
             }
         }
 
+        const int intensityMapSize = static_cast<int>(sizeof(_intensity_map) / sizeof(_intensity_map[0]));
+        const int maxIntensityIdx = 160 + 80 * (v78 + v76 - 1) + (v79 + v77 - 1);
+        if (v78 < 0 || v79 < 0 || v79 + v77 > 80 || maxIntensityIdx < 0 || maxIntensityIdx >= intensityMapSize) {
+            unsigned char* buf = artGetFrameData(art);
+            _dark_trans_buf_to_buf(buf + frameWidth * v78 + v79, v77, v76, frameWidth, gTileWindowBuffer, x, y, gTileWindowPitch, _verticies[0].intensity);
+            goto out;
+        }
+
         unsigned char* v66 = gTileWindowBuffer + gTileWindowPitch * y + x;
         unsigned char* v67 = artGetFrameData(art) + frameWidth * v78 + v79;
         int* v68 = &(_intensity_map[160 + 80 * v78]) + v79;
@@ -2070,7 +2093,13 @@ static void tileRenderFloor(const TileFrmId& frmId, int x, int y, Rect* rect)
         while (--v76 != -1) {
             for (int kk = 0; kk < v77; kk++) {
                 if (*v67 != 0) {
-                    *v66 = intensityColorTable[*v67][*v68 >> 9];
+                    int shade = *v68 >> 9;
+                    if (shade < 0) {
+                        shade = 0;
+                    } else if (shade >= COLOR_COUNT) {
+                        shade = COLOR_COUNT - 1;
+                    }
+                    *v66 = intensityColorTable[*v67][shade];
                 }
                 v67++;
                 v68++;

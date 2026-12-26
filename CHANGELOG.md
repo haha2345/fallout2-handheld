@@ -4,6 +4,47 @@
 
 ---
 
+## v1.3.4 (2026-12-25)
+
+本版本聚焦 **社区实机报错集中清零与诊断加固**：基于 `v1.3.1 ~ v1.3.3` 收集的 26 份真实玩家崩溃/卡死报告完成了全量符号化定位，彻底修复 **3 处原版无 Mod `P0` 崩溃**、**`v1.3.3` 全部 11 条中文 `.msg` 对话强退（`exit 1+native-crash`）**、**全部 3 条失焦误报卡死（`focus paused`）** 以及 **Android Tombstone 堆栈丢失问题**，并在 [README.md](README.md) 中新增玩家交流 QQ 群 **`1141653394`**。
+
+### 核心更新与修复
+
+1. **【P0-1】察觉专长（Awareness）查看目标 `snprintf` 崩溃修复（`proto_format_safe.h` / `proto_instance.cc`）**
+   - 修复 `#F2-261225-4EF4BC`（原版繁体无 Mod 红镇仓库 `SIGSEGV fault=0xc`）：`objectExamineFunc()` 中 `format[80]` 拼接 `#535/#536/#537` 与 `#547` 易截断且繁体译文 `%d/%s` 语序与英文不同，导致整数弹药数被当作 `%s` 指针解引用。
+   - 新增头文件 [engine/src/proto_format_safe.h](engine/src/proto_format_safe.h) 实现 `formatLocalizedMessageSafe()` / `formatProtoMsg()`（按整数/字符串独立类型游标取参，拦截 `%n`/`%p`/截断 `%`/空指针），将 `format` 扩至 `256` 字节，并全量替换 `objectLookAtFunc()` 与 `objectExamineFunc()` 内全部 11 处本地化 `snprintf`。
+
+2. **【P0-2】地图边缘地板渲染光照越界崩溃修复（`tile.cc` / `light.cc`）**
+   - 修复 `1a2a3c101ef29ed7`（原版无 Mod `NAVARRO.SAV` 边缘 `SIGSEGV SEGV_ACCERR`）：修正 `tileRenderFloorsInRect()` 中 `if (minX >= gSquareGridHeight)` 笔误并完整钳制 `minX/maxX/minY/maxY`；`lightGetTileIntensity()` 钳制下限 `>= 0`；`tileRenderFloor()` 补齐窗口缓冲边界、`_intensity_map` 下标越界回退 `_dark_trans_buf_to_buf()` 及 `intensityColorTable` 查表索引 `[0, COLOR_COUNT - 1]` 钳制。
+
+3. **【P0-3】战斗动画结束空指针解引用崩溃修复（`combat.cc`）**
+   - 修复 `1a298fa3bc614b80`（原版无 Mod 战斗 `SIGSEGV fault=0x50`）：在 `_combat_anim_finished()` 中对 `_main_ctd.attacker` 及 `_scr_end_combat()` 中的 `gDude`/`attacker` 补齐空指针保护，杜绝 `_apply_damage()` 后对空 `attacker` 解引用 `combat.results`。
+
+4. **【P1-1】中文 `.msg` 自愈加载与彻底移除对话缺文本 `exit(1)`（`message.{h,cc}` / `scripts.cc` / `game_dialog.cc`）**
+   - 修复 Sonora（`沙利文`）与 FO1in2（`罗仑佐`）共 **11 条** `v1.3.3` `exit 1+native-crash` 崩溃：将 `MESSAGE_LIST_ITEM_FIELD_MAX_SIZE` 从 `1024` 扩至 `4096`，超长字段安全截断（不劈开双字节 DBCS）并继续消费至 `}`；`messageListLoadInLanguage()` 失败时依次清残余、按 `MessageDbcsMode::None` 重试（兼容无 BOM 的 UTF-8 中文 `.msg`）、再回退 `text\english\...`；`scriptsGetMessageList()` 补齐越界校验、失败清理及脚本报错上报；移除 `game_dialog.cc` 全部 4 处 `exit(1)` 强杀并改为非致命 `"Error"` 回退与日志记录。
+
+5. **【P1-2】失焦 `focus paused` 误报卡死弹窗修复（`error_report.cc` / `HangWatchdog.java` / `MainActivity.java`）**
+   - 修复 `v1.3.3` 全部 **3 条**卡死报告（`#F2-261225-B8C81D`、`#F2-261223-338EF5`、`#F2-261223-9A8F7E`）：下拉通知栏/游戏助手/悬浮窗触发 `onWindowFocusChanged(false)` 停帧但未触发 `onPause()` 导致 20 秒后误弹无响应。现已在 `MainActivity.onWindowFocusChanged()` 中失焦即停看门狗并隐藏弹窗、获焦且 `activityResumed` 时重置计时，同时在 `nativeWatchState()` 与 `HangWatchdog.java` 新增 `PAUSED_BIT` 原生失焦保护。
+
+6. **【P1-3】无应用帧崩溃自动合并 Android Tombstone 堆栈（`diagnostic_sanitizer.h` / `error_report.cc`）**
+   - 修复 `#F2-261223-A78D17` 等报告主栈缺失应用帧时跳过 `TombstoneReader` 兜底的问题：新增 `diagnosticStackHasAppFrames()` 与去重合并的 `mergeCrashStacks()`，仅捕获信号头或系统帧时自动追加 Android 系统 Tombstone 堆栈并同步刷新 `crash_latest.log`。
+
+7. **社区入口与单元测试回归**
+   - [README.md](README.md) 新增玩家交流 QQ 群 **`1141653394`** 并同步版本号与离线反馈渠道说明。
+   - **回归验证**：WSL2 `ASan+UBSan` 全量构建（`224/224` 目标含 `fallout2-ce`）与 `ce_unit_tests` **`26/26`** 通过（扩充 `diagnostic_sanitizer_test` 与 `message_dbcs_test`）；`script_serialization_test.py` 通过（`2,328` save/parse、`608` reader）；Android Gradle JVM 单测 **`12` 套件 / `113` 项**（`112 passed, 1 skipped, 0 failed`，含更新后的 `HangWatchdogTest`）；3 项独立 `javac` CI 兼容性测试通过；Android 15 模拟器 `16:9` 启动、进图与诊断中心截图目视验收通过。
+
+### `v1.3.4` Android 15 模拟器（`16:9`）验收截图
+
+| 主菜单（`v1.3.4` · 反馈入口与版本标识） | 游戏内实机渲染（克拉马斯·市中心） |
+| :---: | :---: |
+| ![v1.3.4 主菜单](docs/screenshots/v1.3.4/01_main_menu_v134.png) | ![v1.3.4 游戏内实机](docs/screenshots/v1.3.4/02_ingame_runtime_v134.png) |
+
+| 三标签完整报错诊断中心（`v1.3.4`） |
+| :---: |
+| ![v1.3.4 完整报错诊断中心](docs/screenshots/v1.3.4/03_diagnostic_center_v134.png) |
+
+---
+
 ## v1.3.3 (2026-12-23)
 
 本版本一次落地三大独立立项：**内置「废土主角修改器」六大分区升级**、**国内极速免费 OTA 在线更新与后台断点续传**、以及 **游戏内三标签完整报错诊断中心与零成本一键直发开发者邮箱（`woden3702@gmail.com`）**。全部功能均已通过 **WSL2 `ASan+UBSan`（`26/26` C++ 单测含新增 `diagnostic_sanitizer_test`）**、**Android Gradle JVM 单测（`112/112`）**、**3 项独立 `javac` CI 兼容性测试**、**Cloudflare Worker + Pages 国内免代理直连真实发信验收** 以及 **Android 15 模拟器多比例（`16:9` / `4:3`）全链路回归与截图验收**。

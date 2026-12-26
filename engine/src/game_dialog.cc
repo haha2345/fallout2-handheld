@@ -25,6 +25,7 @@
 #include "dialog.h"
 #include "display_monitor.h"
 #include "draw.h"
+#include "error_report.h"
 #include "exploration_ux.h"
 #include "game.h"
 #include "game_mouse.h"
@@ -1829,8 +1830,19 @@ void gameDialogReviewWindowUpdate(int win, int origin)
         }
 
         if (replyText == nullptr) {
-            showMessageBox("\nGDialog::Error Grabbing text message!");
-            exit(1);
+            debugPrint("\nGDialog::Error Grabbing text message (review reply list=%d id=%d)!",
+                dialogReviewEntry->replyMessageListId,
+                dialogReviewEntry->replyMessageId);
+            auto reportFn = [](const char* fmt, ...) {
+                va_list args;
+                va_start(args, fmt);
+                errorReportScriptError("game_dialog", fmt, args);
+                va_end(args);
+            };
+            reportFn("Missing dialog review reply text (list=%d id=%d)",
+                dialogReviewEntry->replyMessageListId,
+                dialogReviewEntry->replyMessageId);
+            replyText = const_cast<char*>("Error");
         }
 
         // NOTE: Uninline.
@@ -1862,8 +1874,19 @@ void gameDialogReviewWindowUpdate(int win, int origin)
             }
 
             if (optionText == nullptr) {
-                showMessageBox("\nGDialog::Error Grabbing text message!");
-                exit(1);
+                debugPrint("\nGDialog::Error Grabbing text message (review option list=%d id=%d)!",
+                    dialogReviewEntry->optionMessageListId,
+                    dialogReviewEntry->optionMessageId);
+                auto reportFn = [](const char* fmt, ...) {
+                    va_list args;
+                    va_start(args, fmt);
+                    errorReportScriptError("game_dialog", fmt, args);
+                    va_end(args);
+                };
+                reportFn("Missing dialog review option text (list=%d id=%d)",
+                    dialogReviewEntry->optionMessageListId,
+                    dialogReviewEntry->optionMessageId);
+                optionText = const_cast<char*>("Error");
             }
 
             // NOTE: Uninline.
@@ -2669,8 +2692,19 @@ void _gdProcessUpdate()
 
         char* s = _scr_get_msg_str_speech(dialogReplyMessageListId, dialogReplyMessageId, gameDialogDeferReplySpeech ? 0 : 1);
         if (s == nullptr) {
-            showMessageBox("\n'GDialog::Error Grabbing text message!");
-            exit(1);
+            debugPrint("\nGDialog::Error Grabbing text message (reply list=%d id=%d)!",
+                dialogReplyMessageListId,
+                dialogReplyMessageId);
+            auto reportFn = [](const char* fmt, ...) {
+                va_list args;
+                va_start(args, fmt);
+                errorReportScriptError("game_dialog", fmt, args);
+                va_end(args);
+            };
+            reportFn("Missing dialog reply text (list=%d id=%d)",
+                dialogReplyMessageListId,
+                dialogReplyMessageId);
+            s = const_cast<char*>("Error");
         }
 
         strncpy(dialogReplyText, s, sizeof(dialogReplyText) - 1);
@@ -2712,8 +2746,19 @@ void _gdProcessUpdate()
         if (dialogOptionEntry->messageListId >= 0) {
             char* text = _scr_get_msg_str_speech(dialogOptionEntry->messageListId, dialogOptionEntry->messageId, 0);
             if (text == nullptr) {
-                showMessageBox("\nGDialog::Error Grabbing text message!");
-                exit(1);
+                debugPrint("\nGDialog::Error Grabbing text message (option list=%d id=%d)!",
+                    dialogOptionEntry->messageListId,
+                    dialogOptionEntry->messageId);
+                auto reportFn = [](const char* fmt, ...) {
+                    va_list args;
+                    va_start(args, fmt);
+                    errorReportScriptError("game_dialog", fmt, args);
+                    va_end(args);
+                };
+                reportFn("Missing dialog option text (list=%d id=%d)",
+                    dialogOptionEntry->messageListId,
+                    dialogOptionEntry->messageId);
+                text = const_cast<char*>("Error");
             }
 
             // SFALL

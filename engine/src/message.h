@@ -10,7 +10,7 @@ namespace fallout {
 
 #define MESSAGE_LIST_ITEM_TEXT_FILTERED 0x01
 
-#define MESSAGE_LIST_ITEM_FIELD_MAX_SIZE 1024
+#define MESSAGE_LIST_ITEM_FIELD_MAX_SIZE 4096
 
 // CE: Working with standard message lists is tricky in Sfall. Many message
 // lists are initialized only for the duration of appropriate modal window. This

@@ -21,6 +21,7 @@
 #include "dialog.h"
 #include "elevator.h"
 #include "endgame.h"
+#include "error_report.h"
 #include "export.h"
 #include "game.h"
 #include "game_dialog.h"
@@ -3189,14 +3190,27 @@ void scriptsExecMapExitProc()
     scriptsExecMapUpdateScripts(SCRIPT_PROC_MAP_EXIT);
 }
 
+static void reportScriptMessageWarning(const char* script, const char* fmt, ...)
+{
+    va_list args;
+    va_start(args, fmt);
+    errorReportScriptError(script, fmt, args);
+    va_end(args);
+}
+
 // 0x4A6B64
 static int scriptsGetMessageList(int messageListId, MessageList** messageListPtr)
 {
-    if (messageListId == -1) {
+    if (messageListId <= 0) {
         return -1;
     }
 
     int messageListIndex = messageListId - 1;
+    if (messageListIndex >= SCRIPT_DIALOG_MESSAGE_LIST_CAPACITY) {
+        reportScriptMessageWarning("scripts", "message list id %d out of range", messageListId);
+        return -1;
+    }
+
     MessageList* messageList = &(gScriptDialogMessageLists[messageListIndex]);
     if (messageList->entries_num == 0) {
         char scriptName[20];
@@ -3212,12 +3226,18 @@ static int scriptsGetMessageList(int messageListId, MessageList** messageListPtr
         snprintf(path, sizeof(path), "dialog\\%s.msg", scriptName);
 
         if (!messageListLoad(messageList, path)) {
-            debugPrint("\nError loading script dialog message file!");
+            messageListFree(messageList);
+            messageListInit(messageList);
+            debugPrint("\nError loading script dialog message file: %s!", path);
+            reportScriptMessageWarning(scriptName[0] != '\0' ? scriptName : "scripts", "Failed to load dialog message file %s (list %d)", path, messageListId);
             return -1;
         }
 
         if (!messageListFilterBadwords(messageList)) {
-            debugPrint("\nError filtering script dialog message file!");
+            messageListFree(messageList);
+            messageListInit(messageList);
+            debugPrint("\nError filtering script dialog message file: %s!", path);
+            reportScriptMessageWarning(scriptName[0] != '\0' ? scriptName : "scripts", "Failed to filter dialog message file %s (list %d)", path, messageListId);
             return -1;
         }
 
