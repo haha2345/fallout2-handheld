@@ -2,6 +2,8 @@
 
 #include <string.h>
 
+#include <algorithm>
+
 #include <memory>
 #include <mutex>
 
@@ -142,46 +144,68 @@ static void audioEngineMixin(void* userData, Uint8* stream, int length)
 #ifdef __EMSCRIPTEN__
             audioEngineMixWebBuffer(soundBuffer, stream, length);
 #else
-            int srcFrameSize = soundBuffer->bitsPerSample / 8 * soundBuffer->channels;
-
-            unsigned char buffer[1024];
-            int pos = 0;
-            while (pos < length) {
-                int remaining = length - pos;
-                if (remaining > sizeof(buffer)) {
-                    remaining = sizeof(buffer);
-                }
-
-                // TODO: Make something better than frame-by-frame convertion.
-                if (soundBuffer->bitsPerSample == 8 && soundBuffer->channels > 0 && soundBuffer->channels <= 2) {
-                    Sint16 widened[2];
-                    const Sint8* src = reinterpret_cast<const Sint8*>(soundBuffer->data) + soundBuffer->pos;
-                    for (int ch = 0; ch < soundBuffer->channels; ch++) {
-                        widened[ch] = static_cast<Sint16>(static_cast<int>(src[ch]) * 256);
-                    }
-                    SDL_AudioStreamPut(soundBuffer->stream, widened, soundBuffer->channels * static_cast<int>(sizeof(Sint16)));
-                } else {
-                    SDL_AudioStreamPut(soundBuffer->stream, (unsigned char*)soundBuffer->data + soundBuffer->pos, srcFrameSize);
-                }
-                soundBuffer->pos += srcFrameSize;
-
+            // Pull ready converted PCM in blocks and only feed the converter when
+            // its queue is empty. `written` tracks output bytes while `soundBuffer->pos`
+            // advances ONLY by source bytes fed into the converter: the two cursors
+            // never drift even when sample-rate/channel conversion is active, and the
+            // callback runs O(output blocks) stream ops instead of thousands of
+            // single-frame Put/Get round trips holding soundBuffer->mutex.
+            unsigned char buffer[4096];
+            int written = 0;
+            const int srcFrameSize = soundBuffer->bitsPerSample / 8 * soundBuffer->channels;
+            while (written < length) {
+                int remaining = std::min(static_cast<int>(sizeof(buffer)), length - written);
                 int bytesRead = SDL_AudioStreamGet(soundBuffer->stream, buffer, remaining);
-                if (bytesRead == -1) {
+                if (bytesRead < 0) {
                     break;
                 }
+                if (bytesRead > 0) {
+                    SDL_MixAudioFormat(stream + written, buffer, gAudioEngineSpec.format, bytesRead, soundBuffer->volume);
+                    written += bytesRead;
+                    continue;
+                }
 
-                SDL_MixAudioFormat(stream + pos, buffer, gAudioEngineSpec.format, bytesRead, soundBuffer->volume);
-
+                if (soundBuffer->size == 0 || srcFrameSize <= 0) {
+                    soundBuffer->playing = false;
+                    break;
+                }
                 if (soundBuffer->pos >= soundBuffer->size) {
                     if (soundBuffer->looping) {
-                        soundBuffer->pos %= soundBuffer->size;
+                        soundBuffer->pos = 0;
                     } else {
                         soundBuffer->playing = false;
                         break;
                     }
                 }
 
-                pos += bytesRead;
+                if (soundBuffer->bitsPerSample == 8) {
+                    // Widen up to 512 S8 samples to S16 (stream input format is AUDIO_S16).
+                    Sint16 widened[512];
+                    unsigned int samples = soundBuffer->size - soundBuffer->pos;
+                    if (samples > 512u) {
+                        samples = 512u;
+                    }
+                    const Sint8* src = reinterpret_cast<const Sint8*>(soundBuffer->data) + soundBuffer->pos;
+                    for (unsigned int i = 0; i < samples; ++i) {
+                        widened[i] = static_cast<Sint16>(static_cast<int>(src[i]) * 256);
+                    }
+                    if (SDL_AudioStreamPut(soundBuffer->stream, widened, static_cast<int>(samples * sizeof(Sint16))) < 0) {
+                        soundBuffer->playing = false;
+                        break;
+                    }
+                    soundBuffer->pos += samples;
+                } else {
+                    unsigned int count = soundBuffer->size - soundBuffer->pos;
+                    const unsigned int maxBytes = static_cast<unsigned int>(srcFrameSize) * 1024u;
+                    if (count > maxBytes) {
+                        count = maxBytes;
+                    }
+                    if (SDL_AudioStreamPut(soundBuffer->stream, static_cast<Uint8*>(soundBuffer->data) + soundBuffer->pos, static_cast<int>(count)) < 0) {
+                        soundBuffer->playing = false;
+                        break;
+                    }
+                    soundBuffer->pos += count;
+                }
             }
 #endif
         }
@@ -503,10 +527,17 @@ bool audioEngineSoundBufferSetCurrentPosition(int soundBufferIndex, unsigned int
         return false;
     }
 
-    soundBuffer->pos = pos % soundBuffer->size;
-#ifdef __EMSCRIPTEN__
-    soundBuffer->pos -= soundBuffer->pos % (soundBuffer->bitsPerSample / 8 * soundBuffer->channels);
+    unsigned int frameSize = static_cast<unsigned int>((soundBuffer->bitsPerSample / 8) * soundBuffer->channels);
+    if (frameSize == 0) {
+        frameSize = 1;
+    }
+    unsigned int aligned = soundBuffer->size > 0 ? (pos % soundBuffer->size) : 0;
+    aligned -= aligned % frameSize;
+    soundBuffer->pos = aligned;
+    // Discard converted samples queued before the seek so playback resumes at the
+    // requested source position rather than old stream backlog.
     SDL_AudioStreamClear(soundBuffer->stream);
+#ifdef __EMSCRIPTEN__
     soundBuffer->flushed = false;
 #endif
 
@@ -524,18 +555,25 @@ bool audioEngineSoundBufferLock(int soundBufferIndex, unsigned int writePos, uns
     }
 
     AudioEngineSoundBuffer* soundBuffer = &(gAudioEngineSoundBuffers[soundBufferIndex]);
-    std::lock_guard<std::recursive_mutex> lock(soundBuffer->mutex);
+
+    // Keep the mutex held across Lock/Unlock so writes into the returned ring
+    // pointers cannot race with audioEngineMixin on the audio thread. All
+    // recursive_mutex internal helpers below re-enter safely on this thread.
+    soundBuffer->mutex.lock();
 
     if (!soundBuffer->active) {
+        soundBuffer->mutex.unlock();
         return false;
     }
 
     if (audioPtr1 == nullptr || audioBytes1 == nullptr || soundBuffer->data == nullptr || soundBuffer->size == 0) {
+        soundBuffer->mutex.unlock();
         return false;
     }
 
     if ((flags & AUDIO_ENGINE_SOUND_BUFFER_LOCK_FROM_WRITE_POS) != 0) {
         if (!audioEngineSoundBufferGetCurrentPosition(soundBufferIndex, nullptr, &writePos)) {
+            soundBuffer->mutex.unlock();
             return false;
         }
     }
@@ -545,6 +583,7 @@ bool audioEngineSoundBufferLock(int soundBufferIndex, unsigned int writePos, uns
     }
 
     if (writePos >= soundBuffer->size || writeBytes > soundBuffer->size) {
+        soundBuffer->mutex.unlock();
         return false;
     }
 
@@ -573,13 +612,17 @@ bool audioEngineSoundBufferLock(int soundBufferIndex, unsigned int writePos, uns
         }
     }
 
-    // TODO: Mark range as locked.
-
+    // Mutex remains held until audioEngineSoundBufferUnlock().
     return true;
 }
 
 bool audioEngineSoundBufferUnlock(int soundBufferIndex, void* audioPtr1, unsigned int audioBytes1, void* audioPtr2, unsigned int audioBytes2)
 {
+    (void)audioPtr1;
+    (void)audioBytes1;
+    (void)audioPtr2;
+    (void)audioBytes2;
+
     if (!audioEngineIsInitialized()) {
         return false;
     }
@@ -589,14 +632,8 @@ bool audioEngineSoundBufferUnlock(int soundBufferIndex, void* audioPtr1, unsigne
     }
 
     AudioEngineSoundBuffer* soundBuffer = &(gAudioEngineSoundBuffers[soundBufferIndex]);
-    std::lock_guard<std::recursive_mutex> lock(soundBuffer->mutex);
-
-    if (!soundBuffer->active) {
-        return false;
-    }
-
-    // TODO: Mark range as unlocked.
-
+    // Releases the lock acquired by audioEngineSoundBufferLock().
+    soundBuffer->mutex.unlock();
     return true;
 }
 

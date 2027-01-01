@@ -29,7 +29,6 @@ typedef struct SoundEffect {
     int fileSize;
     // TODO: Make size_t.
     int position;
-    int dataPosition;
     unsigned char* data;
 } SoundEffect;
 
@@ -40,8 +39,6 @@ static int soundEffectsCacheCreateHandles();
 static void soundEffectsCacheFreeHandles();
 static int soundEffectsCreate(int* handlePtr, int id, void* data, CacheEntry* cacheHandle);
 static bool soundEffectsIsValidHandle(int handle);
-static int soundEffectsCacheFileReadCompressed(int handle, void* buf, unsigned int size);
-static int soundEffectsCacheSoundDecoderReadHandler(void* data, void* buf, unsigned int size);
 
 // 0x50DE04
 static const char* off_50DE04 = "";
@@ -227,34 +224,19 @@ int soundEffectsCacheFileRead(int handle, void* buf, unsigned int size)
     }
 
     SoundEffect* soundEffect = &(gSoundEffects[handle]);
-    if (soundEffect->dataSize - soundEffect->position <= 0) {
+    if (size == 0 || soundEffect->dataSize - soundEffect->position <= 0) {
         return 0;
     }
 
-    size_t bytesToRead;
-    // NOTE: Original code uses signed comparison.
-    if ((int)size < (soundEffect->dataSize - soundEffect->position)) {
-        bytesToRead = size;
-    } else {
-        bytesToRead = soundEffect->dataSize - soundEffect->position;
-    }
+    // Cache entries store decoded PCM: a cache hit is a plain memory copy with no
+    // decoder recreation, temp allocation or re-synthesis on the main thread.
+    size_t remaining = static_cast<size_t>(soundEffect->dataSize - soundEffect->position);
+    size_t bytesToRead = static_cast<size_t>(size) < remaining ? static_cast<size_t>(size) : remaining;
 
-    switch (_sfxc_cmpr) {
-    case 0:
-        memcpy(buf, soundEffect->data + soundEffect->position, bytesToRead);
-        break;
-    case 1:
-        if (soundEffectsCacheFileReadCompressed(handle, buf, bytesToRead) != 0) {
-            return -1;
-        }
-        break;
-    default:
-        return -1;
-    }
+    memcpy(buf, soundEffect->data + soundEffect->position, bytesToRead);
+    soundEffect->position += static_cast<int>(bytesToRead);
 
-    soundEffect->position += bytesToRead;
-
-    return bytesToRead;
+    return static_cast<int>(bytesToRead);
 }
 
 // 0x4A9350
@@ -272,40 +254,30 @@ long soundEffectsCacheFileSeek(int handle, long offset, int origin)
 
     SoundEffect* soundEffect = &(gSoundEffects[handle]);
 
-    int position;
+    long base = 0;
     switch (origin) {
     case SEEK_SET:
-        position = 0;
+        base = 0;
         break;
     case SEEK_CUR:
-        position = soundEffect->position;
+        base = soundEffect->position;
         break;
     case SEEK_END:
-        position = soundEffect->dataSize;
+        base = soundEffect->dataSize;
         break;
     default:
-        assert(false && "Should be unreachable");
+        return -1;
     }
 
-    long normalizedOffset = abs(offset);
-
-    if (offset >= 0) {
-        long remainingSize = soundEffect->dataSize - soundEffect->position;
-        if (normalizedOffset > remainingSize) {
-            normalizedOffset = remainingSize;
-        }
-        offset = position + normalizedOffset;
-    } else {
-        if (normalizedOffset > position) {
-            return -1;
-        }
-
-        offset = position - normalizedOffset;
+    long target = base + offset;
+    if (target < 0) {
+        target = 0;
+    } else if (target > soundEffect->dataSize) {
+        target = soundEffect->dataSize;
     }
 
-    soundEffect->position = offset;
-
-    return offset;
+    soundEffect->position = static_cast<int>(target);
+    return soundEffect->position;
 }
 
 // 0x4A93F4
@@ -334,38 +306,87 @@ long soundEffectsCacheFileLength(int handle)
 // 0x4A9434
 static int soundEffectsCacheGetFileSizeImpl(int tag, int* sizePtr)
 {
-    int size;
-    if (soundEffectsListGetFileSize(tag, &size) != SFXL_OK) {
+    // Allocate cache blocks for decoded PCM size rather than compressed file size.
+    if (sizePtr == nullptr || soundEffectsListGetDataSize(tag, sizePtr) != SFXL_OK || *sizePtr <= 0) {
         return -1;
     }
-
-    *sizePtr = size;
 
     return 0;
 }
 
 // 0x4A945C
+namespace {
+
+struct CompressedMemoryReader {
+    const unsigned char* data;
+    int size;
+    int pos;
+};
+
+int readFromMemory(void* data, void* buffer, unsigned int size)
+{
+    CompressedMemoryReader* reader = static_cast<CompressedMemoryReader*>(data);
+    int remaining = reader->size - reader->pos;
+    if (remaining <= 0) {
+        return 0;
+    }
+    int toRead = static_cast<int>(size) < remaining ? static_cast<int>(size) : remaining;
+    memcpy(buffer, reader->data + reader->pos, static_cast<size_t>(toRead));
+    reader->pos += toRead;
+    return toRead;
+}
+
+} // namespace
+
 static int soundEffectsCacheReadDataImpl(int tag, int* sizePtr, unsigned char* data)
 {
-    if (!soundEffectsListIsValidTag(tag)) {
+    if (!soundEffectsListIsValidTag(tag) || data == nullptr || sizePtr == nullptr) {
         return -1;
     }
 
-    int size;
-    soundEffectsListGetFileSize(tag, &size);
+    int pcmSize = 0;
+    int compressedSize = 0;
+    if (soundEffectsListGetDataSize(tag, &pcmSize) != SFXL_OK || soundEffectsListGetFileSize(tag, &compressedSize) != SFXL_OK || pcmSize <= 0 || compressedSize <= 0) {
+        return -1;
+    }
 
-    char* name;
-    soundEffectsListGetFilePath(tag, &name);
+    char* name = nullptr;
+    if (soundEffectsListGetFilePath(tag, &name) != SFXL_OK || name == nullptr) {
+        return -1;
+    }
 
-    if (dbGetFileContents(name, data)) {
+    // Decode the compressed ACM once into the cache block; subsequent plays are
+    // served straight from PCM in memory.
+    unsigned char* compressed = static_cast<unsigned char*>(internal_malloc(compressedSize));
+    if (compressed == nullptr) {
         internal_free(name);
         return -1;
     }
 
+    bool loaded = (dbGetFileContents(name, compressed) == 0);
     internal_free(name);
+    if (!loaded) {
+        internal_free(compressed);
+        return -1;
+    }
 
-    *sizePtr = size;
+    CompressedMemoryReader reader { compressed, compressedSize, 0 };
+    int channels = 0, sampleRate = 0, sampleCount = 0;
+    SoundDecoder* decoder = soundDecoderInit(readFromMemory, &reader, &channels, &sampleRate, &sampleCount);
+    if (decoder == nullptr) {
+        internal_free(compressed);
+        return -1;
+    }
 
+    size_t decoded = soundDecoderDecode(decoder, data, static_cast<size_t>(pcmSize));
+    soundDecoderFree(decoder);
+    internal_free(compressed);
+
+    if (decoded < static_cast<size_t>(pcmSize)) {
+        memset(data + decoded, 0, static_cast<size_t>(pcmSize) - decoded);
+    }
+
+    *sizePtr = pcmSize;
     return 0;
 }
 
@@ -440,7 +461,6 @@ static int soundEffectsCreate(int* handlePtr, int tag, void* data, CacheEntry* c
     soundEffectsListGetFileSize(tag, &(soundEffect->fileSize));
 
     soundEffect->position = 0;
-    soundEffect->dataPosition = 0;
 
     soundEffect->data = (unsigned char*)data;
 
@@ -467,69 +487,6 @@ static bool soundEffectsIsValidHandle(int handle)
     }
 
     return soundEffectsListIsValidTag(soundEffect->tag);
-}
-
-// 0x4A967C
-static int soundEffectsCacheFileReadCompressed(int handle, void* buf, unsigned int size)
-{
-    if (!soundEffectsIsValidHandle(handle)) {
-        return -1;
-    }
-
-    SoundEffect* soundEffect = &(gSoundEffects[handle]);
-    soundEffect->dataPosition = 0;
-
-    int channels;
-    int sampleRate;
-    int sampleCount;
-    SoundDecoder* soundDecoder = soundDecoderInit(soundEffectsCacheSoundDecoderReadHandler, &handle, &channels, &sampleRate, &sampleCount);
-
-    if (soundEffect->position != 0) {
-        void* temp = internal_malloc(soundEffect->position);
-        if (temp == nullptr) {
-            soundDecoderFree(soundDecoder);
-            return -1;
-        }
-
-        size_t bytesRead = soundDecoderDecode(soundDecoder, temp, soundEffect->position);
-        internal_free(temp);
-
-        if (bytesRead != soundEffect->position) {
-            soundDecoderFree(soundDecoder);
-            return -1;
-        }
-    }
-
-    size_t bytesRead = soundDecoderDecode(soundDecoder, buf, size);
-    soundDecoderFree(soundDecoder);
-
-    if (bytesRead != size) {
-        return -1;
-    }
-
-    return 0;
-}
-
-// 0x4A9774
-static int soundEffectsCacheSoundDecoderReadHandler(void* data, void* buf, unsigned int size)
-{
-    if (size == 0) {
-        return 0;
-    }
-
-    int handle = *reinterpret_cast<int*>(data);
-    SoundEffect* soundEffect = &(gSoundEffects[handle]);
-
-    unsigned int bytesToRead = soundEffect->fileSize - soundEffect->dataPosition;
-    if (size <= bytesToRead) {
-        bytesToRead = size;
-    }
-
-    memcpy(buf, soundEffect->data + soundEffect->dataPosition, bytesToRead);
-
-    soundEffect->dataPosition += bytesToRead;
-
-    return bytesToRead;
 }
 
 } // namespace fallout

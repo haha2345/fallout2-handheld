@@ -390,8 +390,10 @@ long audioSeek(int handle, long offset, int origin)
             if (pos != 0) {
                 buf = (unsigned char*)internal_malloc_safe(4096, __FILE__, __LINE__); // "..\int\audio.c", 361
                 while (pos > 4096) {
+                    if (audioRead(handle, buf, 4096) < 4096) {
+                        break;
+                    }
                     pos -= 4096;
-                    audioRead(handle, buf, 4096);
                 }
 
                 if (pos != 0) {
@@ -401,18 +403,20 @@ long audioSeek(int handle, long offset, int origin)
                 internal_free_safe(buf, __FILE__, __LINE__); // // "..\int\audio.c", 367
             }
         } else {
+            long bytesToSkip = pos - static_cast<long>(audioFile->position);
             buf = (unsigned char*)internal_malloc_safe(1024, __FILE__, __LINE__); // "..\int\audio.c", 321
-            remainingBytesToSkip = audioFile->position - pos;
-            while (remainingBytesToSkip > 1024) {
-                remainingBytesToSkip -= 1024;
-                audioRead(handle, buf, 1024);
+            while (bytesToSkip > 1024) {
+                if (audioRead(handle, buf, 1024) < 1024) {
+                    break;
+                }
+                bytesToSkip -= 1024;
             }
 
-            if (remainingBytesToSkip != 0) {
-                audioRead(handle, buf, remainingBytesToSkip);
+            if (bytesToSkip > 0) {
+                audioRead(handle, buf, static_cast<unsigned int>(bytesToSkip));
             }
 
-            // TODO: Probably leaks memory.
+            internal_free_safe(buf, __FILE__, __LINE__);
         }
 
         return audioFile->position;

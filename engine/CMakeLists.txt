@@ -1117,6 +1117,17 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     add_test(NAME mui_retro_ui_test
         COMMAND mui_retro_ui_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
 
+    # Includes audio_engine.cc in the test TU so the mixer can be driven synchronously.
+    ce_add_test(audio_engine_test)
+    target_include_directories(audio_engine_test PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(audio_engine_test PRIVATE ${SDL2_LIBRARIES})
+    ce_add_test(audio_seek_test "src/audio.cc")
+    target_include_directories(audio_seek_test PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(audio_seek_test PRIVATE ${SDL2_LIBRARIES})
+    ce_add_test(sound_stream_lock_test "src/sound.cc" "src/sound_tempo.cc")
+    target_include_directories(sound_stream_lock_test PRIVATE ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(sound_stream_lock_test PRIVATE ${SDL2_LIBRARIES})
+
     add_custom_target(ce_unit_tests
         DEPENDS
             mui_retro_ui_test
@@ -1148,5 +1159,8 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             handheld_invariants_property_test
             quest_guidance_test
             quest_guidance_benchmark
-    )
+                audio_engine_test
+            audio_seek_test
+            sound_stream_lock_test
+)
 endif()
