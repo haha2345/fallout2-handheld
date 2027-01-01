@@ -1117,6 +1117,10 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
     add_test(NAME mui_retro_ui_test
         COMMAND mui_retro_ui_test "${CMAKE_CURRENT_SOURCE_DIR}/files/ce.dat")
 
+    ce_add_test(save_fast_policy_test)
+    ce_add_test(preview_png_fast_test "third_party/lodepng/lodepng.cpp")
+    target_include_directories(preview_png_fast_test PRIVATE "third_party/lodepng")
+
     add_custom_target(ce_unit_tests
         DEPENDS
             mui_retro_ui_test
@@ -1148,5 +1152,7 @@ if(UNIX AND NOT ANDROID AND NOT IOS AND NOT CMAKE_SYSTEM_NAME MATCHES "Emscripte
             handheld_invariants_property_test
             quest_guidance_test
             quest_guidance_benchmark
-    )
+                save_fast_policy_test
+            preview_png_fast_test
+)
 endif()

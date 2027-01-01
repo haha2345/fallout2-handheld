@@ -29,7 +29,7 @@ namespace fallout {
 namespace {
 
     constexpr int kRingSlotCount = 5;
-    constexpr unsigned int kDebounceCooldownMs = 15000;
+    constexpr unsigned int kDebounceCooldownMs = autosaveRingDebounceCooldownMs();
 
     bool gRingInitialized = false;
     unsigned int gLastAutoSaveMs = 0;
@@ -139,7 +139,7 @@ namespace {
         char desc[30];
         snprintf(desc, sizeof(desc), "%s #%d", reasonTag(reason), ringIndex);
 
-        if (lsgSaveGameToSlot(slot, desc) == 0) {
+        if (lsgSaveGameToSlot(slot, desc, true) == 0) {
             gLastAutoSaveMs = SDL_GetTicks();
             gWarnedSlotsProtected = false;
             debugPrint("AUTOSAVE_RING: saved %s to slot %d\n", desc, slot + 1);

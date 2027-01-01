@@ -24,7 +24,7 @@ void _ResetLoadSave();
 int lsgSaveGame(LoadSaveMode mode);
 // CE: Saves to [slot] (0-based) with [description] without the save window,
 // like a quick save (automated tests).
-int lsgSaveGameToSlot(int slot, const char* description);
+int lsgSaveGameToSlot(int slot, const char* description, bool keepMusicPlaying = false);
 // CE: Loads [slot] (0-based) without the load window (automated tests).
 int lsgLoadGameFromSlot(int slot);
 int lsgLoadGame(LoadSaveMode mode);
