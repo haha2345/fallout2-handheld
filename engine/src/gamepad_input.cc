@@ -482,9 +482,13 @@ bool gamepadHandleSdlEvent(const SDL_Event* event)
             gHasControllerBtnEvent[btnIndex(mapped)] = true;
         }
         if (down) {
-            gLastActiveController = findControllerByInstanceId(event->cbutton.which);
-            gGamepadActive = true;
+            // Only a button the game actually maps switches to gamepad mode
+            // (and fades the touch HUD): on Switch the driver also reports
+            // unmapped buttons (Guide / MISC1 / Capture), and those must not
+            // hide the touch controls the player is still using.
             if (isValidButton(mapped)) {
+                gLastActiveController = findControllerByInstanceId(event->cbutton.which);
+                gGamepadActive = true;
                 gLatchedPress[btnIndex(mapped)] = true;
             }
         } else {
@@ -902,13 +906,16 @@ void gamepadRumble(float lowFreq, float highFreq, unsigned int durationMs)
     Uint16 low = static_cast<Uint16>(std::clamp(lowFreq, 0.0f, 1.0f) * 65535.0f);
     Uint16 high = static_cast<Uint16>(std::clamp(highFreq, 0.0f, 1.0f) * 65535.0f);
 
-    if (gLastActiveController != nullptr && SDL_GameControllerGetAttached(gLastActiveController)) {
+    // Switch (and some USB pads) report no rumble support: skip the call
+    // instead of issuing a request the driver rejects every time.
+    if (gLastActiveController != nullptr && SDL_GameControllerGetAttached(gLastActiveController)
+        && SDL_GameControllerHasRumble(gLastActiveController)) {
         SDL_GameControllerRumble(gLastActiveController, low, high, durationMs);
         return;
     }
 
     for (SDL_GameController* ctrl : gControllers) {
-        if (SDL_GameControllerGetAttached(ctrl)) {
+        if (SDL_GameControllerGetAttached(ctrl) && SDL_GameControllerHasRumble(ctrl)) {
             SDL_GameControllerRumble(ctrl, low, high, durationMs);
             break;
         }
@@ -1040,6 +1047,26 @@ GamepadButton gamepadPollRebindCapturedButton()
         gListeningForRebind = false;
     }
     return captured;
+}
+
+std::u32string gamepadUiHintLabel(GamepadHintButton btn)
+{
+    switch (btn) {
+    case GamepadHintButton::A:
+        return gamepadPhysicalLabel(GamepadButton::A);
+    case GamepadHintButton::B:
+        return gamepadPhysicalLabel(GamepadButton::B);
+    case GamepadHintButton::X:
+        return gamepadPhysicalLabel(GamepadButton::X);
+    case GamepadHintButton::Y:
+        return gamepadPhysicalLabel(GamepadButton::Y);
+    case GamepadHintButton::LB:
+        return gamepadPhysicalLabel(GamepadButton::LB);
+    case GamepadHintButton::RB:
+        return gamepadPhysicalLabel(GamepadButton::RB);
+    default:
+        return gamepadHintLabel(btn);
+    }
 }
 
 std::u32string gamepadHintLabel(GamepadHintButton btn)

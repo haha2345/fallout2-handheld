@@ -35,6 +35,16 @@ int main()
     CHECK(gamepadRemapFaceButton(GamepadButton::LB, true) == GamepadButton::LB);
     CHECK(gamepadRemapFaceButton(GamepadButton::Start, true) == GamepadButton::Start);
 
+    // Switch SDL2 controller driver maps face buttons by Xbox position: Nintendo physical
+    // A (right) arrives as SDL B (base B) and physical B (bottom) as SDL A (base A).
+    // With abxySwap=true (Switch default), physical Nintendo letters map to logical letters.
+    CHECK(gamepadRemapFaceButton(GamepadButton::B, true) == GamepadButton::A); // physical A -> confirm
+    CHECK(gamepadRemapFaceButton(GamepadButton::A, true) == GamepadButton::B); // physical B -> back
+    CHECK(gamepadMapUiButton(GamepadButton::B, true) == GamepadButton::A);
+    CHECK(gamepadMapUiButton(GamepadButton::A, true) == GamepadButton::B);
+    CHECK(gamepadRemapFaceButton(GamepadButton::Y, true) == GamepadButton::X); // physical X -> logical X
+    CHECK(gamepadRemapFaceButton(GamepadButton::X, true) == GamepadButton::Y); // physical Y -> logical Y
+
     // Axis normalization bounds.
     CHECK(near(gamepadNormalizeAxis(0), 0.0f));
     CHECK(near(gamepadNormalizeAxis(32767), 1.0f));

@@ -13,6 +13,8 @@
 #include <lodepng.h>
 
 #include "action_log.h"
+#include "preview_png_fast.h"
+#include "save_music_policy.h"
 #include <SDL.h>
 
 #include "art.h"
@@ -189,12 +191,12 @@ typedef enum LoadSaveFrm {
 static int _QuickSnapShot();
 static int lsgWindowInit(LoadSaveWindowType windowType);
 static int lsgWindowFree(LoadSaveWindowType windowType);
-static int lsgPerformSaveGame();
-static int lsgWriteGameFiles();
+static int lsgPerformSaveGame(bool keepMusicPlaying = false);
+static int lsgWriteGameFiles(bool keepMusicPlaying = false);
 static bool loadSaveMessageListLoad();
 static void lsgShowError(int titleMessageId, int bodyMessageId);
 static void lsgSetDescription(int slot, const char* description);
-static int lsgSaveInSlot(int slot);
+static int lsgSaveInSlot(int slot, bool keepMusicPlaying = false);
 static int lsgNextQuickSaveSlot();
 static void lsgInvalidateSlotCache();
 static int lsgMobileScreenRun(bool saving, bool fromMainMenu);
@@ -611,7 +613,7 @@ void _ResetLoadSave()
     MapDirErase(PROTO_DIR_NAME "\\" ITEMS_DIR_NAME "\\", PROTO_FILE_EXT);
 }
 
-int lsgSaveGameToSlot(int slot, const char* description)
+int lsgSaveGameToSlot(int slot, const char* description, bool keepMusicPlaying)
 {
     ScopedGameMode gm(GameMode::kSaveGame);
 
@@ -627,7 +629,7 @@ int lsgSaveGameToSlot(int slot, const char* description)
     }
 
     lsgSetDescription(slot, description);
-    int rc = lsgSaveInSlot(slot);
+    int rc = lsgSaveInSlot(slot, keepMusicPlaying);
 
     loadSaveMessageListReset();
     return rc;
@@ -670,14 +672,14 @@ static void lsgSetDescription(int slot, const char* description)
 
 // CE: Saves the game to [slot] with the description set in `_LSData` and the
 // preview taken from the map (as the quick save does), LSGAME.MSG loaded.
-static int lsgSaveInSlot(int slot)
+static int lsgSaveInSlot(int slot, bool keepMusicPlaying)
 {
     _slot_cursor = slot;
     _snapshotBuf = nullptr;
 
     int rc = -1;
     if (_QuickSnapShot() == 1) {
-        rc = lsgPerformSaveGame();
+        rc = lsgPerformSaveGame(keepMusicPlaying);
     } else {
         actionLog("FAILED to save to slot %d: QuickSnapShot failed (patches='%s')",
             slot + 1, _patches != nullptr ? _patches : "");
@@ -2105,7 +2107,7 @@ bool lsgWebCommitUserChanges(bool prepared, int previousSession)
 // 0x47D88C
 // CE: Writes the save as one transaction of the catalog: a failed or
 // interrupted write leaves the slot's previous save (save_catalog.h).
-static int lsgPerformSaveGame()
+static int lsgPerformSaveGame(bool keepMusicPlaying)
 {
     char title[32];
     snprintf(title, sizeof(title), "saving to slot %d", _slot_cursor + 1);
@@ -2114,9 +2116,9 @@ static int lsgPerformSaveGame()
 #ifdef __EMSCRIPTEN__
     int previousSession = gSaveCatalog.sessionTarget();
 #endif
-    bool saved = gSaveCatalog.write(_slot_cursor, []() {
+    bool saved = gSaveCatalog.write(_slot_cursor, [keepMusicPlaying]() {
         compatDirectoryEntryCacheClear();
-        return lsgWriteGameFiles() == 0;
+        return lsgWriteGameFiles(keepMusicPlaying) == 0;
     });
 #ifdef __EMSCRIPTEN__
     if (saved) saveCompatibilityRecord(_slot_cursor);
@@ -2127,8 +2129,10 @@ static int lsgPerformSaveGame()
 #endif
     lsgInvalidateSlotCache();
 
-    // Some failures of the writer return before resuming it.
-    backgroundSoundResume();
+    // Some failures of the writer return before resuming it (autosave keeps music).
+    if (saveShouldPauseMusic(keepMusicPlaying)) {
+        backgroundSoundResume();
+    }
 
     if (saved) {
         actionLog("saved to slot %d", _slot_cursor + 1);
@@ -2160,13 +2164,34 @@ static int lsgPerformSaveGame()
     return 0;
 }
 
-static int lsgWriteGameFiles()
+namespace {
+
+struct SaveMusicPauseGuard {
+    bool paused;
+    explicit SaveMusicPauseGuard(bool keepMusicPlaying)
+        : paused(saveShouldPauseMusic(keepMusicPlaying))
+    {
+        if (paused) {
+            backgroundSoundPause();
+        }
+    }
+    ~SaveMusicPauseGuard()
+    {
+        if (paused) {
+            backgroundSoundResume();
+        }
+    }
+};
+
+} // namespace
+
+static int lsgWriteGameFiles(bool keepMusicPlaying)
 {
     _ls_error_code = 0;
     _map_backup_count = -1;
     gameMouseSetCursor(MOUSE_CURSOR_WAIT_PLANET);
 
-    backgroundSoundPause();
+    SaveMusicPauseGuard musicGuard(keepMusicPlaying);
 
     snprintf(_gmpath, sizeof(_gmpath), "%s\\%s", _patches, "SAVEGAME");
     compat_mkdir_recursive(_gmpath);
@@ -2214,7 +2239,6 @@ static int lsgWriteGameFiles()
         snprintf(_gmpath, sizeof(_gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", _slot_cursor + 1);
         MapDirErase(_gmpath, "BAK");
         _partyMemberUnPrepSave();
-        backgroundSoundResume();
         return -1;
     }
 
@@ -2228,7 +2252,6 @@ static int lsgWriteGameFiles()
         snprintf(_gmpath, sizeof(_gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", _slot_cursor + 1);
         MapDirErase(_gmpath, "BAK");
         _partyMemberUnPrepSave();
-        backgroundSoundResume();
         return -1;
     }
 
@@ -2243,8 +2266,7 @@ static int lsgWriteGameFiles()
             snprintf(_gmpath, sizeof(_gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", _slot_cursor + 1);
             MapDirErase(_gmpath, "BAK");
             _partyMemberUnPrepSave();
-            backgroundSoundResume();
-            return -1;
+                return -1;
         }
 
         debugPrint("LOADSAVE: Save function #%d data size written: %ld bytes.\n", index, fileTell(_flptr) - pos);
@@ -2280,7 +2302,6 @@ static int lsgWriteGameFiles()
         debugPrint("LOADSAVE (CE): ** Error saving %s **\n", ceSavePath);
         actionLog("save error: failed to save '%s' (errno=%d)", ceSavePath, errno);
         _RestoreSave();
-        backgroundSoundResume();
         return -1;
     }
 
@@ -2305,7 +2326,6 @@ static int lsgWriteGameFiles()
     snprintf(_gmpath, sizeof(_gmpath), "%s\\%s%.2d\\", "SAVEGAME", "SLOT", _slot_cursor + 1);
     MapDirErase(_gmpath, "BAK");
 
-    backgroundSoundResume();
 
     return 0;
 }
@@ -3196,7 +3216,7 @@ static bool lsgMobileWriteWidePreview(int slot)
     }
 
     std::vector<unsigned char> encoded;
-    if (lodepng::encode(encoded, rgba, static_cast<unsigned>(width), static_cast<unsigned>(height)) != 0) {
+    if (!previewPngEncodeFast(rgba, static_cast<unsigned>(width), static_cast<unsigned>(height), encoded)) {
         return false;
     }
 

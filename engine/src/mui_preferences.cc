@@ -4178,7 +4178,7 @@ void muiPreferencesScreenRun(bool inGame)
         sharedFpsLimiter.mark();
 
         int keyCode = inputGetInput();
-        if (keyCode == KEY_ESCAPE) {
+        if (keyCode == KEY_ESCAPE || gamepadUiJustPressed(GamepadButton::B)) {
             screen.back();
         }
 

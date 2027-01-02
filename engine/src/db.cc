@@ -557,17 +557,14 @@ int fileWriteUInt8(File* stream, unsigned char value)
 // 0x4C61C8 db_fwriteShort
 int fileWriteInt16(File* stream, short value)
 {
-    // NOTE: Uninline.
-    if (fileWriteUInt8(stream, (value >> 8) & 0xFF) == -1) {
-        return -1;
-    }
-
-    // NOTE: Uninline.
-    if (fileWriteUInt8(stream, value & 0xFF) == -1) {
-        return -1;
-    }
-
-    return 0;
+    // Pack big-endian into a single 2-byte fwrite instead of two fputc byte calls
+    // (each fputc acquires/releases the stdio lock on newlib).
+    unsigned int u = static_cast<unsigned short>(value);
+    unsigned char b[2] = {
+        static_cast<unsigned char>((u >> 8) & 0xFF),
+        static_cast<unsigned char>(u & 0xFF),
+    };
+    return fileWrite(b, 1, 2, stream) == 2 ? 0 : -1;
 }
 
 // NOTE: Probably uncollapsed 0x4C61C8.
@@ -591,15 +588,14 @@ int fileWriteInt32(File* stream, int value)
 // 0x4C6244 db_fwriteLong
 int _db_fwriteLong(File* stream, int value)
 {
-    if (fileWriteInt16(stream, (value >> 16) & 0xFFFF) == -1) {
-        return -1;
-    }
-
-    if (fileWriteInt16(stream, value & 0xFFFF) == -1) {
-        return -1;
-    }
-
-    return 0;
+    unsigned int u = static_cast<unsigned int>(value);
+    unsigned char b[4] = {
+        static_cast<unsigned char>((u >> 24) & 0xFF),
+        static_cast<unsigned char>((u >> 16) & 0xFF),
+        static_cast<unsigned char>((u >> 8) & 0xFF),
+        static_cast<unsigned char>(u & 0xFF),
+    };
+    return fileWrite(b, 1, 4, stream) == 4 ? 0 : -1;
 }
 
 // NOTE: Probably uncollapsed 0x4C6214 or 0x4C6244.
@@ -703,14 +699,13 @@ int fileReadUInt32List(File* stream, unsigned int* arr, int count)
 // 0x4C6464 db_fwriteByteCount
 int fileWriteUInt8List(File* stream, unsigned char* arr, int count)
 {
-    for (int index = 0; index < count; index++) {
-        // NOTE: Uninline.
-        if (fileWriteUInt8(stream, arr[index]) == -1) {
-            return -1;
-        }
+    if (count <= 0) {
+        return 0;
     }
-
-    return 0;
+    if (arr == nullptr) {
+        return -1;
+    }
+    return fileWrite(arr, 1, static_cast<size_t>(count), stream) == static_cast<size_t>(count) ? 0 : -1;
 }
 
 // NOTE: Probably uncollapsed 0x4C6464. See [fileReadFixedLengthString].
@@ -722,14 +717,19 @@ int fileWriteFixedLengthString(File* stream, char* string, int length)
 // 0x4C6490 db_fwriteShortCount
 int fileWriteInt16List(File* stream, short* arr, int count)
 {
-    for (int index = 0; index < count; index++) {
-        // NOTE: Uninline.
-        if (fileWriteInt16(stream, arr[index]) == -1) {
-            return -1;
-        }
+    if (count <= 0) {
+        return 0;
     }
-
-    return 0;
+    if (arr == nullptr) {
+        return -1;
+    }
+    std::vector<unsigned char> buf(static_cast<size_t>(count) * 2);
+    for (int index = 0; index < count; index++) {
+        unsigned int v = static_cast<unsigned short>(arr[index]);
+        buf[index * 2] = static_cast<unsigned char>((v >> 8) & 0xFF);
+        buf[index * 2 + 1] = static_cast<unsigned char>(v & 0xFF);
+    }
+    return fileWrite(buf.data(), 1, static_cast<size_t>(count) * 2, stream) == static_cast<size_t>(count) * 2 ? 0 : -1;
 }
 
 // NOTE: Probably uncollapsed 0x4C6490.
@@ -743,14 +743,7 @@ int fileWriteUInt16List(File* stream, unsigned short* arr, int count)
 // 0x4C64F8 db_fwriteIntCount
 int fileWriteInt32List(File* stream, int* arr, int count)
 {
-    for (int index = 0; index < count; index++) {
-        // NOTE: Uninline.
-        if (_db_fwriteLong(stream, arr[index]) == -1) {
-            return -1;
-        }
-    }
-
-    return 0;
+    return _db_fwriteLongCount(stream, arr, count);
 }
 
 // NOTE: Not sure about signed/unsigned int/long.
@@ -758,21 +751,23 @@ int fileWriteInt32List(File* stream, int* arr, int count)
 // 0x4C6550 db_fwriteLongCount
 int _db_fwriteLongCount(File* stream, int* arr, int count)
 {
-    for (int index = 0; index < count; index++) {
-        int value = arr[index];
-
-        // NOTE: Uninline.
-        if (fileWriteInt16(stream, (value >> 16) & 0xFFFF) == -1) {
-            return -1;
-        }
-
-        // NOTE: Uninline.
-        if (fileWriteInt16(stream, value & 0xFFFF) == -1) {
-            return -1;
-        }
+    if (count <= 0) {
+        return 0;
     }
-
-    return 0;
+    if (arr == nullptr) {
+        return -1;
+    }
+    // Pack whole array big-endian in one contiguous write (used for the 4096-tile
+    // map grid and object/script arrays) rather than 4 fputc calls per element.
+    std::vector<unsigned char> buf(static_cast<size_t>(count) * 4);
+    for (int index = 0; index < count; index++) {
+        unsigned int value = static_cast<unsigned int>(arr[index]);
+        buf[index * 4 + 0] = static_cast<unsigned char>((value >> 24) & 0xFF);
+        buf[index * 4 + 1] = static_cast<unsigned char>((value >> 16) & 0xFF);
+        buf[index * 4 + 2] = static_cast<unsigned char>((value >> 8) & 0xFF);
+        buf[index * 4 + 3] = static_cast<unsigned char>(value & 0xFF);
+    }
+    return fileWrite(buf.data(), 1, static_cast<size_t>(count) * 4, stream) == static_cast<size_t>(count) * 4 ? 0 : -1;
 }
 
 // NOTE: Probably uncollapsed 0x4C64F8 or 0x4C6550.

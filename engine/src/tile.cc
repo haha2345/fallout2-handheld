@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <climits>
 #include <limits.h>
 #include <stack>
 #include <vector>

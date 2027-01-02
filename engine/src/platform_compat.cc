@@ -524,6 +524,16 @@ FILE* compat_fopen(const char* path, const char* mode)
     }
 
     FILE* stream = fopen(nativePath, mode);
+#ifdef __SWITCH__
+    // libnx fsdev turns every read()/write() into an FS service round trip (~1 ms).
+    // newlib's default 1 KB stdio buffer makes streamed ACM decoding and map .SAV
+    // serialization cost dozens/hundreds of round trips. A 64 KB stdio buffer
+    // covers both reads and writes; save files are explicitly fclose()d before
+    // save completes so normal completion durability is unchanged.
+    if (stream != nullptr) {
+        setvbuf(stream, nullptr, _IOFBF, 64 * 1024);
+    }
+#endif
     if (compatFileModeMayWrite(mode) && stream != nullptr) {
         compatDirectoryEntryCacheUpdate(nativePath, true);
     }

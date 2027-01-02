@@ -120,6 +120,23 @@ float hudGetScreenDensity()
         density = std::min(density, std::max(1.0f, static_cast<float>(shortPx) / 320.0f));
     }
     return density;
+#elif defined(__SWITCH__)
+    // The 6.2" 720p handheld panel is ~237 PPI, so one dp is ~1.48 output
+    // pixels (PPI / 160), not the 1.0 the generic fallback assumes: with 1.0
+    // every HUD button, MUI font and touch target renders ~32% smaller than
+    // the 5.5" 1080p phones the dp constants were tuned on, and the screen
+    // plan sees 1280x720 dp and picks the tablet window layout instead of
+    // the compact handheld one. Scale with the short side so a docked 1080p
+    // output keeps the same share of the screen.
+    {
+        int outW = 0;
+        int outH = 0;
+        float shortPx = 720.0f;
+        if (gSdlRenderer != nullptr && SDL_GetRendererOutputSize(gSdlRenderer, &outW, &outH) == 0 && outW > 0 && outH > 0) {
+            shortPx = static_cast<float>(std::min(outW, outH));
+        }
+        return 1.48f * (shortPx / 720.0f);
+    }
 #elif defined(__EMSCRIPTEN__)
     return webScreenDensity();
 #else

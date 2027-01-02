@@ -1,0 +1,73 @@
+name: Switch (NX) build
+
+permissions:
+  contents: read
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "releases/**"
+      - ".github/workflows/switch-build.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "engine/**"
+      - "releases/**"
+      - ".github/workflows/switch-build.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Allow container git safe.directory
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Configure
+        working-directory: engine
+        run: |
+          cmake -B out/build/switch -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain/switch.cmake \
+            -DFALLOUT_DIAGNOSTICS=OFF .
+
+      - name: Build engine NRO / NSO
+        working-directory: engine
+        run: cmake --build out/build/switch --parallel "$(nproc)"
+
+      - name: Package
+        run: |
+          set -eu
+          mkdir -p dist/SD-Overlay/switch/fallout2-handheld/mods
+          cp engine/out/build/switch/fallout2-ce.nro dist/fallout2-ce.nro
+          cp engine/out/build/switch/fallout2-ce.nso dist/fallout2-ce.nso
+          cp engine/os/switch/README-switch.txt dist/README-switch.txt
+          test -s dist/fallout2-ce.nro
+          test -s dist/fallout2-ce.nso
+
+          # Ready-to-extract SD overlay tree (relative to sdmc:/). Project files only:
+          # engine NRO, bundled ce.dat UI/font assets and releases handheld overlay;
+          # no game data, no keys and no NSP.
+          cp engine/out/build/switch/fallout2-ce.nro dist/SD-Overlay/switch/fallout2-ce.nro
+          cp engine/os/switch/README-switch.txt dist/SD-Overlay/switch/README-Fallout2-Handheld-Switch.txt
+          cp -r engine/files/ce.dat dist/SD-Overlay/switch/fallout2-handheld/ce.dat
+          cp releases/handheld_overlay/ddraw.ini dist/SD-Overlay/switch/fallout2-handheld/ddraw.ini
+          cp releases/handheld_overlay/handheld_guide.txt dist/SD-Overlay/switch/fallout2-handheld/handheld_guide.txt
+          cp releases/mods_order_handheld.txt dist/SD-Overlay/switch/fallout2-handheld/mods/mods_order.txt
+          cp releases/handheld_overlay/mods/*.ini dist/SD-Overlay/switch/fallout2-handheld/mods/
+          (cd dist/SD-Overlay && find . -type f ! -name SHA256SUMS.txt -exec sha256sum {} + > SHA256SUMS.txt)
+          (cd dist && sha256sum fallout2-ce.nro fallout2-ce.nso > SHA256SUMS.txt)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fallout2-handheld-switch
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

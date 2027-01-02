@@ -70,7 +70,12 @@ namespace {
                 moreDrawerToggleMs = SDL_GetTicks();
                 return;
             }
+#ifdef __SWITCH__
+            // Root title menu: Back closes More drawer or does nothing; use More > Exit to quit.
+            choice = MainMenuOption::Invalid;
+#else
             choice = MainMenuOption::Exit;
+#endif
         }
 
         MainMenuOption choice = MainMenuOption::Invalid;

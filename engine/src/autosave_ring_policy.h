@@ -57,6 +57,13 @@ int autosaveRingSelectSlot(const std::vector<AutosaveSlotSummary>& slots, int ba
 // Returns true only when all engine and UI safety checks pass.
 bool autosaveRingCanSave(const AutosaveReadiness& readiness);
 
+// Minimum milliseconds between completed autosaves (cooldown debounce).
+// 60s avoids back-to-back SD autosaves interrupting exploration/combat flow.
+constexpr unsigned int autosaveRingDebounceCooldownMs()
+{
+    return 60000u;
+}
+
 } // namespace fallout
 
 #endif /* FALLOUT_AUTOSAVE_RING_POLICY_H_ */

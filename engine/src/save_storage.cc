@@ -25,10 +25,19 @@ namespace {
             return false;
         }
 
-#ifdef _WIN32
+#ifdef __SWITCH__
+        // fflush commits to fsdev/FatFs; skip extra fsync round trips (aligned
+        // with syncDirectory which is already a no-op on Switch).
+        return true;
+#elif defined(_WIN32)
         return _commit(_fileno(stream)) == 0;
 #else
-        return fsync(fileno(stream)) == 0;
+        if (fsync(fileno(stream)) == 0) {
+            return true;
+        }
+        // Match syncDirectory/syncTree: FUSE/emulated storage/SD cards may reject fsync
+        // with EINVAL/ENOTSUP/EROFS even though data was written successfully.
+        return isSyncUnsupportedErrno(errno);
 #endif
     }
 
@@ -321,10 +330,38 @@ bool writeFile(const std::string& path, const std::string& value)
     return fclose(stream) == 0 && written;
 }
 
+bool writeFileAtomic(const std::string& path, const std::string& value)
+{
+    const std::string tmpPath = path + ".tmp";
+    if (!writeFile(tmpPath, value)) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+#ifdef _WIN32
+    if (MoveFileExA(tmpPath.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) == 0) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+#else
+    if (::rename(tmpPath.c_str(), path.c_str()) != 0) {
+        std::remove(tmpPath.c_str());
+        return false;
+    }
+#endif
+    size_t slash = path.find_last_of("/\\");
+    std::string parent = ".";
+    if (slash != std::string::npos) {
+        parent = slash == 0 ? path.substr(0, 1) : path.substr(0, slash);
+    }
+    syncDirectory(parent);
+    return true;
+}
+
 bool syncDirectory(const std::string& path)
 {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__SWITCH__)
     // Files are committed one by one; directory handles vary by file system.
+    // (Switch's newlib/FatFs has no O_DIRECTORY and cannot fsync a directory.)
     return true;
 #else
     int fd = open(path.c_str(), O_RDONLY | O_DIRECTORY);
@@ -335,7 +372,7 @@ bool syncDirectory(const std::string& path)
     bool synced = fsync(fd) == 0;
 
     // Android's emulated storage / FUSE / SD cards may not support directory fsync.
-    if (!synced && (errno == EINVAL || errno == ENOTSUP || errno == EROFS || errno == EPERM || errno == EBADF)) {
+    if (!synced && (isSyncUnsupportedErrno(errno) || errno == EPERM || errno == EBADF)) {
         synced = true;
     }
 
@@ -349,6 +386,12 @@ bool syncDirectory(const std::string& path)
 
 bool syncTree(const std::string& path)
 {
+#ifdef __SWITCH__
+    // Save files were individually fclose()d during writing; per-file fsync over
+    // fsdev adds heavy FAT/directory flush latency.
+    Info info;
+    return inspect(path, info) && info.exists;
+#else
     Info info;
     if (!inspect(path, info)) {
         return false;
@@ -384,15 +427,20 @@ bool syncTree(const std::string& path)
 #else
     // On POSIX/Android, fsync() succeeds on a read-only descriptor, so read-only
     // files inside a save slot never cause save commits to fail with EACCES.
-    int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    int openFlags = O_RDONLY;
+#ifdef O_CLOEXEC
+    openFlags |= O_CLOEXEC;
+#endif
+    int fd = open(path.c_str(), openFlags);
     if (fd < 0) {
         return false;
     }
     bool synced = fsync(fd) == 0;
-    if (!synced && (errno == EINVAL || errno == ENOTSUP || errno == EROFS)) {
+    if (!synced && isSyncUnsupportedErrno(errno)) {
         synced = true;
     }
     return close(fd) == 0 && synced;
+#endif
 #endif
 }
 

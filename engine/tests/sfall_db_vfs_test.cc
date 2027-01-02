@@ -29,6 +29,9 @@ std::map<std::string, std::vector<uint8_t>> gDiskFiles;
 std::map<XFile*, std::pair<std::vector<uint8_t>, size_t>> gOpenDiskFiles;
 std::string gLastOpenedPath;
 int gDiskOpenCount = 0;
+int gWriteCharCalls = 0;
+int gWriteBlockCalls = 0;
+bool gFailWrites = false;
 
 std::string norm(const char* p)
 {
@@ -81,7 +84,18 @@ int xfilePrintFormattedArgs(XFile*, const char*, va_list) { return -1; }
 int xfileReadChar(XFile*) { return EOF; }
 char* xfileReadString(char*, int, XFile*) { return nullptr; }
 int xfileWriteString(const char*, XFile*) { return -1; }
-int xfileWriteChar(int, XFile*) { return -1; }
+int xfileWriteChar(int ch, XFile* stream)
+{
+    ++gWriteCharCalls;
+    if (gFailWrites) return -1;
+    auto it = gOpenDiskFiles.find(stream);
+    if (it == gOpenDiskFiles.end()) return -1;
+    auto& vec = it->second.first;
+    size_t& pos = it->second.second;
+    if (pos >= vec.size()) vec.resize(pos + 1, 0);
+    vec[pos++] = static_cast<uint8_t>(ch & 0xFF);
+    return ch & 0xFF;
+}
 
 size_t xfileRead(void* ptr, size_t size, size_t count, XFile* stream)
 {
@@ -101,7 +115,20 @@ size_t xfileRead(void* ptr, size_t size, size_t count, XFile* stream)
     return n / size;
 }
 
-size_t xfileWrite(const void*, size_t, size_t, XFile*) { return 0; }
+size_t xfileWrite(const void* ptr, size_t size, size_t count, XFile* stream)
+{
+    ++gWriteBlockCalls;
+    if (gFailWrites || size == 0 || count == 0) return 0;
+    auto it = gOpenDiskFiles.find(stream);
+    if (it == gOpenDiskFiles.end()) return 0;
+    size_t bytes = size * count;
+    auto& vec = it->second.first;
+    size_t& pos = it->second.second;
+    if (pos + bytes > vec.size()) vec.resize(pos + bytes, 0);
+    memcpy(vec.data() + pos, ptr, bytes);
+    pos += bytes;
+    return count;
+}
 int xfileSeek(XFile*, long, int) { return -1; }
 long xfileTell(XFile*) { return -1; }
 void xfileRewind(XFile*) {}
@@ -217,10 +244,72 @@ static void testCreatedFileAndReadString()
     CHECK(fileClose(stream) == 0);
 }
 
+static void testPackedIntegerWrites()
+{
+    sfallFileSystemReset();
+    gWriteCharCalls = 0;
+    gWriteBlockCalls = 0;
+    gFailWrites = false;
+
+    XFile* xf = new XFile {};
+    xf->type = XFILE_TYPE_FILE;
+    xf->file = nullptr;
+    gOpenDiskFiles[xf] = { std::vector<uint8_t>{}, 0 };
+
+    // Scalar writes: all must keep 0/-1 return convention.
+    CHECK(fileWriteInt16(xf, 0x1234) == 0);
+    CHECK(fileWriteInt16(xf, static_cast<short>(-2)) == 0);
+    CHECK(fileWriteUInt16(xf, 0xABCD) == 0);
+    CHECK(fileWriteInt32(xf, 0x11223344) == 0);
+    CHECK(fileWriteUInt32(xf, 0xA5A5A5A5u) == 0);
+
+    // Integer lists and long count (map tile grid writer) must also write big-endian.
+    short shorts[100];
+    for (int i = 0; i < 100; ++i) shorts[i] = static_cast<short>((i * 257) & 0xFFFF);
+    CHECK(fileWriteInt16List(xf, shorts, 100) == 0);
+
+    int longs[4096];
+    for (int i = 0; i < 4096; ++i) longs[i] = static_cast<int>(0x01020304u + static_cast<unsigned int>(i) * 0x01010101u);
+    CHECK(_db_fwriteLongCount(xf, longs, 4096) == 0);
+    CHECK(fileWriteInt32List(xf, longs, 16) == 0);
+
+    // Zero-count writes succeed and write nothing.
+    CHECK(_db_fwriteLongCount(xf, longs, 0) == 0);
+
+    const std::vector<uint8_t>& data = gOpenDiskFiles[xf].first;
+    size_t expectedPrefix = 4 + 2 + 4 + 4; // 14 bytes of scalars above (5 writes -> 14? compute below)
+    (void)expectedPrefix;
+    // Exact layout check of scalar prefix (6 + 4 + 4 = 14 bytes: int16+int16+uint16=6, int32+uint32=8 -> 14)
+    const uint8_t expPrefix[14] = {
+        0x12, 0x34, 0xFF, 0xFE, 0xAB, 0xCD,
+        0x11, 0x22, 0x33, 0x44, 0xA5, 0xA5, 0xA5, 0xA5
+    };
+    CHECK(data.size() == 14 + 100 * 2 + 4096 * 4 + 16 * 4);
+    CHECK(memcmp(data.data(), expPrefix, 14) == 0);
+    CHECK(data[14] == static_cast<uint8_t>((shorts[0] >> 8) & 0xFF));
+    CHECK(data[14 + 1] == static_cast<uint8_t>(shorts[0] & 0xFF));
+    size_t lOff = 14 + 200;
+    CHECK(data[lOff] == 0x01 && data[lOff + 1] == 0x02 && data[lOff + 2] == 0x03 && data[lOff + 3] == 0x04);
+
+    // Core batching assertions: NO byte-at-a-time char writer calls allowed.
+    CHECK(gWriteCharCalls == 0);
+    CHECK(gWriteBlockCalls <= 8);
+
+    // Failure contract preserved: -1 on failed write.
+    gFailWrites = true;
+    CHECK(fileWriteInt16(xf, 1) == -1);
+    CHECK(fileWriteInt32(xf, 1) == -1);
+    CHECK(_db_fwriteLongCount(xf, longs, 4) == -1);
+    gFailWrites = false;
+
+    xfileClose(xf);
+}
+
 int main()
 {
     testSelfCopyPatchReadThrough();
     testCreatedFileAndReadString();
+    testPackedIntegerWrites();
     printf("sfall_db_vfs_test: ok\n");
     return 0;
 }

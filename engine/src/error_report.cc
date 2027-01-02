@@ -18,12 +18,24 @@
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 #include <dirent.h>
+#ifndef __SWITCH__
+// Switch homebrew is a statically linked NRO: no dynamic loader, no dlfcn.
 #include <dlfcn.h>
+#endif
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+// Switch's libnx/newlib has no SA_SIGINFO, sa_sigaction or sigaltstack: the
+// crash report keeps its files, build line and std::terminate hook, but no
+// fatal-signal handler can be installed there.
+#if defined(__SWITCH__)
+#define FALLOUT_CRASH_SIGNALS 0
+#else
+#define FALLOUT_CRASH_SIGNALS 1
+#endif
 #include <unwind.h>
 #if defined(__ANDROID__) || defined(__linux__)
 #include <elf.h>
@@ -102,6 +114,8 @@ namespace {
     {
 #ifdef __ANDROID__
         return !devAutotestIsEnabled();
+#elif defined(__SWITCH__)
+        return true;
 #else
         return false;
 #endif
@@ -111,6 +125,10 @@ namespace {
     {
 #ifdef __ANDROID__
         return androidLogsFolder();
+#elif defined(__SWITCH__)
+        // Absolute SD path so session/terminate logs land in the game folder's
+        // logs/ regardless of cwd changes during gameplay.
+        return std::string("sdmc:/switch/fallout2-handheld/logs");
 #else
         return std::string();
 #endif
@@ -2712,6 +2730,7 @@ namespace {
         gCrashLibBuildId[0] = '\0';
         gCrashLibExecRangeCount = 0;
 
+#ifndef __SWITCH__
         Dl_info info {};
         if (dladdr(reinterpret_cast<const void*>(selfAddr), &info) != 0 && info.dli_fbase != nullptr) {
             dlBase = reinterpret_cast<uintptr_t>(info.dli_fbase);
@@ -2722,6 +2741,9 @@ namespace {
                 }
             }
         }
+#else
+        (void)selfAddr;
+#endif
 
 #if defined(__ANDROID__) || defined(__linux__)
         CrashLibPhdrCtx ctx;
@@ -2792,8 +2814,10 @@ namespace {
             if (info != nullptr) {
                 sb.putStr("), si_code=");
                 sb.putI64Dec(static_cast<long long>(info->si_code));
+#if FALLOUT_CRASH_SIGNALS
                 sb.putStr(", fault=");
                 sb.putU64Hex(reinterpret_cast<unsigned long long>(info->si_addr));
+#endif
             } else {
                 sb.putChar(')');
             }
@@ -2904,8 +2928,11 @@ namespace {
     void restoreAndRaiseSignal(int sig)
     {
         const struct sigaction* oldAct = savedOldAction(sig);
-        bool useOld = oldAct != nullptr
+        bool useOld = oldAct != nullptr;
+#if FALLOUT_CRASH_SIGNALS
+        useOld = useOld
             && !((oldAct->sa_flags & SA_SIGINFO) != 0 && oldAct->sa_sigaction == fatalSignalHandler);
+#endif
         if (useOld) {
             sigaction(sig, oldAct, nullptr);
         } else {
@@ -2990,6 +3017,7 @@ namespace {
         gCrashPid = runningProcess();
         captureCrashLibInfo();
 
+#if FALLOUT_CRASH_SIGNALS
         stack_t ss {};
         ss.ss_sp = gCrashAltStack;
         ss.ss_size = sizeof(gCrashAltStack);
@@ -3005,6 +3033,7 @@ namespace {
         gHasOldFpe = (sigaction(SIGFPE, &sa, &gOldFpe) == 0);
         gHasOldIll = (sigaction(SIGILL, &sa, &gOldIll) == 0);
         gHasOldBus = (sigaction(SIGBUS, &sa, &gOldBus) == 0);
+#endif
         gOldTerminate = std::set_terminate(terminateCrashHandler);
     }
 #endif

@@ -38,6 +38,10 @@
 #include "platform/android/paths.h"
 #endif
 
+#ifdef __SWITCH__
+#include "platform/switch/switch_platform.h"
+#endif
+
 // explicit `atexit` group
 #include "audio_engine.h"
 
@@ -115,6 +119,21 @@ int main(int argc, char* argv[])
     }
 #endif
 
+#ifdef __SWITCH__
+    // CE: The player copies the HF 1.6.2D game folder to the SD card; the game
+    // runs from there (see platform/switch/switch_platform.cc). The touchscreen
+    // drives the touch UI directly, so finger -> mouse synthesis stays off.
+    SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
+#ifdef SDL_HINT_ENABLE_SCREEN_KEYBOARD
+    // The Switch SDL2 portlibs draw their own on-screen keyboard when the game
+    // asks for text input (character name, save slot name); opt in.
+    SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "1");
+#endif
+    switchMountAndEnterGameFolder();
+#endif
+
 #ifdef __EMSCRIPTEN__
     // Mouse-as-finger is opt-in for local development, never the mobile default.
     SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, webMouseAsTouch() ? "1" : "0");
@@ -128,6 +147,9 @@ int main(int argc, char* argv[])
     atexit([] {
         audioEngineExit();
         SDL_Quit();
+#ifdef __SWITCH__
+        switchUnmountSd();
+#endif
     });
 
     SDL_ShowCursor(SDL_DISABLE);

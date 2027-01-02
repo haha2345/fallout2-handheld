@@ -330,113 +330,110 @@ void _refreshSoundBuffers(Sound* sound)
         return;
     }
 
-    void* audioPtr1;
-    void* audioPtr2;
-    unsigned int audioBytes1;
-    unsigned int audioBytes2;
-    hr = audioEngineSoundBufferLock(sound->soundBuffer, sound->dataSize * sound->lastUpdate, sound->dataSize * v53, &audioPtr1, &audioBytes1, &audioPtr2, &audioBytes2, 0);
-    if (!hr) {
+    if (sound->numBuffers <= 0 || sound->dataSize <= 0) {
         return;
     }
 
-    if (audioBytes1 + audioBytes2 != sound->dataSize * v53) {
-        debugPrint("locked memory region not big enough, wanted %d (%d * %d), got %d (%d + %d)\n", sound->dataSize * v53, v53, sound->dataSize, audioBytes1 + audioBytes2, audioBytes1, audioBytes2);
-        debugPrint("Resetting readBuffers from %d to %d\n", v53, (audioBytes1 + audioBytes2) / sound->dataSize);
-
-        v53 = (audioBytes1 + audioBytes2) / sound->dataSize;
-        if (v53 < sound->minReadBuffer) {
-            debugPrint("No longer above read buffer size, returning\n");
-            return;
-        }
-    }
-    unsigned char* audioPtr = (unsigned char*)audioPtr1;
-    int audioBytes = audioBytes1;
-    while (--v53 != -1) {
+    const int sectionsToRead = v53;
+    for (int i = 0; i < sectionsToRead; ++i) {
+        // Stream IO (SD reads + ACM decode) runs on a staging buffer WITHOUT
+        // holding the ring mutex, so slow card reads never block audioEngineMixin.
         int bytesRead;
-        if ((sound->soundFlags & SOUND_FLAG_0x200) != SOUND_FLAG_NONE) {
-            bytesRead = sound->dataSize;
-            memset(sound->data, 0, bytesRead);
-        } else {
-            int bytesToRead = sound->dataSize;
-            if (sound->field_58 != -1) {
-                int pos = sound->io.tell(sound->io.fd);
-                if (bytesToRead + pos > sound->field_58) {
-                    bytesToRead = sound->field_58 - pos;
+            if ((sound->soundFlags & SOUND_FLAG_0x200) != SOUND_FLAG_NONE) {
+                bytesRead = sound->dataSize;
+                memset(sound->data, 0, bytesRead);
+            } else {
+                int bytesToRead = sound->dataSize;
+                if (sound->field_58 != -1) {
+                    int pos = sound->io.tell(sound->io.fd);
+                    if (bytesToRead + pos > sound->field_58) {
+                        bytesToRead = sound->field_58 - pos;
+                    }
                 }
-            }
 
-            bytesRead = sound->io.read(sound->io.fd, sound->data, bytesToRead);
-            if (bytesRead < sound->dataSize) {
-                if ((sound->soundFlags & SOUND_LOOPING) == SOUND_FLAG_NONE || (sound->soundFlags & SOUND_FLAG_0x100) != SOUND_FLAG_NONE) {
-                    memset(sound->data + bytesRead, 0, sound->dataSize - bytesRead);
-                    sound->soundFlags |= SOUND_FLAG_0x200;
-                    bytesRead = sound->dataSize;
-                } else {
-                    while (bytesRead < sound->dataSize) {
-                        if (sound->loops == -1) {
-                            sound->io.seek(sound->io.fd, sound->field_54, SEEK_SET);
-                            if (sound->callback != nullptr) {
-                                sound->callback(sound->callbackUserData, SOUND_CALLBACK_EVENT_LOOP);
+                bytesRead = sound->io.read(sound->io.fd, sound->data, bytesToRead);
+                if (bytesRead < sound->dataSize) {
+                    if ((sound->soundFlags & SOUND_LOOPING) == SOUND_FLAG_NONE || (sound->soundFlags & SOUND_FLAG_0x100) != SOUND_FLAG_NONE) {
+                        memset(sound->data + bytesRead, 0, sound->dataSize - bytesRead);
+                        sound->soundFlags |= SOUND_FLAG_0x200;
+                        bytesRead = sound->dataSize;
+                    } else {
+                        while (bytesRead < sound->dataSize) {
+                            if (sound->loops == -1) {
+                                sound->io.seek(sound->io.fd, sound->field_54, SEEK_SET);
+                                if (sound->callback != nullptr) {
+                                    sound->callback(sound->callbackUserData, SOUND_CALLBACK_EVENT_LOOP);
+                                }
+                            } else {
+                                if (sound->loops <= 0) {
+                                    sound->field_58 = -1;
+                                    sound->field_54 = 0;
+                                    sound->loops = 0;
+                                    sound->soundFlags &= ~SOUND_LOOPING;
+                                    bytesRead += sound->io.read(sound->io.fd, sound->data + bytesRead, sound->dataSize - bytesRead);
+                                    break;
+                                }
+
+                                sound->loops--;
+                                sound->io.seek(sound->io.fd, sound->field_54, SEEK_SET);
+
+                                if (sound->callback != nullptr) {
+                                    sound->callback(sound->callbackUserData, SOUND_CALLBACK_EVENT_LOOP);
+                                }
                             }
-                        } else {
-                            if (sound->loops <= 0) {
-                                sound->field_58 = -1;
-                                sound->field_54 = 0;
-                                sound->loops = 0;
-                                sound->soundFlags &= ~SOUND_LOOPING;
-                                bytesRead += sound->io.read(sound->io.fd, sound->data + bytesRead, sound->dataSize - bytesRead);
-                                break;
-                            }
 
-                            sound->loops--;
-                            sound->io.seek(sound->io.fd, sound->field_54, SEEK_SET);
-
-                            if (sound->callback != nullptr) {
-                                sound->callback(sound->callbackUserData, SOUND_CALLBACK_EVENT_LOOP);
-                            }
-                        }
-
-                        if (sound->field_58 == -1) {
-                            bytesToRead = sound->dataSize - bytesRead;
-                        } else {
-                            int pos = sound->io.tell(sound->io.fd);
-                            if (sound->dataSize + bytesRead + pos <= sound->field_58) {
+                            if (sound->field_58 == -1) {
                                 bytesToRead = sound->dataSize - bytesRead;
                             } else {
-                                bytesToRead = sound->field_58 - bytesRead - pos;
+                                int pos = sound->io.tell(sound->io.fd);
+                                if (sound->dataSize + bytesRead + pos <= sound->field_58) {
+                                    bytesToRead = sound->dataSize - bytesRead;
+                                } else {
+                                    bytesToRead = sound->field_58 - bytesRead - pos;
+                                }
                             }
-                        }
 
-                        int v20 = sound->io.read(sound->io.fd, sound->data + bytesRead, bytesToRead);
-                        bytesRead += v20;
-                        if (v20 < bytesToRead) {
-                            break;
+                            int v20 = sound->io.read(sound->io.fd, sound->data + bytesRead, bytesToRead);
+                            bytesRead += v20;
+                            if (v20 < bytesToRead) {
+                                break;
+                            }
                         }
                     }
                 }
             }
+        if (bytesRead < 0) {
+            bytesRead = 0;
+        } else if (bytesRead > sound->dataSize) {
+            bytesRead = sound->dataSize;
         }
 
-        if (bytesRead > audioBytes) {
-            if (audioBytes != 0) {
-                memcpy(audioPtr, sound->data, audioBytes);
-            }
-
-            if (audioPtr2 != nullptr) {
-                memcpy(audioPtr2, sound->data + audioBytes, bytesRead - audioBytes);
-                audioPtr = (unsigned char*)audioPtr2 + bytesRead - audioBytes;
-                audioBytes = audioBytes2 - bytesRead;
-            } else {
-                debugPrint("Hm, no second write pointer, but buffer not big enough, this shouldn't happen\n");
-            }
-        } else {
-            memcpy(audioPtr, sound->data, bytesRead);
-            audioPtr += bytesRead;
-            audioBytes -= bytesRead;
+        // Acquire the ring lock only around the short memcpy into this slot.
+        int slot = (sound->lastUpdate + i) % sound->numBuffers;
+        void* audioPtr1 = nullptr;
+        void* audioPtr2 = nullptr;
+        unsigned int audioBytes1 = 0;
+        unsigned int audioBytes2 = 0;
+        if (!audioEngineSoundBufferLock(sound->soundBuffer, sound->dataSize * slot, sound->dataSize, &audioPtr1, &audioBytes1, &audioPtr2, &audioBytes2, 0)) {
+            break;
         }
+
+        const unsigned char* srcData = sound->data;
+        unsigned int remaining = static_cast<unsigned int>(bytesRead);
+        unsigned int firstCopy = remaining < audioBytes1 ? remaining : audioBytes1;
+        if (firstCopy > 0) {
+            memcpy(audioPtr1, srcData, firstCopy);
+        }
+        remaining -= firstCopy;
+        if (remaining > 0 && audioPtr2 != nullptr) {
+            unsigned int secondCopy = remaining < audioBytes2 ? remaining : audioBytes2;
+            if (secondCopy > 0) {
+                memcpy(audioPtr2, srcData + firstCopy, secondCopy);
+            }
+        }
+
+        audioEngineSoundBufferUnlock(sound->soundBuffer, audioPtr1, audioBytes1, audioPtr2, audioBytes2);
     }
-
-    audioEngineSoundBufferUnlock(sound->soundBuffer, audioPtr1, audioBytes1, audioPtr2, audioBytes2);
 
     sound->lastUpdate = v6;
 }

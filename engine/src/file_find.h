@@ -39,6 +39,9 @@ typedef struct DirectoryFileFindData {
     DIR* dir;
     struct dirent* entry;
     char pattern[COMPAT_MAX_FNAME];
+    // CE: Switch's newlib has no fstatat()/dirfd() and libnx's readdir leaves
+    // d_type unknown; the native directory path lets us stat() the entry.
+    char dirPath[COMPAT_MAX_PATH];
 #endif
 } DirectoryFileFindData;
 
@@ -59,6 +62,19 @@ static inline bool fileFindIsDirectory(DirectoryFileFindData* findData)
     if (findData->entry->d_type == DT_DIR) {
         return true;
     }
+#ifdef __SWITCH__
+    // libnx's FatFs readdir() reports d_type as unknown; check the entry on disk.
+    if (findData->entry->d_type == DT_UNKNOWN && findData->dirPath[0] != '\0') {
+        struct stat st;
+        char entryPath[COMPAT_MAX_PATH];
+        snprintf(entryPath, sizeof(entryPath), "%s/%s", findData->dirPath, findData->entry->d_name);
+        compat_windows_path_to_native(entryPath);
+        if (stat(entryPath, &st) == 0) {
+            return S_ISDIR(st.st_mode);
+        }
+    }
+    return false;
+#else
     // Android FUSE and microSD (exFAT/vfat) may report DT_UNKNOWN or DT_LNK;
     // verify via fstatat() so directories are never misclassified as files.
     if ((findData->entry->d_type == DT_UNKNOWN || findData->entry->d_type == DT_LNK) && findData->dir != nullptr) {
@@ -68,6 +84,7 @@ static inline bool fileFindIsDirectory(DirectoryFileFindData* findData)
         }
     }
     return false;
+#endif
 #endif
 }
 

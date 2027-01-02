@@ -3,14 +3,14 @@
 
 #include <SDL.h>
 
-// CE: Touch-only build (Android; `FALLOUT_FORCE_TOUCH_ONLY` makes a desktop
-// one for automated tests): fingers are the only pointer. The mobile UI,
+// CE: Touch-only build (Android and Switch; `FALLOUT_FORCE_TOUCH_ONLY` makes a
+// desktop one for automated tests): fingers are the only pointer. The mobile UI,
 // touch HUD, touch controls and the world view are always on (settings.cc;
 // `muiIsEnabled` and `touchHudIsEnabled` are constants), the game's windows
 // the mobile UI replaced aren't built, there's no mouse at all:
 // nothing is emulated from touches (the emulation isn't built either), a
 // connected mouse is ignored, no system cursor.
-#if defined(__ANDROID__) || defined(FALLOUT_FORCE_TOUCH_ONLY)
+#if defined(__ANDROID__) || defined(__SWITCH__) || defined(FALLOUT_FORCE_TOUCH_ONLY)
 #define FALLOUT_TOUCH_ONLY 1
 #else
 #define FALLOUT_TOUCH_ONLY 0

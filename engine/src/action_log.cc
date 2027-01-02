@@ -5,8 +5,8 @@
 #include <time.h>
 
 // Where the dude's look changed from (`actionLogDudeLook`): the stack, where
-// the unwinder and dladdr are (not Windows, not the browser).
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+// the unwinder and dladdr are (not Windows, not the browser, not Switch: no dlfcn).
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__) && !defined(__SWITCH__)
 #define ACTION_LOG_BACKTRACE 1
 #include <dlfcn.h>
 #include <unwind.h>

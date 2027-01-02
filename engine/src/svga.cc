@@ -141,7 +141,7 @@ int _GNW95_init_mode_ex(int width, int height, int bpp)
     height = settings.screen.resolution_y;
     int scale = settings.screen.scale;
 
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
     // CE: The phone's screen decides: the game's 480 lines (the original's
     // height, what the mobile UI is laid out against) and as many columns as
     // the screen's proportions give, full screen. A screen narrower than 4:3
@@ -150,6 +150,7 @@ int _GNW95_init_mode_ex(int width, int height, int bpp)
     // since touches are mapped through the picture (a picture with bars put
     // taps away from the buttons). A config copied from a computer (a window
     // of its size) doesn't matter.
+    // The Switch (1280x720 handheld, 1920x1080 docked) follows the same rule.
     SDL_DisplayMode displayMode;
     if (SDL_GetDesktopDisplayMode(0, &displayMode) == 0 && displayMode.w > 0 && displayMode.h > 0) {
         int longSide = std::max(displayMode.w, displayMode.h);
@@ -236,6 +237,10 @@ int _GNW95_init_window(int width, int height, WindowMode mode, int scale)
 {
     if (gSdlWindow == nullptr) {
 #ifdef __ANDROID__
+        SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
+#elif defined(__SWITCH__)
+        // The Switch SDL2 portlibs ship the OpenGL ES 2 renderer (mesa/nouveau)
+        // and no desktop "opengl" renderer; software is the fallback.
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
 #else
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");

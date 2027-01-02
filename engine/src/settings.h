@@ -159,9 +159,9 @@ struct UISettings {
     bool edg_support = true;
 
     // Disables the player-centered map scroll limit.
-#if defined(__ANDROID__) || defined(__EMSCRIPTEN__)
-    // CE: On the phone and in the browser the limit is off by default and
-    // the player's setting, not the game's f2_res.ini's
+#if defined(__ANDROID__) || defined(__EMSCRIPTEN__) || defined(__SWITCH__)
+    // CE: On the phone, in the browser and on the Switch the limit is off by
+    // default and the player's setting, not the game's f2_res.ini's
     // (game_config_migration.cc): the view is the device's and zooms out
     // past the limit, a computer's screen.
     bool ignore_scroll_limit = true;
@@ -379,7 +379,7 @@ struct WorldViewSettings {
 struct TouchSettings {
     // Optional daily GitHub release check. Manual checks work when off.
     bool update_check = true;
-#ifdef __ANDROID__
+#if defined(__ANDROID__) || defined(__SWITCH__)
     bool controls = true;
     // Touch HUD instead of the original interface bar, see touch_hud.h.
     bool hud = true;
@@ -418,8 +418,16 @@ struct TouchSettings {
 
 // Handheld-first controls, industrial skin, and modern CRPG quality-of-life.
 struct HandheldSettings {
+#ifdef __SWITCH__
+    // SDL2 maps Switch Joy-Con/Pro buttons by Xbox position, so physical Nintendo A
+    // arrives as SDL B. Default to native Nintendo layout (A confirm, B back) and
+    // Switch prompt labels on Switch. Non-Switch defaults are unchanged.
+    bool abxy_swap = true;
+    int button_style = 1;
+#else
     bool abxy_swap = false;
-    int button_style = 0; // 0 = Xbox, 1 = Switch
+    int button_style = 0;
+#endif
     int steer_mode = 0; // 0 = smooth step-chain direct, 1 = magnetic hex cursor
     bool rumble = true;
     int enemy_turn_speed = 2; // 1..4x speed during enemy/NPC turns

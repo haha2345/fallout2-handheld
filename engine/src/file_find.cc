@@ -42,6 +42,9 @@ bool fileFindFirst(const char* path, DirectoryFileFindData* findData)
     if (findData->dir == nullptr) {
         return false;
     }
+#ifdef __SWITCH__
+    snprintf(findData->dirPath, sizeof(findData->dirPath), "%s", basePath);
+#endif
 
     findData->entry = readdir(findData->dir);
     while (findData->entry != nullptr) {

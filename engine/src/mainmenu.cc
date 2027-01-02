@@ -904,7 +904,12 @@ MainMenuOption mainMenuWindowHandleEvents()
             }
         }
 
+#ifdef __SWITCH__
+        // Like upstream Switch ports, root main menu does not quit on Esc; use explicit Exit.
+        if (_game_user_wants_to_quit == GAME_QUIT_REQUEST_EXIT) {
+#else
         if (keyCode == KEY_ESCAPE || _game_user_wants_to_quit == GAME_QUIT_REQUEST_EXIT) {
+#endif
             rc = MainMenuOption::Exit;
 
             // NOTE: Uninline.

@@ -96,6 +96,15 @@
 
 ---
 
+## Nintendo Switch（实验性移植）
+
+本仓库同时支持将掌机引擎交叉编译为 Nintendo Switch 自制程序（`.nro` / `.nso`，GitHub Actions 自动构建，触控 HUD / 中文界面 / 原生任天堂手柄键位默认开启）：
+
+- 构建与安装说明见 [`docs/SWITCH_PORT.md`](docs/SWITCH_PORT.md) 与 [`engine/os/switch/README-switch.txt`](engine/os/switch/README-switch.txt)；在 Actions 的 `Switch (NX) build` 中下载 `fallout2-handheld-switch` artifact（含可直解压到 SD 根目录的 `SD-Overlay/` 覆盖层）。
+- 推荐用官方 [`nsp-forwarder.n8.io`](https://nsp-forwarder.n8.io/?advanced) 生成目标指向 `sdmc:/switch/fallout2-ce.nro` 的标准 NSP 前端，或 R 键 Title Takeover 全内存启动。
+
+---
+
 ## 从源码构建
 
 ### 1. 克隆仓库

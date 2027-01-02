@@ -283,6 +283,18 @@ int gameSoundInit()
     audioInit(gameSoundIsCompressed);
 
     int cacheSize = settings.sound.cache_size;
+#ifdef __SWITCH__
+    // The stock 448 KB LRU only holds a handful of ACM effects, so most sound
+    // effects (including the end-of-turn beep) are re-read from master.dat on
+    // the SD card every time they play. On Switch that read competes with the
+    // streamed music for the FS service and is heard as a music dropout, so
+    // keep a 4 MB floor (a few hundred effects) once the card is read once.
+    constexpr int kSwitchMinSoundCacheKb = 4096;
+    if (cacheSize < kSwitchMinSoundCacheKb) {
+        debugPrint("sound cache raised from %d KB to %d KB for SD streaming (Switch)\n", cacheSize, kSwitchMinSoundCacheKb);
+        cacheSize = kSwitchMinSoundCacheKb;
+    }
+#endif
     if (cacheSize >= 0x40000) {
         debugPrint("\n!!! Config file needs adustment.  Please remove the ");
         debugPrint("cache_size line and run fallout again.  This will reset ");
